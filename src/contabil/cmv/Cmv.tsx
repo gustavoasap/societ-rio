@@ -96,6 +96,16 @@ interface Rascunho {
 
 type Aba = 'resultado' | 'estoqueFinal' | 'vinculos' | 'notas' | 'cfops' | 'parceiros' | 'estoque' | 'arquivos' | 'legislacao'
 
+const ABAS: Aba[] = ['resultado', 'estoqueFinal', 'vinculos', 'notas', 'cfops', 'parceiros', 'estoque', 'arquivos', 'legislacao']
+
+/** Empresa, mês e aba ficam no endereço (?empresa=…&mes=AAAA-MM&aba=…): o F5 volta para a mesma tela. */
+function lerEndereco() {
+  const q = new URLSearchParams(window.location.search)
+  const mes = q.get('mes') ?? ''
+  const aba = q.get('aba') as Aba | null
+  return { empresa: q.get('empresa') ?? '', mes: /^\d{4}-\d{2}$/.test(mes) ? mes : '', aba: aba && ABAS.includes(aba) ? aba : null }
+}
+
 const mesAnterior = () => somarMes(`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`, -1)
 const dataComp = (mes: string) => `${mes}-01`
 
@@ -177,14 +187,36 @@ function juntarArquivo(r: Pick<Rascunho, 'arquivos' | 'movimento'>, arquivo: Arq
 
 export function Cmv({ session }: { session: Session }) {
   const [empresas, setEmpresas] = useState<Empresa[]>([])
-  const [clienteId, setClienteId] = useState('')
-  const [mes, setMes] = useState(mesAnterior)
+  const [clienteId, setClienteId] = useState(() => lerEndereco().empresa)
+  const [mes, setMes] = useState(() => lerEndereco().mes || mesAnterior())
   const [historico, setHistorico] = useState<Resumo[]>([])
   const [rascunho, setRascunho] = useState<Rascunho | null>(null)
   // apuração anterior mais recente: o estoque final dela é o estoque inicial deste mês
   const [anterior, setAnterior] = useState<{ comp: string; ef: EstoqueNcm[] } | null>(null)
   const [sujo, setSujo] = useState(false)
-  const [aba, setAba] = useState<Aba>('resultado')
+
+  // F5 ou fechar a aba com alterações não salvas: o navegador pergunta antes
+  useEffect(() => {
+    if (!sujo) return
+    const avisar = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', avisar)
+    return () => window.removeEventListener('beforeunload', avisar)
+  }, [sujo])
+  const [aba, setAba] = useState<Aba>(() => lerEndereco().aba ?? 'resultado')
+
+  // guarda a tela no endereço (sem criar entrada nova no histórico do navegador)
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search)
+    if (clienteId) q.set('empresa', clienteId)
+    else q.delete('empresa')
+    q.set('mes', mes)
+    q.set('aba', aba)
+    const novo = `${window.location.pathname}?${q.toString()}`
+    if (novo !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(window.history.state, '', novo)
+  }, [clienteId, mes, aba])
   const [aplicarSeguintes, setAplicarSeguintes] = useState(true)
   const [cfopsEmpresa, setCfopsEmpresa] = useState<CfopEmpresa[] | null>(null)
   const [entradasEmpresa, setEntradasEmpresa] = useState<MovCmv[] | null>(null)
