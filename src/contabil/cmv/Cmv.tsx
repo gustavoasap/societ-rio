@@ -820,8 +820,12 @@ export function Cmv({ session }: { session: Session }) {
                   </button>
                 ))}
               </div>
-              {aba === 'resultado' && <AbaResultado res={res} />}
-              {aba === 'estoqueFinal' && <AbaEstoqueFinal res={res} competencia={mes} />}
+              {aba === 'resultado' && (
+                <AbaResultado res={res} movimento={rascunho.movimento} config={rascunho.config} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />
+              )}
+              {aba === 'estoqueFinal' && (
+                <AbaEstoqueFinal res={res} competencia={mes} movimento={rascunho.movimento} config={rascunho.config} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />
+              )}
               {aba === 'notas' && (
                 <AbaNotas
                   movimento={rascunho.movimento}
