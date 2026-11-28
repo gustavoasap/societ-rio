@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { AlertTriangle, ClipboardPaste, Plus, RotateCcw, Search, Trash2 } from 'lucide-react'
+import { AlertTriangle, ArrowRightLeft, ClipboardPaste, Link2, Plus, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react'
 import { classificarCfop, labelNatureza } from '../../tributario/engine/cfop'
 import type { MovEstoque } from '../../tributario/engine/estoque'
 import {
@@ -7,6 +7,8 @@ import {
   TRATAMENTOS_ENTRADA,
   TRATAMENTOS_SAIDA,
   lerEstoqueColado,
+  produtosComprados,
+  produtosVendidos,
   resumoCfops,
   resumoNotas,
   resumoParceiros,
@@ -16,7 +18,12 @@ import {
   type LinhaCmv,
   type MovCmv,
   type OrigemEI,
+  type ProdutoComprado,
+  type ProdutoVendido,
   type ResultadoCmv,
+  type ResumoNota,
+  type SituacaoVendido,
+  type Vinculo,
 } from './calculo'
 import { ORIGEM_EI, fmtCnpj, fmtMoeda, fmtNcm, fmtNum, fmtQtd, fmtUnit, mesCurto } from './util'
 import { Modal } from '../../components/ui'
@@ -237,11 +244,12 @@ export function Memoria({ l }: { l: LinhaCmv }) {
         <div className="flex flex-wrap gap-1.5">
           {l.memo.map((m) => (
             <span
-              key={m.cfop}
-              className={`rounded-md px-1.5 py-0.5 ring-1 ring-inset ${m.tratamento === 'compra' || m.tratamento === 'dev_venda' ? 'bg-emerald-50 text-emerald-800 ring-emerald-200' : 'bg-sky-50 text-sky-800 ring-sky-200'}`}
-              title={NOME_TRATAMENTO[m.tratamento]}
+              key={`${m.cfop}|${m.kit ?? ''}`}
+              className={`rounded-md px-1.5 py-0.5 ring-1 ring-inset ${m.kit ? 'bg-violet-50 text-violet-800 ring-violet-200' : m.tratamento === 'compra' || m.tratamento === 'dev_venda' ? 'bg-emerald-50 text-emerald-800 ring-emerald-200' : 'bg-sky-50 text-sky-800 ring-sky-200'}`}
+              title={`${NOME_TRATAMENTO[m.tratamento]}${m.kit ? ` — componente do kit/vínculo "${m.kit}"` : ''}`}
             >
-              CFOP {m.cfop} · {q(m.qtd)} un. · {fmtMoeda(m.valor)}
+              CFOP {m.cfop}
+              {m.kit ? ` · kit "${m.kit.slice(0, 30)}"` : ''} · {q(m.qtd)} un. · {fmtMoeda(m.valor)}
             </span>
           ))}
         </div>
@@ -252,15 +260,29 @@ export function Memoria({ l }: { l: LinhaCmv }) {
 
 // ---------------------------------------------------------------- Notas de compra
 
-export function AbaNotas({ movimento, config, onConfig, bloqueado }: { movimento: MovCmv[]; config: ConfigCmv; onConfig: (c: ConfigCmv) => void; bloqueado: boolean }) {
+export function AbaNotas({
+  movimento,
+  config,
+  onConfig,
+  onMover,
+  onDesfazer,
+  bloqueado,
+}: {
+  movimento: MovCmv[]
+  config: ConfigCmv
+  onConfig: (c: ConfigCmv) => void
+  onMover: (n: ResumoNota) => void
+  onDesfazer: (n: ResumoNota) => void
+  bloqueado: boolean
+}) {
   const [busca, setBusca] = useState('')
-  const [filtro, setFiltro] = useState<'todas' | 'excluidas' | 'compra' | 'dev_compra'>('todas')
+  const [filtro, setFiltro] = useState<'todas' | 'excluidas' | 'compra' | 'dev_compra' | 'movidas'>('todas')
   const notas = useMemo(() => resumoNotas(movimento, config), [movimento, config])
   const lista = useMemo(() => {
     const t = semAcento(busca.trim())
     return notas.filter(
       (n) =>
-        (filtro === 'todas' || (filtro === 'excluidas' ? n.excluida : n.tratamento === filtro)) &&
+        (filtro === 'todas' || (filtro === 'excluidas' ? n.excluida : filtro === 'movidas' ? n.movidaPara || n.veioDe : n.tratamento === filtro)) &&
         (!t || n.nota.includes(t) || semAcento(n.nome).includes(t) || n.doc.includes(t.replace(/\D/g, '') || '§') || n.ncms.some((x) => x.includes(t.replace(/\D/g, '') || '§'))),
     )
   }, [notas, busca, filtro])
@@ -274,7 +296,8 @@ export function AbaNotas({ movimento, config, onConfig, bloqueado }: { movimento
   return (
     <div className="space-y-3">
       <p className="rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-800">
-        Notas de <b>compra</b> (entradas) e de <b>devolução de compra</b> (saídas). Desmarque as que não devem entrar no CMV. Se a compra foi devolvida e a
+        Notas de <b>compra</b> (entradas) e de <b>devolução de compra</b> (saídas). Desmarque as que não devem entrar no CMV, ou use <b>Mover</b> para considerar a
+        nota em outra competência (ex.: escriturada em maio, mercadoria recebida em junho). Se a compra foi devolvida e a
         devolução também está no registro de saídas, desmarque as <b>duas</b> — ou mantenha as duas marcadas (a devolução já desconta a compra). Desmarcar só
         uma delas desconta duas vezes ou deixa a compra inteira.
       </p>
@@ -285,6 +308,7 @@ export function AbaNotas({ movimento, config, onConfig, bloqueado }: { movimento
           <option value="compra">Compras</option>
           <option value="dev_compra">Devoluções de compra</option>
           <option value="excluidas">Desconsideradas ({fora.length})</option>
+          <option value="movidas">Com competência alterada ({notas.filter((n) => n.movidaPara || n.veioDe).length})</option>
         </select>
         {!bloqueado && lista.length > 0 && (
           <div className="flex gap-1.5">
@@ -313,13 +337,14 @@ export function AbaNotas({ movimento, config, onConfig, bloqueado }: { movimento
               <th className={th}>NCMs</th>
               <th className={th}>Qtd</th>
               <th className={th}>Custo (CMV)</th>
+              <th className={thL}>Competência</th>
             </tr>
           </thead>
           <tbody>
             {lista.map((n) => (
-              <tr key={n.chave} className={`border-b border-slate-100 ${n.excluida ? 'bg-rose-50/40 text-slate-400 line-through decoration-slate-300' : ''}`}>
+              <tr key={n.chave} className={`border-b border-slate-100 ${n.excluida || n.movidaPara ? 'bg-rose-50/40 text-slate-400 line-through decoration-slate-300' : ''}`}>
                 <td className={tdL}>
-                  <input type="checkbox" className="h-4 w-4 cursor-pointer" disabled={bloqueado} checked={!n.excluida} onChange={(e) => marcar([n.chave], e.target.checked)} />
+                  <input type="checkbox" className="h-4 w-4 cursor-pointer" disabled={bloqueado || !!n.movidaPara} checked={!n.excluida && !n.movidaPara} onChange={(e) => marcar([n.chave], e.target.checked)} />
                 </td>
                 <td className={tdL}>
                   {n.tratamento === 'compra' ? (
@@ -342,11 +367,38 @@ export function AbaNotas({ movimento, config, onConfig, bloqueado }: { movimento
                 </td>
                 <td className={td}>{fmtQtd(n.qtd)}</td>
                 <td className={`${td} font-semibold`}>{fmtNum(n.custo)}</td>
+                <td className={`${tdL} whitespace-nowrap no-underline`}>
+                  {n.movidaPara ? (
+                    <span className="inline-flex items-center gap-1 text-xs text-amber-700">
+                      levada para {mesCurto(n.movidaPara)}
+                      {!bloqueado && (
+                        <button className="icon-btn h-6 w-6" title="Desfazer: voltar a nota para este mês" onClick={() => onDesfazer(n)}>
+                          <Undo2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </span>
+                  ) : n.veioDe ? (
+                    <span className="inline-flex items-center gap-1 text-xs text-sky-700">
+                      veio de {mesCurto(n.veioDe)}
+                      {!bloqueado && (
+                        <button className="icon-btn h-6 w-6" title={`Desfazer: devolver a nota para ${mesCurto(n.veioDe)}`} onClick={() => onDesfazer(n)}>
+                          <Undo2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </span>
+                  ) : (
+                    !bloqueado && (
+                      <button className="btn-ghost btn-sm" title="Considerar esta nota em outra competência" onClick={() => onMover(n)}>
+                        <ArrowRightLeft className="h-3.5 w-3.5" /> Mover
+                      </button>
+                    )
+                  )}
+                </td>
               </tr>
             ))}
             {!lista.length && (
               <tr>
-                <td colSpan={9} className="px-3 py-6 text-center text-slate-400">
+                <td colSpan={10} className="px-3 py-6 text-center text-slate-400">
                   Nenhuma nota de compra.
                 </td>
               </tr>
@@ -527,14 +579,12 @@ export function AbaEstoque({
   origem,
   anterior,
   onMudar,
-  onPuxarAnterior,
   bloqueado,
 }: {
   estoque: EstoqueNcm[]
   origem: OrigemEI
   anterior: string | null
   onMudar: (e: EstoqueNcm[]) => void
-  onPuxarAnterior: () => void
   bloqueado: boolean
 }) {
   const [colando, setColando] = useState(false)
@@ -551,15 +601,18 @@ export function AbaEstoque({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm text-slate-600">
-          Origem: <b>{ORIGEM_EI[origem]}</b>
+          {anterior ? (
+            <>
+              Estoque inicial = <b>estoque final de {mesCurto(anterior)}</b> (automático, não editável). NCMs novos entram com saldo zero.
+            </>
+          ) : (
+            <>
+              Origem: <b>{ORIGEM_EI[origem]}</b>. Como é a primeira apuração da empresa, informe aqui o inventário de abertura (estoque do fim do mês anterior).
+            </>
+          )}
         </span>
         {!bloqueado && (
           <div className="ml-auto flex flex-wrap gap-1.5">
-            {anterior && (
-              <button className="btn-secondary btn-sm" onClick={onPuxarAnterior}>
-                <RotateCcw className="h-3.5 w-3.5" /> Puxar estoque final de {mesCurto(anterior)}
-              </button>
-            )}
             <button className="btn-secondary btn-sm" onClick={() => setColando(true)}>
               <ClipboardPaste className="h-3.5 w-3.5" /> Colar do Excel
             </button>
@@ -747,5 +800,287 @@ export function AbaArquivos({
         </tbody>
       </table>
     </Tabela>
+  )
+}
+
+// ---------------------------------------------------------------- Kits e vínculos
+
+const SITUACAO: Record<SituacaoVendido, { rotulo: string; cor: string }> = {
+  sem_compra: { rotulo: 'Sem custo no NCM', cor: 'bg-rose-50 text-rose-700 ring-rose-200' },
+  negativo: { rotulo: 'Vende mais que o estoque', cor: 'bg-amber-50 text-amber-700 ring-amber-200' },
+  kit: { rotulo: 'Parece kit', cor: 'bg-violet-50 text-violet-700 ring-violet-200' },
+  vinculado: { rotulo: 'Vinculado', cor: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
+  ok: { rotulo: 'Custo pelo próprio NCM', cor: 'bg-slate-100 text-slate-600 ring-slate-200' },
+}
+
+const textoComponentes = (v: Vinculo) => v.componentes.map((c) => `${fmtQtd(c.fator)}× ${fmtNcm(c.ncm)}`).join(' + ')
+
+export function AbaVinculos({
+  movimento,
+  estoque,
+  config,
+  res,
+  onConfig,
+  bloqueado,
+}: {
+  movimento: MovCmv[]
+  estoque: EstoqueNcm[]
+  config: ConfigCmv
+  res: ResultadoCmv
+  onConfig: (c: ConfigCmv) => void
+  bloqueado: boolean
+}) {
+  const [filtro, setFiltro] = useState<'pendentes' | 'todos' | 'vinculados'>('pendentes')
+  const [busca, setBusca] = useState('')
+  const [editando, setEditando] = useState<{ produto: ProdutoVendido | null; vinculo: Vinculo } | null>(null)
+  const vendidos = useMemo(() => produtosVendidos(movimento, config, res), [movimento, config, res])
+  const comprados = useMemo(() => produtosComprados(movimento, estoque, config), [movimento, estoque, config])
+  const pend = vendidos.filter((p) => p.situacao === 'sem_compra' || p.situacao === 'negativo' || p.situacao === 'kit')
+  const lista = useMemo(() => {
+    const t = semAcento(busca.trim())
+    const base = filtro === 'pendentes' ? pend : filtro === 'vinculados' ? vendidos.filter((p) => p.vinculo) : vendidos
+    return base.filter((p) => !t || semAcento(p.desc).includes(t) || semAcento(p.cod).includes(t) || p.ncm.includes(t.replace(/\D/g, '') || '§'))
+  }, [vendidos, pend, filtro, busca])
+  const vinculos = config.vinculos ?? []
+  const usados = new Set(vendidos.map((p) => p.vinculo?.chave).filter(Boolean))
+
+  function salvarVinculo(v: Vinculo, chaveAntiga?: string) {
+    const outros = vinculos.filter((x) => x.chave !== v.chave && x.chave !== chaveAntiga)
+    onConfig({ ...config, vinculos: [...outros, v] })
+    setEditando(null)
+  }
+  function remover(chave: string) {
+    onConfig({ ...config, vinculos: vinculos.filter((x) => x.chave !== chave) })
+    setEditando(null)
+  }
+  function abrir(p: ProdutoVendido) {
+    const v = p.vinculo ?? {
+      chave: p.cod ? `P:${p.cod}` : `D:${p.desc.trim().toUpperCase()}`,
+      ncmVenda: p.ncm,
+      desc: p.desc,
+      componentes: [{ ncm: p.situacao === 'sem_compra' ? '' : p.ncm, fator: 1 }],
+    }
+    setEditando({ produto: p, vinculo: v })
+  }
+
+  return (
+    <div className="space-y-3">
+      <p className="rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-800">
+        Ligue o produto vendido ao(s) NCM(s) comprado(s): <b>kit</b> (ex.: 1 kit de essências = 3 essências de 10 ml → 3× NCM da essência) ou <b>mesmo produto com NCM
+        diferente</b> na venda e na compra (ex.: óleo vendido no 3304 e comprado no 1515 → 1× 1515). Cada unidade vendida baixa as quantidades informadas pelo custo
+        médio do NCM do componente; a receita é rateada entre os componentes. O vínculo é guardado na empresa e vale para os meses seguintes.
+      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <Busca value={busca} onChange={setBusca} placeholder="Produto, código ou NCM" />
+        <select className="input w-auto py-2" value={filtro} onChange={(e) => setFiltro(e.target.value as typeof filtro)}>
+          <option value="pendentes">Para conferir ({pend.length})</option>
+          <option value="vinculados">Vinculados ({vendidos.filter((p) => p.vinculo).length})</option>
+          <option value="todos">Todos os vendidos ({vendidos.length})</option>
+        </select>
+      </div>
+      <Tabela>
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50">
+            <tr className="border-b border-slate-200">
+              <th className={thL}>Situação</th>
+              <th className={thL}>Produto vendido</th>
+              <th className={thL}>NCM venda</th>
+              <th className={th}>Qtd vendida</th>
+              <th className={th}>Receita</th>
+              <th className={thL}>Baixa no estoque</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {lista.map((p) => (
+              <tr key={p.chave} className="border-b border-slate-100">
+                <td className={tdL}>
+                  <span className={`rounded-full px-2 py-0.5 text-[0.7rem] font-semibold whitespace-nowrap ring-1 ring-inset ${SITUACAO[p.situacao].cor}`}>{SITUACAO[p.situacao].rotulo}</span>
+                </td>
+                <td className={tdL}>
+                  <div className="max-w-96 truncate" title={p.desc}>
+                    {p.desc}
+                  </div>
+                  <div className="font-mono text-xs text-slate-400">{p.cod}</div>
+                </td>
+                <td className={`${tdL} font-mono text-xs`}>{fmtNcm(p.ncm)}</td>
+                <td className={td}>{fmtQtd(p.qtd)}</td>
+                <td className={td}>{fmtNum(p.receita)}</td>
+                <td className={`${tdL} text-xs`}>
+                  {p.vinculo ? (
+                    <>
+                      {textoComponentes(p.vinculo)}
+                      {p.vinculo.chave.startsWith('N:') && <span className="ml-1 text-slate-400">(todo o NCM)</span>}
+                    </>
+                  ) : (
+                    <span className="text-slate-400">1× {fmtNcm(p.ncm)}</span>
+                  )}
+                </td>
+                <td className="px-2 py-1.5 text-right">
+                  {!bloqueado && (
+                    <button className="btn-secondary btn-sm" onClick={() => abrir(p)}>
+                      <Link2 className="h-3.5 w-3.5" /> {p.vinculo ? 'Editar' : 'Vincular'}
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+            {!lista.length && (
+              <tr>
+                <td colSpan={7} className="px-3 py-6 text-center text-slate-400">
+                  {filtro === 'pendentes' ? 'Nenhum produto vendido sem custo, com venda maior que o estoque ou com cara de kit.' : 'Nenhum produto.'}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </Tabela>
+      {vinculos.some((v) => !usados.has(v.chave)) && (
+        <div className="text-xs text-slate-500">
+          <b>Vínculos sem venda neste mês:</b>{' '}
+          {vinculos
+            .filter((v) => !usados.has(v.chave))
+            .map((v) => (
+              <span key={v.chave} className="mr-3 inline-flex items-center gap-1">
+                {v.desc || v.chave} → {textoComponentes(v)}
+                {!bloqueado && (
+                  <button className="text-rose-600 hover:underline" onClick={() => remover(v.chave)}>
+                    remover
+                  </button>
+                )}
+              </span>
+            ))}
+        </div>
+      )}
+      {editando && (
+        <EditorVinculo
+          produto={editando.produto}
+          inicial={editando.vinculo}
+          comprados={comprados}
+          existe={vinculos.some((v) => v.chave === editando.vinculo.chave)}
+          onClose={() => setEditando(null)}
+          onSalvar={(v) => salvarVinculo(v, editando.vinculo.chave)}
+          onRemover={() => remover(editando.vinculo.chave)}
+        />
+      )}
+    </div>
+  )
+}
+
+function EditorVinculo({
+  produto,
+  inicial,
+  comprados,
+  existe,
+  onClose,
+  onSalvar,
+  onRemover,
+}: {
+  produto: ProdutoVendido | null
+  inicial: Vinculo
+  comprados: ProdutoComprado[]
+  existe: boolean
+  onClose: () => void
+  onSalvar: (v: Vinculo) => void
+  onRemover: () => void
+}) {
+  const [v, setV] = useState<Vinculo>(inicial)
+  const [busca, setBusca] = useState(() => (produto ? produto.desc.split(/\s+/).slice(0, 2).join(' ') : ''))
+  const chaveProduto = produto ? (produto.cod ? `P:${produto.cod}` : `D:${produto.desc.trim().toUpperCase()}`) : inicial.chave
+  const porNcm = v.chave.startsWith('N:')
+  const sugestoes = useMemo(() => {
+    const termos = semAcento(busca.trim()).split(/\s+/).filter(Boolean)
+    const d = busca.replace(/\D/g, '')
+    return comprados.filter((p) => !termos.length || termos.every((t) => semAcento(`${p.desc} ${p.cod}`).includes(t)) || (d.length >= 4 && p.ncm.includes(d))).slice(0, 30)
+  }, [comprados, busca])
+  const comps = v.componentes
+  const setComp = (i: number, c: Partial<{ ncm: string; fator: number }>) => setV({ ...v, componentes: comps.map((x, j) => (j === i ? { ...x, ...c } : x)) })
+  const adicionar = (ncm: string) => {
+    const i = comps.findIndex((c) => c.ncm === ncm)
+    if (i >= 0) return
+    const vazio = comps.findIndex((c) => !c.ncm)
+    setV({ ...v, componentes: vazio >= 0 ? comps.map((c, j) => (j === vazio ? { ...c, ncm } : c)) : [...comps, { ncm, fator: 1 }] })
+  }
+  const valido = comps.some((c) => /^\d{8}$/.test(c.ncm) && c.fator > 0) && comps.every((c) => !c.ncm || (/^\d{8}$/.test(c.ncm) && c.fator > 0))
+  return (
+    <Modal
+      title={existe ? 'Editar vínculo' : 'Vincular produto vendido'}
+      subtitulo={`${v.desc}${produto?.cod ? ` · ${produto.cod}` : ''} · NCM de venda ${fmtNcm(v.ncmVenda)}`}
+      largura="max-w-3xl"
+      onClose={onClose}
+      footer={
+        <>
+          {existe && (
+            <button className="btn-danger mr-auto" onClick={onRemover}>
+              <Trash2 className="h-4 w-4" /> Remover vínculo
+            </button>
+          )}
+          <button className="btn-secondary" onClick={onClose}>
+            Cancelar
+          </button>
+          <button className="btn-primary" disabled={!valido} onClick={() => onSalvar({ ...v, componentes: comps.filter((c) => c.ncm) })}>
+            Salvar vínculo
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-2 rounded-xl bg-white p-4 ring-1 ring-slate-200">
+        <div className="text-xs font-semibold text-slate-600">Vale para</div>
+        <label className="flex cursor-pointer items-center gap-2 text-sm">
+          <input type="radio" checked={!porNcm} onChange={() => setV({ ...v, chave: chaveProduto })} />
+          Só este produto {produto?.cod ? <span className="font-mono text-xs text-slate-500">({produto.cod})</span> : null}
+        </label>
+        <label className="flex cursor-pointer items-center gap-2 text-sm">
+          <input type="radio" checked={porNcm} onChange={() => setV({ ...v, chave: `N:${v.ncmVenda}` })} />
+          Todas as vendas do NCM {fmtNcm(v.ncmVenda)}
+        </label>
+      </div>
+      <div className="space-y-2 rounded-xl bg-white p-4 ring-1 ring-slate-200">
+        <div className="text-xs font-semibold text-slate-600">Cada unidade vendida baixa do estoque:</div>
+        {comps.map((c, i) => (
+          <div key={i} className="flex flex-wrap items-center gap-2">
+            <input
+              className="input w-24 py-1.5 text-right"
+              inputMode="decimal"
+              value={String(c.fator).replace('.', ',')}
+              onChange={(e) => {
+                const n = Number(e.target.value.replace(',', '.'))
+                setComp(i, { fator: Number.isFinite(n) ? n : 0 })
+              }}
+              aria-label="Quantidade por unidade vendida"
+            />
+            <span className="text-sm text-slate-500">un. do NCM</span>
+            <input className="input w-36 py-1.5 font-mono" placeholder="NCM comprado" value={c.ncm} onChange={(e) => setComp(i, { ncm: e.target.value.replace(/\D/g, '').slice(0, 8) })} />
+            <span className="min-w-0 flex-1 truncate text-xs text-slate-400">{comprados.find((p) => p.ncm === c.ncm)?.desc ?? (c.ncm.length === 8 ? 'NCM sem compra neste mês' : '')}</span>
+            {comps.length > 1 && (
+              <button className="icon-btn h-7 w-7 hover:text-rose-600" onClick={() => setV({ ...v, componentes: comps.filter((_, j) => j !== i) })} aria-label="Remover componente">
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        ))}
+        <button className="btn-ghost btn-sm" onClick={() => setV({ ...v, componentes: [...comps, { ncm: '', fator: 1 }] })}>
+          <Plus className="h-3.5 w-3.5" /> Adicionar componente
+        </button>
+      </div>
+      <div className="space-y-2 rounded-xl bg-white p-4 ring-1 ring-slate-200">
+        <div className="text-xs font-semibold text-slate-600">Produtos comprados (clique para usar o NCM)</div>
+        <Busca value={busca} onChange={setBusca} placeholder="Buscar produto comprado ou NCM" />
+        <ul className="max-h-60 divide-y divide-slate-100 overflow-y-auto text-sm">
+          {sugestoes.map((p) => (
+            <li key={`${p.ncm}|${p.cod}|${p.desc}`}>
+              <button className="flex w-full cursor-pointer items-center gap-3 px-2 py-1.5 text-left hover:bg-brand-50" onClick={() => adicionar(p.ncm)}>
+                <span className="font-mono text-xs text-slate-500">{fmtNcm(p.ncm)}</span>
+                <span className="min-w-0 flex-1 truncate">{p.desc}</span>
+                <span className="text-xs whitespace-nowrap text-slate-400">
+                  {fmtQtd(p.qtd)} un. · {fmtMoeda(p.custo)}
+                </span>
+              </button>
+            </li>
+          ))}
+          {!sugestoes.length && <li className="px-2 py-2 text-slate-400">Nenhum produto comprado com esse texto neste mês. Digite o NCM direto no componente.</li>}
+        </ul>
+      </div>
+    </Modal>
   )
 }

@@ -95,7 +95,7 @@ export function planilhaCmv(p: {
   const memo: AbaPlanilha = {
     aba: 'Memória por CFOP',
     colunas: [{ titulo: 'NCM', largura: 12 }, { titulo: 'CFOP', largura: 8 }, { titulo: 'Tratamento', largura: 38 }, { titulo: 'Quantidade', tipo: 'numero' }, { titulo: 'Valor', tipo: 'moeda' }],
-    linhas: res.linhas.flatMap((l) => l.memo.map((m) => [fmtNcm(l.ncm), m.cfop, NOME_TRATAMENTO[m.tratamento], m.qtd, m.valor])),
+    linhas: res.linhas.flatMap((l) => l.memo.map((m) => [fmtNcm(l.ncm), m.cfop, `${NOME_TRATAMENTO[m.tratamento]}${m.kit ? ` — kit/vínculo: ${m.kit}` : ''}`, m.qtd, m.valor])),
   }
   const notas: AbaPlanilha = {
     aba: 'Notas de compra',
@@ -111,7 +111,7 @@ export function planilhaCmv(p: {
       { titulo: 'Custo', tipo: 'moeda' },
     ],
     linhas: resumoNotas(p.movimento, config).map((n) => [
-      n.excluida ? 'Não' : 'Sim',
+      n.movidaPara ? `Não — levada para ${n.movidaPara.slice(5)}/${n.movidaPara.slice(0, 4)}` : n.excluida ? 'Não' : n.veioDe ? `Sim — veio de ${n.veioDe.slice(5)}/${n.veioDe.slice(0, 4)}` : 'Sim',
       n.tratamento === 'compra' ? 'Compra' : 'Devolução de compra',
       n.data || null,
       n.nota,
@@ -139,6 +139,11 @@ export function planilhaCmv(p: {
       ...cfops.map((c) => [`CFOP ${c.cfop}`, `${NOME_TRATAMENTO[c.tratamento]}${c.tratamento !== c.padrao ? ' (alterado)' : ''}`]),
       ['Fornecedores/clientes desconsiderados', excluidos.map((x) => `${x.nome}${x.doc ? ` (${x.doc})` : ''}`).join('; ') || 'Nenhum'],
       ['Notas desconsideradas', String(config.notasExcluidas.length)],
+      ['Notas levadas para outra competência', String(Object.keys(config.notasMovidas ?? {}).length)],
+      ...(config.vinculos ?? []).map((v) => [
+        `Vínculo: ${v.desc || v.chave}`,
+        `${v.chave.startsWith('N:') ? `todas as vendas do NCM ${fmtNcm(v.ncmVenda)}` : `produto ${v.chave.slice(2)}`} → ${v.componentes.map((c) => `${c.fator}× NCM ${fmtNcm(c.ncm)}`).join(' + ')}`,
+      ]),
       ...BASE_LEGAL.map((b) => [b.sigla, `${b.texto} — ${b.url}`]),
     ],
   }

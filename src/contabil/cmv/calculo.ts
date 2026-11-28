@@ -18,6 +18,8 @@ export interface MovCmv {
   cfop: string
   ncm: string
   desc: string
+  /** código do produto no sistema (liga o produto vendido ao kit/vínculo) */
+  cod?: string
   un: string
   doc: string
   nome: string
@@ -65,6 +67,33 @@ export interface ConfigCmv {
   deduzir: { icms: boolean; pis: boolean; cofins: boolean }
   /** true quando o contador ajustou os créditos à mão; senão seguem o regime tributário da empresa. */
   deduzirManual?: boolean
+  /** Kits e vínculos: produto vendido (ou NCM inteiro) que baixa o estoque de outros NCMs comprados. */
+  vinculos?: Vinculo[]
+  /** Notas deste mês levadas para outra competência (chaveNota → AAAA-MM de destino). */
+  notasMovidas?: Record<string, string>
+}
+
+/** Prefixo do arquivo das linhas de nota trazidas de outro mês (arq = 'movida:AAAA-MM'). */
+export const ARQ_MOVIDA = 'movida:'
+
+/**
+ * Vínculo de venda → compra. Cada unidade vendida baixa `fator` unidades de cada componente, pelo custo médio do NCM
+ * do componente. Serve para kits (1 kit = 3 essências) e para o mesmo produto com NCM diferente na compra e na venda.
+ * `chave`: 'P:<código do produto>' (só aquele produto) ou 'N:<NCM>' (todas as vendas do NCM).
+ */
+export interface Vinculo {
+  chave: string
+  ncmVenda: string
+  desc: string
+  componentes: { ncm: string; fator: number }[]
+}
+
+export const chaveProdutoVendido = (m: Pick<MovCmv, 'cod' | 'desc'>) => (m.cod ? `P:${m.cod}` : `D:${m.desc.trim().toUpperCase()}`)
+
+/** Vínculo que vale para a linha de venda: o do produto; senão o do NCM. */
+export function vinculoDe(m: Pick<MovCmv, 'cod' | 'desc' | 'ncm'>, mapa: Map<string, Vinculo>) {
+  const v = mapa.get(chaveProdutoVendido(m)) ?? mapa.get(`N:${m.ncm}`)
+  return v && v.componentes.some((c) => c.ncm && c.fator > 0) ? v : null
 }
 
 export type OrigemEI = 'anterior' | 'manual' | 'nenhum'
@@ -105,6 +134,8 @@ export function normalizarConfig(c: Partial<ConfigCmv> | null | undefined, regim
     notasExcluidas: c?.notasExcluidas ?? [],
     deduzir: manual && c?.deduzir ? c.deduzir : base.deduzir,
     deduzirManual: manual,
+    vinculos: c?.vinculos ?? [],
+    notasMovidas: c?.notasMovidas ?? {},
   }
 }
 
@@ -130,6 +161,8 @@ export interface MemoCfop {
   tratamento: MovEstoque
   qtd: number
   valor: number
+  /** baixa feita como componente de kit/vínculo (descrição do produto vendido) */
+  kit?: string
 }
 
 export interface LinhaCmv {
@@ -173,7 +206,7 @@ export interface TotaisCmv {
 export interface ResultadoCmv {
   linhas: LinhaCmv[]
   totais: TotaisCmv
-  ignorados: { parceiros: number; notas: number; cfops: number }
+  ignorados: { parceiros: number; notas: number; cfops: number; movidas: number }
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100
@@ -220,15 +253,21 @@ export function calcularCmv(movimento: MovCmv[], estoqueInicial: EstoqueNcm[], c
     if (e.un && !l.unidades.includes(e.un)) l.unidades.push(e.un)
   }
 
+  const vinculos = new Map((cfg.vinculos ?? []).map((v) => [v.chave, v]))
   const forParceiro = new Set(cfg.parceirosExcluidos)
   const forNota = new Set(cfg.notasExcluidas)
-  const ignorados = { parceiros: 0, notas: 0, cfops: 0 }
+  const ignorados = { parceiros: 0, notas: 0, cfops: 0, movidas: 0 }
+  const movidas = cfg.notasMovidas ?? {}
   for (const m of movimento) {
     if (forParceiro.has(chaveParceiro(m))) {
       ignorados.parceiros++
       continue
     }
     const kn = chaveNota(m)
+    if (kn && movidas[kn]) {
+      ignorados.movidas++
+      continue
+    }
     if (kn && forNota.has(kn)) {
       ignorados.notas++
       continue
@@ -236,6 +275,31 @@ export function calcularCmv(movimento: MovCmv[], estoqueInicial: EstoqueNcm[], c
     const trat = tratamentoCfop(m.cfop, cfg)
     if (trat === 'neutro') {
       ignorados.cfops++
+      continue
+    }
+    const v = trat === 'venda' || trat === 'dev_venda' ? vinculoDe(m, vinculos) : null
+    if (v) {
+      // kit / vínculo: baixa os componentes; a receita é rateada pela quantidade baixada de cada um
+      const comps = v.componentes.filter((c) => c.ncm && c.fator > 0)
+      const totalFator = comps.reduce((s, c) => s + c.fator, 0)
+      for (const c of comps) {
+        const lc = linha(c.ncm)
+        const q = m.qtd * c.fator
+        const rec = (m.valor * c.fator) / totalFator
+        if (trat === 'venda') {
+          lc.vendQ += q
+          lc.receita += rec
+        } else {
+          lc.devVendQ += q
+          lc.receita -= rec
+        }
+        const kit = v.desc || v.chave
+        const mm = lc.memo.find((x) => x.cfop === m.cfop && x.kit === kit)
+        if (mm) {
+          mm.qtd += q
+          mm.valor += rec
+        } else lc.memo.push({ cfop: m.cfop, tratamento: trat, qtd: q, valor: rec, kit })
+      }
       continue
     }
     const l = linha(m.ncm)
@@ -259,7 +323,7 @@ export function calcularCmv(movimento: MovCmv[], estoqueInicial: EstoqueNcm[], c
       l.devVendQ += m.qtd
       l.receita -= m.valor
     }
-    const memo = l.memo.find((x) => x.cfop === m.cfop)
+    const memo = l.memo.find((x) => x.cfop === m.cfop && !x.kit)
     if (memo) {
       memo.qtd += m.qtd
       memo.valor += valor
@@ -296,7 +360,7 @@ export function calcularCmv(movimento: MovCmv[], estoqueInicial: EstoqueNcm[], c
       l.efV = r2(l.efQ * l.custoMedio)
     }
     l.cmv = r2(l.dispV - l.efV)
-    l.memo = l.memo.map((x) => ({ ...x, qtd: r4(x.qtd), valor: r2(x.valor) })).sort((a, b) => a.cfop.localeCompare(b.cfop))
+    l.memo = l.memo.map((x) => ({ ...x, qtd: r4(x.qtd), valor: r2(x.valor) })).sort((a, b) => a.cfop.localeCompare(b.cfop) || (a.kit ?? '').localeCompare(b.kit ?? ''))
     l.unidades.sort()
     return l
   })
@@ -394,6 +458,10 @@ export interface ResumoNota {
   valor: number
   ncms: string[]
   excluida: boolean
+  /** levada para outra competência (AAAA-MM) */
+  movidaPara: string | null
+  /** trazida de outra competência (AAAA-MM) */
+  veioDe: string | null
 }
 
 /** Notas de compra (entradas) e de devolução de compra (saídas), para marcar as que não entram no CMV. */
@@ -407,7 +475,24 @@ export function resumoNotas(movimento: MovCmv[], cfg: ConfigCmv): ResumoNota[] {
     if (trat !== 'compra' && trat !== 'dev_compra') continue
     const r =
       m.get(k) ??
-      ({ chave: k, t: x.t, nota: x.nota!, data: x.data ?? '', doc: x.doc, nome: x.nome, cfops: [], tratamento: trat, itens: 0, qtd: 0, custo: 0, valor: 0, ncms: [], excluida: fora.has(k) } as ResumoNota)
+      ({
+        chave: k,
+        t: x.t,
+        nota: x.nota!,
+        data: x.data ?? '',
+        doc: x.doc,
+        nome: x.nome,
+        cfops: [],
+        tratamento: trat,
+        itens: 0,
+        qtd: 0,
+        custo: 0,
+        valor: 0,
+        ncms: [],
+        excluida: fora.has(k),
+        movidaPara: cfg.notasMovidas?.[k] ?? null,
+        veioDe: x.arq.startsWith(ARQ_MOVIDA) ? x.arq.slice(ARQ_MOVIDA.length) : null,
+      } as ResumoNota)
     r.itens += x.n
     r.qtd += x.qtd
     r.custo += custoLiquido(x, cfg)
@@ -444,3 +529,143 @@ export function lerEstoqueColado(textoColado: string): EstoqueNcm[] {
   }
   return saida
 }
+
+// ---------------------------------------------------------------- Encadeamento mensal
+
+export interface MesEncadear {
+  comp: string // AAAA-MM
+  movimento: MovCmv[]
+  /** estoque inicial gravado (só vale na primeira apuração da empresa) */
+  estoque: EstoqueNcm[]
+  config: ConfigCmv
+  fechada: boolean
+  /** resultado gravado (meses fechados não são recalculados) */
+  resultado: LinhaCmv[]
+}
+
+export interface MesEncadeado {
+  comp: string
+  estoque: EstoqueNcm[]
+  origem: OrigemEI
+  res: ResultadoCmv | null // null nos meses fechados (mantidos como estão)
+  ef: EstoqueNcm[]
+  avisos: string[]
+}
+
+const proximoMes = (c: string) => {
+  const [a, m] = c.split('-').map(Number)
+  return m === 12 ? `${a + 1}-01` : `${a}-${String(m + 1).padStart(2, '0')}`
+}
+
+/**
+ * Encadeia as apurações em ordem: o estoque inicial de cada mês é SEMPRE o estoque final do mês anterior.
+ * Só a primeira apuração da empresa tem estoque inicial próprio (inventário de abertura). NCMs novos começam do zero.
+ * Meses fechados não são recalculados; se o estoque inicial deles não bate com o final do anterior, vem um aviso.
+ */
+export function encadearMeses(meses: MesEncadear[]): MesEncadeado[] {
+  const ord = [...meses].sort((a, b) => a.comp.localeCompare(b.comp))
+  const saida: MesEncadeado[] = []
+  let anterior: { comp: string; ef: EstoqueNcm[] } | null = null
+  for (const m of ord) {
+    const avisos: string[] = []
+    if (anterior && proximoMes(anterior.comp) !== m.comp) avisos.push(`Falta a apuração do(s) mês(es) entre ${anterior.comp} e ${m.comp}: o estoque inicial veio do estoque final de ${anterior.comp}.`)
+    const estoque = anterior ? anterior.ef : m.estoque
+    const origem: OrigemEI = anterior ? 'anterior' : m.estoque.length ? 'manual' : 'nenhum'
+    if (m.fechada) {
+      if (anterior && !mesmoEstoque(m.estoque, anterior.ef)) avisos.push(`Mês fechado com estoque inicial diferente do estoque final de ${anterior.comp}: reabra para recalcular.`)
+      const ef = estoqueFinalDe(m.resultado)
+      saida.push({ comp: m.comp, estoque: m.estoque, origem, res: null, ef, avisos })
+      anterior = { comp: m.comp, ef }
+      continue
+    }
+    const res = calcularCmv(m.movimento, estoque, m.config)
+    const ef = estoqueFinalDe(res.linhas)
+    saida.push({ comp: m.comp, estoque, origem, res, ef, avisos })
+    anterior = { comp: m.comp, ef }
+  }
+  return saida
+}
+
+// ---------------------------------------------------------------- Produtos vendidos e comprados (kits e vínculos)
+
+export type SituacaoVendido = 'vinculado' | 'sem_compra' | 'negativo' | 'kit' | 'ok'
+
+export interface ProdutoVendido {
+  chave: string
+  cod: string
+  desc: string
+  ncm: string
+  qtd: number
+  receita: number
+  situacao: SituacaoVendido
+  vinculo: Vinculo | null
+}
+
+/** Parece kit/combo pela descrição (para conferir o vínculo). */
+export const pareceKit = (desc: string) => /\b(kit|kt|combo|conjunto|jogo|pack|c\/\s*\d+|\d+\s*(un|und|unid|unidades|pcs|pecas)\b)/i.test(desc.normalize('NFD').replace(/[̀-ͯ]/g, ''))
+
+/** Todos os produtos vendidos do mês, com a situação do custo (base da tela de kits e vínculos). */
+export function produtosVendidos(movimento: MovCmv[], cfg: ConfigCmv, res: ResultadoCmv): ProdutoVendido[] {
+  const vinculos = new Map((cfg.vinculos ?? []).map((v) => [v.chave, v]))
+  const fora = new Set(cfg.parceirosExcluidos)
+  const foraNota = new Set(cfg.notasExcluidas)
+  const porNcm = new Map(res.linhas.map((l) => [l.ncm, l]))
+  const m = new Map<string, ProdutoVendido>()
+  for (const x of movimento) {
+    if (fora.has(chaveParceiro(x))) continue
+    const kn = chaveNota(x)
+    if (kn && (foraNota.has(kn) || cfg.notasMovidas?.[kn])) continue
+    const trat = tratamentoCfop(x.cfop, cfg)
+    if (trat !== 'venda' && trat !== 'dev_venda') continue
+    const k = chaveProdutoVendido(x)
+    const sinal = trat === 'venda' ? 1 : -1
+    const r = m.get(k) ?? { chave: k, cod: x.cod ?? '', desc: x.desc, ncm: x.ncm, qtd: 0, receita: 0, situacao: 'ok' as SituacaoVendido, vinculo: vinculoDe(x, vinculos) }
+    r.qtd += sinal * x.qtd
+    r.receita += sinal * x.valor
+    m.set(k, r)
+  }
+  return [...m.values()]
+    .map((r) => {
+      const l = porNcm.get(r.ncm)
+      const situacao: SituacaoVendido = r.vinculo ? 'vinculado' : !l || l.dispQ <= 0 ? 'sem_compra' : l.negativo ? 'negativo' : pareceKit(r.desc) ? 'kit' : 'ok'
+      return { ...r, qtd: r4(r.qtd), receita: r2(r.receita), situacao }
+    })
+    .sort((a, b) => ORDEM_SITUACAO[a.situacao] - ORDEM_SITUACAO[b.situacao] || b.receita - a.receita)
+}
+const ORDEM_SITUACAO: Record<SituacaoVendido, number> = { sem_compra: 0, negativo: 1, kit: 2, vinculado: 3, ok: 4 }
+
+export interface ProdutoComprado {
+  cod: string
+  desc: string
+  ncm: string
+  qtd: number
+  custo: number
+}
+
+/** Produtos comprados do mês (e NCMs do estoque inicial) para escolher os componentes do vínculo. */
+export function produtosComprados(movimento: MovCmv[], estoque: EstoqueNcm[], cfg: ConfigCmv): ProdutoComprado[] {
+  const m = new Map<string, ProdutoComprado>()
+  for (const x of movimento) {
+    if (tratamentoCfop(x.cfop, cfg) !== 'compra') continue
+    const k = `${x.ncm}|${x.cod ?? x.desc}`
+    const r = m.get(k) ?? { cod: x.cod ?? '', desc: x.desc, ncm: x.ncm, qtd: 0, custo: 0 }
+    r.qtd += x.qtd
+    r.custo += custoLiquido(x, cfg)
+    m.set(k, r)
+  }
+  for (const e of estoque) if (![...m.values()].some((p) => p.ncm === e.ncm)) m.set(`${e.ncm}|EI`, { cod: '', desc: `${e.desc || 'Estoque inicial'} (estoque inicial)`, ncm: e.ncm, qtd: e.qtd, custo: e.valor })
+  return [...m.values()].map((p) => ({ ...p, qtd: r4(p.qtd), custo: r2(p.custo) })).sort((a, b) => a.desc.localeCompare(b.desc))
+}
+
+/** Linhas de uma nota (para levar a outra competência). */
+export const linhasDaNota = (movimento: MovCmv[], chave: string) => movimento.filter((m) => chaveNota(m) === chave && !m.arq.startsWith(ARQ_MOVIDA))
+
+/** Movimento de destino com a nota trazida de `origem` (substitui uma cópia anterior da mesma nota). */
+export function receberNota(movimento: MovCmv[], linhas: MovCmv[], origem: string): MovCmv[] {
+  const chaves = new Set(linhas.map(chaveNota))
+  const arq = `${ARQ_MOVIDA}${origem}`
+  return [...movimento.filter((m) => !(m.arq === arq && chaves.has(chaveNota(m)))), ...linhas.map((l) => ({ ...l, arq }))]
+}
+
+/** Tira do destino a nota trazida de `origem`. */
+export const devolverNota = (movimento: MovCmv[], chave: string, origem: string) => movimento.filter((m) => !(m.arq === `${ARQ_MOVIDA}${origem}` && chaveNota(m) === chave))

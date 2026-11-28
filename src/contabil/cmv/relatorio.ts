@@ -58,6 +58,7 @@ export function lerRelatorioCmv(dados: Uint8Array, nomeArquivo: string, id: stri
     documento: coluna(ix, 'CNPJ/CPF Forn/Cliente', 'CNPJ/CPF', 'CNPJ', 'CPF/CNPJ'),
     ie: coluna(ix, 'Inscrição Estadual', 'IE'),
     produto: coluna(ix, 'Nome Produto', 'Descrição', 'Produto'),
+    codigo: coluna(ix, 'Código', 'Código Produto', 'Cód. Produto'),
     nome: coluna(ix, 'Nome Forn/Cliente', 'Nome Fornecedor/Cliente', 'Cliente', 'Fornecedor'),
     unidade: coluna(ix, 'Unid.', 'Unidade', 'Un'),
     quantidade: coluna(ix, 'Quantidade', 'Qtde', 'Qtd'),
@@ -101,7 +102,8 @@ export function lerRelatorioCmv(dados: Uint8Array, nomeArquivo: string, id: stri
     const nota = porNota && c.nota >= 0 ? texto(l[c.nota]).replace(/\.0+$/, '') : ''
     const data = porNota ? (dataDe(l[c.data]) ?? '') : ''
     const un = c.unidade >= 0 ? texto(l[c.unidade]).toUpperCase() : ''
-    const k = [comp, cfop, ncm, un, doc, doc ? '' : nome, nota].join('|')
+    const cod = c.codigo >= 0 ? texto(l[c.codigo]).replace(/\.0+$/, '') : ''
+    const k = [comp, cfop, ncm, un, doc, doc ? '' : nome, nota, cod].join('|')
     const m = mapa.get(k) ?? {
       comp,
       arq: id,
@@ -109,6 +111,7 @@ export function lerRelatorioCmv(dados: Uint8Array, nomeArquivo: string, id: stri
       cfop,
       ncm,
       desc: c.produto >= 0 ? texto(l[c.produto]) : '',
+      cod: cod || undefined,
       un,
       doc,
       nome,
