@@ -321,12 +321,70 @@ describe('devolução de compra sem a compra', () => {
     ]
     const cfg = { ...configPadrao('simples'), notasExcluidas: [chaveNota(movs[0])] }
     const l = calcularCmv(movs, [], cfg).linhas[0]
-    expect(l.liqV).toBe(-1305.6)
+    // estoque nunca negativo: a devolução sem a compra fica fora e vira alerta
+    expect(l.liqV).toBe(0)
+    expect(l.dispQ).toBe(0)
+    expect(l.cmv).toBe(0)
+    expect(l.devExcQ).toBe(30)
+    expect(l.devExcV).toBe(1305.6)
     expect(devolucaoMaiorQueCompra(l)).toBe(true)
     expect([...devolucoesSemCompra(movs, cfg)]).toEqual([[chaveNota(movs[1]), ['61437']]])
     // desconsiderando as duas, zera
     const ambas = { ...cfg, notasExcluidas: [chaveNota(movs[0]), chaveNota(movs[1])] }
     expect(calcularCmv(movs, [], ambas).totais.cmv).toBe(0)
     expect(devolucoesSemCompra(movs, ambas).size).toBe(0)
+  })
+})
+
+describe('estoque nunca negativo', () => {
+  it('devolução maior que o estoque só abate o que existe; saída maior que o disponível zera o estoque', async () => {
+    const { calcularCmv, configPadrao } = await import('./calculo')
+    const cfg = configPadrao('simples')
+    const r = calcularCmv(
+      [mov({ qtd: 10, custo: 100 }), mov({ t: 'S', cfop: '5202', qtd: 15, custo: 150, nota: '9' }), mov({ t: 'S', cfop: '5102', qtd: 3, valor: 90 })],
+      [{ ncm: '85171231', desc: '', un: '', qtd: 2, valor: 20 }],
+      cfg,
+    )
+    const l = r.linhas[0]
+    expect(l.devCompQ).toBe(12)
+    expect(l.devCompV).toBe(120)
+    expect(l.devExcQ).toBe(3)
+    expect(l.dispQ).toBe(0)
+    expect(l.efQ).toBe(0)
+    expect(l.cmv).toBe(0)
+    expect(l.semEstoqueQ).toBe(3)
+    for (const x of r.linhas) {
+      expect(x.dispQ).toBeGreaterThanOrEqual(0)
+      expect(x.efQ).toBeGreaterThanOrEqual(0)
+      expect(x.efV).toBeGreaterThanOrEqual(0)
+      expect(x.cmv).toBeGreaterThanOrEqual(0)
+    }
+  })
+})
+
+describe('sugestoesNcm', () => {
+  it('aponta compra desconsiderada, compra em outro mês, kit e falta de estoque inicial', async () => {
+    const { calcularCmv, configPadrao, chaveNota, sugestoesNcm } = await import('./calculo')
+    const movs = [
+      mov({ qtd: 2, custo: 20, nota: '7' }),
+      mov({ qtd: 5, custo: 50, nota: '8' }),
+      mov({ t: 'S', cfop: '5102', qtd: 6, valor: 600, cod: 'KIT2', desc: 'Kit 2 celulares' }),
+    ]
+    const cfg = { ...configPadrao('simples'), notasExcluidas: [chaveNota(movs[1])] }
+    const res = calcularCmv(movs, [], cfg)
+    const s = sugestoesNcm(res.linhas[0], {
+      movimento: movs,
+      cfg,
+      res,
+      outrosMeses: [{ ...mov({ qtd: 10, custo: 100, nota: '99', nome: 'Fornecedor B' }), comp: '2026-07' }],
+      competencia: '2026-06',
+      primeiroMes: true,
+    })
+    const titulos = s.map((x) => x.titulo)
+    expect(titulos).toContain('Compra NF 8 está fora do cálculo')
+    expect(titulos).toContain('Há compra deste NCM em 07/2026')
+    expect(titulos).toContain('Primeira apuração sem estoque inicial')
+    expect(titulos).toContain('Produto vendido parece kit')
+    expect(s.find((x) => x.titulo.startsWith('Compra NF 8'))!.acoes[0]).toEqual({ tipo: 'considerar_nota', chave: chaveNota(movs[1]), rotulo: 'Considerar a NF 8' })
   })
 })
