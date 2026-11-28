@@ -152,6 +152,20 @@ export function tratamentoPadrao(cfop: string): MovEstoque {
 
 export const tratamentoCfop = (cfop: string, cfg: ConfigCmv): MovEstoque => cfg.cfops[cfop] ?? tratamentoPadrao(cfop)
 
+/**
+ * Notas inteiras fora do cálculo porque um CFOP delas foi marcado como "Não considerar" (chaveNota → CFOP).
+ * Ex.: desconsiderar o 2923 tira do CMV toda a nota que tem itens nesse CFOP, não só esses itens.
+ */
+export function notasForaPorCfop(movimento: MovCmv[], cfg: ConfigCmv): Map<string, string> {
+  const m = new Map<string, string>()
+  for (const x of movimento) {
+    if (cfg.cfops[x.cfop] !== 'neutro') continue
+    const k = chaveNota(x)
+    if (k && !m.has(k)) m.set(k, x.cfop)
+  }
+  return m
+}
+
 export const chaveParceiro = (m: Pick<MovCmv, 'doc' | 'nome'>) => (m.doc ? m.doc : `NOME:${m.nome.trim().toUpperCase()}`)
 export const chaveNota = (m: Pick<MovCmv, 't' | 'nota' | 'doc' | 'nome'>) => (m.nota ? `${m.t}|${m.nota}|${chaveParceiro(m)}` : '')
 
@@ -260,6 +274,7 @@ export function calcularCmv(movimento: MovCmv[], estoqueInicial: EstoqueNcm[], c
   const vinculos = new Map((cfg.vinculos ?? []).map((v) => [v.chave, v]))
   const forParceiro = new Set(cfg.parceirosExcluidos)
   const forNota = new Set(cfg.notasExcluidas)
+  const forNotaCfop = notasForaPorCfop(movimento, cfg)
   const ignorados = { parceiros: 0, notas: 0, cfops: 0, movidas: 0, produtos: 0, receitaProdutos: 0 }
   const forProduto = new Set(cfg.produtosExcluidos ?? [])
   const movidas = cfg.notasMovidas ?? {}
@@ -280,7 +295,7 @@ export function calcularCmv(movimento: MovCmv[], estoqueInicial: EstoqueNcm[], c
       ignorados.movidas++
       continue
     }
-    if (kn && forNota.has(kn)) {
+    if (kn && (forNota.has(kn) || forNotaCfop.has(kn))) {
       ignorados.notas++
       continue
     }
@@ -474,16 +489,21 @@ export interface ResumoNota {
   movidaPara: string | null
   /** trazida de outra competência (AAAA-MM) */
   veioDe: string | null
+  /** fora porque um CFOP da nota foi marcado como "Não considerar" */
+  foraPorCfop: string | null
 }
 
 /** Notas de compra (entradas) e de devolução de compra (saídas), para marcar as que não entram no CMV. */
 export function resumoNotas(movimento: MovCmv[], cfg: ConfigCmv): ResumoNota[] {
   const fora = new Set(cfg.notasExcluidas)
+  const porCfop = notasForaPorCfop(movimento, cfg)
   const m = new Map<string, ResumoNota>()
   for (const x of movimento) {
     const k = chaveNota(x)
     if (!k) continue
-    const trat = tratamentoCfop(x.cfop, cfg)
+    // notas de compra e devolução de compra, inclusive as que ficaram fora por um CFOP marcado como "Não considerar"
+    const atual = tratamentoCfop(x.cfop, cfg)
+    const trat = atual === 'neutro' ? tratamentoPadrao(x.cfop) : atual
     if (trat !== 'compra' && trat !== 'dev_compra') continue
     const r =
       m.get(k) ??
@@ -504,6 +524,7 @@ export function resumoNotas(movimento: MovCmv[], cfg: ConfigCmv): ResumoNota[] {
         excluida: fora.has(k),
         movidaPara: cfg.notasMovidas?.[k] ?? null,
         veioDe: x.arq.startsWith(ARQ_MOVIDA) ? x.arq.slice(ARQ_MOVIDA.length) : null,
+        foraPorCfop: porCfop.get(k) ?? null,
       } as ResumoNota)
     r.itens += x.n
     r.qtd += x.qtd
@@ -684,13 +705,15 @@ export function receberNota(movimento: MovCmv[], linhas: MovCmv[], origem: strin
 export const devolverNota = (movimento: MovCmv[], chave: string, origem: string) => movimento.filter((m) => !(m.arq === `${ARQ_MOVIDA}${origem}` && chaveNota(m) === chave))
 
 /** Por que a linha ficou fora do cálculo (mesma ordem do calcularCmv); null quando entra. */
-export function motivoFora(m: MovCmv, cfg: ConfigCmv): string | null {
+export function motivoFora(m: MovCmv, cfg: ConfigCmv, foraPorCfop?: Map<string, string>): string | null {
   if ((cfg.parceirosExcluidos ?? []).includes(chaveParceiro(m))) return 'Fornecedor/cliente desconsiderado'
   if ((cfg.produtosExcluidos ?? []).includes(chaveProdutoVendido(m))) return 'Produto desconsiderado'
   const kn = chaveNota(m)
   const destino = kn ? cfg.notasMovidas?.[kn] : null
   if (destino) return `Nota levada para ${destino.slice(5)}/${destino.slice(0, 4)}`
   if (kn && cfg.notasExcluidas.includes(kn)) return 'Nota desconsiderada'
+  const porCfop = kn ? foraPorCfop?.get(kn) : undefined
+  if (porCfop && porCfop !== m.cfop) return `Nota desconsiderada pelo CFOP ${porCfop}`
   if (tratamentoCfop(m.cfop, cfg) === 'neutro') return 'CFOP fora do CMV'
   return null
 }

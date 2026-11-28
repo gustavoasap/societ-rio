@@ -8,6 +8,7 @@ import {
   TRATAMENTOS_SAIDA,
   lerEstoqueColado,
   motivoFora,
+  notasForaPorCfop,
   tratamentoCfop,
   tratamentoPadrao,
   ARQ_MOVIDA,
@@ -288,7 +289,7 @@ export function AbaNotas({
     const t = semAcento(busca.trim())
     return notas.filter(
       (n) =>
-        (filtro === 'todas' || (filtro === 'excluidas' ? n.excluida : filtro === 'movidas' ? n.movidaPara || n.veioDe : n.tratamento === filtro)) &&
+        (filtro === 'todas' || (filtro === 'excluidas' ? n.excluida || n.foraPorCfop : filtro === 'movidas' ? n.movidaPara || n.veioDe : n.tratamento === filtro)) &&
         (!t || n.nota.includes(t) || semAcento(n.nome).includes(t) || n.doc.includes(t.replace(/\D/g, '') || '§') || n.ncms.some((x) => x.includes(t.replace(/\D/g, '') || '§'))),
     )
   }, [notas, busca, filtro])
@@ -297,15 +298,15 @@ export function AbaNotas({
     chaves.forEach((k) => (considerar ? s.delete(k) : s.add(k)))
     onConfig({ ...config, notasExcluidas: [...s] })
   }
-  const fora = notas.filter((n) => n.excluida)
+  const fora = notas.filter((n) => n.excluida || n.foraPorCfop)
 
   return (
     <div className="space-y-3">
       <p className="rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-800">
-        Notas de <b>compra</b> (entradas) e de <b>devolução de compra</b> (saídas). Desmarque as que não devem entrar no CMV, ou use <b>Mover</b> para considerar a
-        nota em outra competência (ex.: escriturada em maio, mercadoria recebida em junho). Se a compra foi devolvida e a
-        devolução também está no registro de saídas, desmarque as <b>duas</b> — ou mantenha as duas marcadas (a devolução já desconta a compra). Desmarcar só
-        uma delas desconta duas vezes ou deixa a compra inteira.
+        Notas de <b>compra</b> (entradas) e de <b>devolução de compra</b> (saídas). Use <b>Desconsiderar</b> nas que não devem entrar no CMV, ou <b>Mover</b> para
+        considerar a nota em outra competência (ex.: escriturada em maio, mercadoria recebida em junho). Nota com CFOP marcado como “Não considerar” na aba
+        CFOPs sai inteira do cálculo. Se a compra foi devolvida e a devolução também está no registro de saídas, desconsidere as <b>duas</b> — ou mantenha as
+        duas (a devolução já desconta a compra); desconsiderar só uma delas desconta duas vezes ou deixa a compra inteira.
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <Busca value={busca} onChange={setBusca} placeholder="Nota, fornecedor, CNPJ ou NCM" />
@@ -318,10 +319,10 @@ export function AbaNotas({
         </select>
         {!bloqueado && lista.length > 0 && (
           <div className="flex gap-1.5">
-            <button className="btn-secondary btn-sm" onClick={() => marcar(lista.map((n) => n.chave), true)}>
+            <button className="btn-secondary btn-sm" onClick={() => marcar(lista.filter((n) => !n.foraPorCfop).map((n) => n.chave), true)}>
               Considerar as {lista.length} listadas
             </button>
-            <button className="btn-secondary btn-sm" onClick={() => marcar(lista.map((n) => n.chave), false)}>
+            <button className="btn-secondary btn-sm" onClick={() => marcar(lista.filter((n) => !n.foraPorCfop).map((n) => n.chave), false)}>
               Desconsiderar as {lista.length} listadas
             </button>
           </div>
@@ -334,7 +335,7 @@ export function AbaNotas({
         <table className="w-full text-sm">
           <thead className="bg-slate-50">
             <tr className="border-b border-slate-200">
-              <th className={thL}>Considerar</th>
+              <th className={thL}>Situação</th>
               <th className={thL}>Tipo</th>
               <th className={thL}>Data</th>
               <th className={thL}>Nota</th>
@@ -343,14 +344,24 @@ export function AbaNotas({
               <th className={th}>NCMs</th>
               <th className={th}>Qtd</th>
               <th className={th}>Custo (CMV)</th>
-              <th className={thL}>Competência</th>
+              <th className={thL}>Ações</th>
             </tr>
           </thead>
           <tbody>
             {lista.map((n) => (
-              <tr key={n.chave} className={`border-b border-slate-100 ${n.excluida || n.movidaPara ? 'bg-rose-50/40 text-slate-400 line-through decoration-slate-300' : ''}`}>
-                <td className={tdL}>
-                  <input type="checkbox" className="h-4 w-4 cursor-pointer" disabled={bloqueado || !!n.movidaPara} checked={!n.excluida && !n.movidaPara} onChange={(e) => marcar([n.chave], e.target.checked)} />
+              <tr key={n.chave} className={`border-b border-slate-100 ${n.excluida || n.movidaPara || n.foraPorCfop ? 'bg-rose-50/40 text-slate-400' : ''}`}>
+                <td className={`${tdL} whitespace-nowrap`}>
+                  {n.foraPorCfop ? (
+                    <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[0.7rem] font-semibold text-slate-600" title="Mude o tratamento do CFOP na aba CFOPs para voltar a nota">
+                      Fora pelo CFOP {n.foraPorCfop}
+                    </span>
+                  ) : n.movidaPara ? (
+                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[0.7rem] font-semibold text-amber-700">Em {mesCurto(n.movidaPara)}</span>
+                  ) : n.excluida ? (
+                    <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[0.7rem] font-semibold text-rose-700">Desconsiderada</span>
+                  ) : (
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[0.7rem] font-semibold text-emerald-700">Considerada</span>
+                  )}
                 </td>
                 <td className={tdL}>
                   {n.tratamento === 'compra' ? (
@@ -373,7 +384,20 @@ export function AbaNotas({
                 </td>
                 <td className={td}>{fmtQtd(n.qtd)}</td>
                 <td className={`${td} font-semibold`}>{fmtNum(n.custo)}</td>
-                <td className={`${tdL} whitespace-nowrap no-underline`}>
+                <td className={`${tdL} whitespace-nowrap`}>
+                  <div className="flex items-center gap-1">
+                    {!bloqueado &&
+                      !n.movidaPara &&
+                      !n.foraPorCfop &&
+                      (n.excluida ? (
+                        <button className="btn-secondary btn-sm" onClick={() => marcar([n.chave], true)} title="Voltar a nota para o cálculo">
+                          <Eye className="h-3.5 w-3.5" /> Considerar
+                        </button>
+                      ) : (
+                        <button className="btn-secondary btn-sm" onClick={() => marcar([n.chave], false)} title="Tirar a nota do CMV (ex.: compra devolvida)">
+                          <EyeOff className="h-3.5 w-3.5" /> Desconsiderar
+                        </button>
+                      ))}
                   {n.movidaPara ? (
                     <span className="inline-flex items-center gap-1 text-xs text-amber-700">
                       levada para {mesCurto(n.movidaPara)}
@@ -393,12 +417,15 @@ export function AbaNotas({
                       )}
                     </span>
                   ) : (
-                    !bloqueado && (
+                    !bloqueado &&
+                    !n.excluida &&
+                    !n.foraPorCfop && (
                       <button className="btn-ghost btn-sm" title="Considerar esta nota em outra competência" onClick={() => onMover(n)}>
                         <ArrowRightLeft className="h-3.5 w-3.5" /> Mover
                       </button>
                     )
                   )}
+                  </div>
                 </td>
               </tr>
             ))}
@@ -527,7 +554,8 @@ export function AbaCfops({
       <p className="rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-800">
         Aqui aparecem os CFOPs de <b>todos os meses</b> importados da empresa (as linhas em cinza não têm movimento no mês aberto). O tratamento padrão segue a
         natureza do CFOP (Ajuste SINIEF 07/2001): transferências entre matriz e filial (x152), remessas e retornos de armazém/marketplace (x905, x907, x949) já
-        ficam fora do CMV. Ao salvar com “Aplicar filtros e vínculos a todos os meses abertos”, a escolha vale para o período inteiro.
+        ficam fora do CMV. Marcar um CFOP de compra como “Não considerar” tira do cálculo a <b>nota inteira</b> que tem esse CFOP. Ao salvar com “Aplicar
+        filtros e vínculos a todos os meses abertos”, a escolha vale para o período inteiro.
       </p>
       {bloco('E')}
       {bloco('S')}
@@ -893,10 +921,11 @@ function ItensImportados({ titulo, movimento, config, onClose }: { titulo: strin
   const [busca, setBusca] = useState('')
   const [tipo, setTipo] = useState<'' | 'E' | 'S'>('')
   const [situacao, setSituacao] = useState<'' | 'dentro' | 'fora'>('')
+  const porCfop = useMemo(() => notasForaPorCfop(movimento, config), [movimento, config])
   const linhas = useMemo(
     () =>
       movimento
-        .map((m) => ({ m, fora: motivoFora(m, config), trat: tratamentoCfop(m.cfop, config) }))
+        .map((m) => ({ m, fora: motivoFora(m, config, porCfop), trat: tratamentoCfop(m.cfop, config) }))
         .sort((a, b) => a.m.t.localeCompare(b.m.t) || (a.m.data ?? '').localeCompare(b.m.data ?? '') || a.m.cfop.localeCompare(b.m.cfop) || a.m.ncm.localeCompare(b.m.ncm)),
     [movimento, config],
   )

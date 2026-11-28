@@ -291,3 +291,23 @@ describe('kit com produtos do mesmo NCM', () => {
     expect(l.receita).toBe(3020.77)
   })
 })
+
+describe('CFOP desconsiderado tira a nota inteira', () => {
+  it('nota com item em CFOP marcado como Não considerar sai toda do cálculo', async () => {
+    const { calcularCmv, configPadrao, resumoNotas, motivoFora, notasForaPorCfop } = await import('./calculo')
+    const movs = [
+      mov({ cfop: '2923', qtd: 10, custo: 1000, nota: '50' }),
+      mov({ cfop: '2102', qtd: 5, custo: 500, nota: '50' }),
+      mov({ cfop: '2102', qtd: 2, custo: 200, nota: '51' }),
+    ]
+    const cfg = { ...configPadrao('simples'), cfops: { '2923': 'neutro' as const } }
+    const r = calcularCmv(movs, [], cfg)
+    expect(r.totais.compV).toBe(200)
+    const notas = resumoNotas(movs, cfg)
+    expect(notas.map((n) => [n.nota, n.foraPorCfop])).toEqual([['50', '2923'], ['51', null]])
+    const mapa = notasForaPorCfop(movs, cfg)
+    expect(movs.map((m) => motivoFora(m, cfg, mapa))).toEqual(['CFOP fora do CMV', 'Nota desconsiderada pelo CFOP 2923', null])
+    // sem a marcação, a nota 50 entra inteira
+    expect(calcularCmv(movs, [], configPadrao('simples')).totais.compV).toBe(1700)
+  })
+})
