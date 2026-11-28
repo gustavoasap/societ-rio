@@ -1584,6 +1584,17 @@ export function DetalheNcm({
     onConfig({ ...config, notasExcluidas: [...s] })
   }
   const n = (v: number, d = 2) => fmtNum(v, d)
+  // baixas por kit/vínculo separadas das vendas do próprio produto (cada venda do kit baixa uma vez cada componente)
+  const vendKit = l.memo.filter((x) => x.kit && x.tratamento === 'venda').reduce((s, x) => s + x.qtd, 0)
+  const devKit = l.memo.filter((x) => x.kit && x.tratamento === 'dev_venda').reduce((s, x) => s + x.qtd, 0)
+  const kitsTexto = [...new Set(l.memo.filter((x) => x.kit).map((x) => x.kit!))]
+    .map((k) => {
+      const v = (config.vinculos ?? []).find((x) => (x.desc || x.chave) === k)
+      const f = v ? v.componentes.filter((c) => c.ncm === l.ncm).reduce((s, c) => s + c.fator, 0) : 0
+      const q = l.memo.filter((x) => x.kit === k).reduce((s, x) => s + (x.tratamento === 'venda' ? x.qtd : -x.qtd), 0)
+      return f ? `${fmtQtd(q / f)} kit(s) líquidos × ${fmtQtd(f)} un. = ${fmtQtd(q)} — ${k.slice(0, 40)}` : k
+    })
+    .join('; ')
   const passos: [string, ReactNode, ReactNode, ReactNode?][] = [
     ['Estoque inicial', fmtQtd(l.eiQ), n(l.eiV), 'estoque final do mês anterior'],
     ['(+) Compras', fmtQtd(l.compQ), n(l.compV), 'notas de compra consideradas'],
@@ -1591,9 +1602,12 @@ export function DetalheNcm({
     ['(=) Compras líquidas', fmtQtd(l.liqQ), n(l.liqV), `${n(l.compV)} − ${n(l.devCompV)}`],
     ['(=) Disponível', fmtQtd(l.dispQ), n(l.dispV), 'estoque inicial + compras líquidas'],
     ['Custo médio ponderado', '', l.dispQ > 0 ? n(l.custoMedio, 4) : '—', l.dispQ > 0 ? `${n(l.dispV)} ÷ ${fmtQtd(l.dispQ)}` : 'sem quantidade disponível'],
-    ['Vendas (qtd)', fmtQtd(l.vendQ), '', 'inclui baixas por kit/vínculo'],
-    ['(−) Devoluções de venda (qtd)', fmtQtd(l.devVendQ), '', 'voltam ao estoque pelo custo médio'],
-    ['(=) Saídas líquidas (qtd)', fmtQtd(l.saidaQ), '', ''],
+    ['Vendas do próprio produto (qtd)', fmtQtd(l.vendQ - vendKit), '', 'vendas com o NCM deste produto, sem kit/vínculo'],
+    ...(vendKit || devKit
+      ? ([['Baixas por kit/vínculo (qtd)', fmtQtd(vendKit - devKit), '', kitsTexto]] as [string, ReactNode, ReactNode, ReactNode?][])
+      : []),
+    ['(−) Devoluções de venda (qtd)', fmtQtd(l.devVendQ - devKit), '', 'do próprio produto; voltam ao estoque pelo custo médio'],
+    ['(=) Saídas líquidas (qtd)', fmtQtd(l.saidaQ), '', vendKit || devKit ? 'próprio produto + baixas por kit, sem contar duas vezes' : ''],
     ['Estoque final', fmtQtd(l.efQ), n(l.efV), l.negativo ? 'zerado: saídas maiores que o disponível' : `(${fmtQtd(l.dispQ)} − ${fmtQtd(l.saidaQ)}) × ${n(l.custoMedio, 4)}`],
     ['CMV', '', n(l.cmv), `${n(l.eiV)} + ${n(l.liqV)} − ${n(l.efV)}`],
     ['Receita líquida', '', n(l.receita), 'vendas − devoluções de venda (valor contábil)'],
