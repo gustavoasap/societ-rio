@@ -87,7 +87,8 @@ export interface Vinculo {
   chave: string
   ncmVenda: string
   desc: string
-  componentes: { ncm: string; fator: number }[]
+  /** cada componente é um produto comprado (desc/cod só identificam; o custo é o médio do NCM). O mesmo NCM pode aparecer em vários. */
+  componentes: { ncm: string; fator: number; desc?: string; cod?: string }[]
 }
 
 export const chaveProdutoVendido = (m: Pick<MovCmv, 'cod' | 'desc'>) => (m.cod ? `P:${m.cod}` : `D:${m.desc.trim().toUpperCase()}`)
@@ -681,3 +682,39 @@ export function receberNota(movimento: MovCmv[], linhas: MovCmv[], origem: strin
 
 /** Tira do destino a nota trazida de `origem`. */
 export const devolverNota = (movimento: MovCmv[], chave: string, origem: string) => movimento.filter((m) => !(m.arq === `${ARQ_MOVIDA}${origem}` && chaveNota(m) === chave))
+
+/** Por que a linha ficou fora do cálculo (mesma ordem do calcularCmv); null quando entra. */
+export function motivoFora(m: MovCmv, cfg: ConfigCmv): string | null {
+  if ((cfg.parceirosExcluidos ?? []).includes(chaveParceiro(m))) return 'Fornecedor/cliente desconsiderado'
+  if ((cfg.produtosExcluidos ?? []).includes(chaveProdutoVendido(m))) return 'Produto desconsiderado'
+  const kn = chaveNota(m)
+  const destino = kn ? cfg.notasMovidas?.[kn] : null
+  if (destino) return `Nota levada para ${destino.slice(5)}/${destino.slice(0, 4)}`
+  if (kn && cfg.notasExcluidas.includes(kn)) return 'Nota desconsiderada'
+  if (tratamentoCfop(m.cfop, cfg) === 'neutro') return 'CFOP fora do CMV'
+  return null
+}
+
+const PALAVRAS_GENERICAS = new Set(['kit', 'kt', 'combo', 'conjunto', 'jogo', 'pack', 'de', 'da', 'do', 'das', 'dos', 'com', 'para', 'por', 'e', 'c', 'em', 'ml', 'un', 'und', 'unid', 'unidades', 'pcs', 'puro', 'natural', '100'])
+const semAc = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+
+/** Termos úteis para buscar o produto comprado a partir da descrição do vendido (sem "kit", "de", "com"...). */
+export const termosBusca = (texto: string) => [...new Set(semAc(texto).split(/[^a-z0-9]+/).filter((t) => t.length >= 3 && !PALAVRAS_GENERICAS.has(t)))]
+
+/** Produtos comprados que combinam com a busca: quanto mais termos batem, mais acima; o NCM de venda ganha prioridade. */
+export function sugerirComprados(comprados: ProdutoComprado[], busca: string, ncmVenda = ''): ProdutoComprado[] {
+  const termos = termosBusca(busca)
+  const d = busca.replace(/\D/g, '')
+  const ncmBusca = d.length >= 4 && d.length === busca.replace(/[\s.]/g, '').length ? d : ''
+  return comprados
+    .map((p) => {
+      const alvo = semAc(`${p.desc} ${p.cod}`)
+      let n = termos.filter((t) => alvo.includes(t)).length
+      if (ncmBusca && p.ncm.startsWith(ncmBusca)) n += 5
+      if (n > 0 && ncmVenda && p.ncm === ncmVenda) n += 0.5
+      return { p, n: termos.length || ncmBusca ? n : 1 }
+    })
+    .filter((x) => x.n > 0)
+    .sort((a, b) => b.n - a.n || a.p.desc.localeCompare(b.p.desc))
+    .map((x) => x.p)
+}

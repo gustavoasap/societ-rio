@@ -44,7 +44,7 @@ import {
 } from './calculo'
 import { lerRelatorioCmv } from './relatorio'
 import { planilhaCmv } from './exportar'
-import { AbaArquivos, AbaCfops, AbaEstoque, AbaNotas, AbaParceiros, AbaResultado, AbaVinculos } from './abas'
+import { AbaArquivos, AbaCfops, AbaEstoque, AbaNotas, AbaParceiros, AbaResultado, AbaVinculos, type CfopEmpresa } from './abas'
 import { Modal } from '../../components/ui'
 import { BASE_LEGAL, NOME_REGIME, ORIGEM_EI, fmtCnpj, fmtMoeda, mesCurto, nomeMes, somarMes } from './util'
 
@@ -81,7 +81,7 @@ interface Registro {
   updated_at: string
 }
 
-type Resumo = Pick<Registro, 'id' | 'competencia' | 'status' | 'ei_valor' | 'compras_valor' | 'ef_valor' | 'cmv_valor' | 'receita_valor' | 'origem_estoque_inicial' | 'updated_at'>
+type Resumo = Pick<Registro, 'id' | 'competencia' | 'status' | 'arquivos' | 'ei_valor' | 'compras_valor' | 'ef_valor' | 'cmv_valor' | 'receita_valor' | 'origem_estoque_inicial' | 'updated_at'>
 
 interface Rascunho {
   id: string | null
@@ -186,6 +186,10 @@ export function Cmv({ session }: { session: Session }) {
   const [sujo, setSujo] = useState(false)
   const [aba, setAba] = useState<Aba>('resultado')
   const [aplicarSeguintes, setAplicarSeguintes] = useState(true)
+  const [cfopsEmpresa, setCfopsEmpresa] = useState<CfopEmpresa[] | null>(null)
+  const [entradasEmpresa, setEntradasEmpresa] = useState<MovCmv[] | null>(null)
+  const pedido = useRef(0)
+  const avisoAoAbrir = useRef<string | null>(null) // aviso que deve sobreviver à troca de mês
   const [movendo, setMovendo] = useState<{ nota: ResumoNota; destino: string } | null>(null)
   const [carregando, setCarregando] = useState(false)
   const [ocupado, setOcupado] = useState<string | null>(null)
@@ -207,7 +211,7 @@ export function Cmv({ session }: { session: Session }) {
   const carregarHistorico = useCallback(async (id: string) => {
     const { data, error } = await supabase
       .from('cmv_apuracoes')
-      .select('id, competencia, status, ei_valor, compras_valor, ef_valor, cmv_valor, receita_valor, origem_estoque_inicial, updated_at')
+      .select('id, competencia, status, arquivos, ei_valor, compras_valor, ef_valor, cmv_valor, receita_valor, origem_estoque_inicial, updated_at')
       .eq('cliente_id', id)
       .order('competencia', { ascending: false })
     if (error) setErro(error.message)
@@ -216,13 +220,16 @@ export function Cmv({ session }: { session: Session }) {
 
   const carregarApuracao = useCallback(
     async (id: string, m: string, reg: string | null) => {
+      const n = ++pedido.current
       setCarregando(true)
       setErro(null)
-      setAviso(null)
+      setAviso(avisoAoAbrir.current)
+      avisoAoAbrir.current = null
       const [atual, ant] = await Promise.all([
         supabase.from('cmv_apuracoes').select('*').eq('cliente_id', id).eq('competencia', dataComp(m)).maybeSingle(),
         supabase.from('cmv_apuracoes').select('competencia, resultado, config').eq('cliente_id', id).lt('competencia', dataComp(m)).order('competencia', { ascending: false }).limit(1).maybeSingle(),
       ])
+      if (n !== pedido.current) return // já pediram outro mês/empresa
       const falha = atual.error ?? ant.error
       if (falha) setErro(falha.message)
       const pa = ant.data as { competencia: string; resultado: LinhaCmv[]; config: Partial<ConfigCmv> } | null
@@ -289,6 +296,49 @@ export function Cmv({ session }: { session: Session }) {
   const primeiro = !anterior
   const lacuna = anterior && somarMes(anterior.comp, 1) !== mes ? anterior.comp : null
 
+  /** Ao escolher a empresa, abre o último mês com movimento (ou o mês anterior ao atual, se não houver apuração). */
+  async function escolherEmpresa(id: string) {
+    setClienteId(id)
+    setCfopsEmpresa(null)
+    setEntradasEmpresa(null)
+    if (!id) return
+    const { data } = await supabase
+      .from('cmv_apuracoes')
+      .select('competencia')
+      .eq('cliente_id', id)
+      .or('compras_valor.neq.0,receita_valor.neq.0')
+      .order('competencia', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    const ultima = (data as { competencia: string } | null)?.competencia.slice(0, 7)
+    if (ultima) setMes(ultima)
+  }
+
+  /** CFOPs de todos os meses da empresa (aba CFOPs). */
+  const carregarCfopsEmpresa = useCallback(async (id: string) => {
+    const { data, error } = await supabase.from('cmv_apuracoes').select('competencia, movimento').eq('cliente_id', id)
+    if (error) return setErro(error.message)
+    const m = new Map<string, CfopEmpresa>()
+    const entradas: MovCmv[] = []
+    for (const a of (data as { competencia: string; movimento: MovCmv[] }[]) ?? []) {
+      entradas.push(...(a.movimento ?? []).filter((x) => x.t === 'E'))
+      const comp = a.competencia.slice(0, 7)
+      for (const x of a.movimento ?? []) {
+        const c = m.get(x.cfop) ?? { cfop: x.cfop, t: x.t, meses: [], itens: 0, valor: 0 }
+        if (!c.meses.includes(comp)) c.meses.push(comp)
+        c.itens += x.n
+        c.valor += x.valor
+        m.set(x.cfop, c)
+      }
+    }
+    setEntradasEmpresa(entradas)
+    setCfopsEmpresa([...m.values()].map((c) => ({ ...c, meses: c.meses.sort(), valor: Math.round(c.valor * 100) / 100 })))
+  }, [])
+
+  useEffect(() => {
+    if (clienteId && (aba === 'cfops' || aba === 'vinculos')) carregarCfopsEmpresa(clienteId)
+  }, [clienteId, aba, historico, carregarCfopsEmpresa])
+
   function mudar(p: Partial<Rascunho>) {
     setRascunho((r) => (r ? { ...r, ...p } : r))
     setSujo(true)
@@ -336,9 +386,12 @@ export function Cmv({ session }: { session: Session }) {
     if (error) return [error.message]
     const regs = (data as Registro[]) ?? []
     // filtros e vínculos deste mês aplicados aos meses seguintes abertos
+    // filtros e vínculos deste mês aplicados a todos os meses abertos depois do último mês fechado
+    const ultimaFechada = regs.filter((a) => a.status === 'fechada').map((a) => a.competencia.slice(0, 7)).sort().pop() ?? ''
     const configs = regs.map((a) => {
       const c = normalizarConfig(a.config, regime)
-      return configDeste && a.competencia.slice(0, 7) > mes && a.status === 'aberta' ? configSeguinte(configDeste, c) : c
+      const comp = a.competencia.slice(0, 7)
+      return configDeste && comp !== mes && comp > ultimaFechada && a.status === 'aberta' ? configSeguinte(configDeste, c) : c
     })
     const enc = encadearMeses(
       regs.map((a, i) => ({
@@ -370,7 +423,7 @@ export function Cmv({ session }: { session: Session }) {
         avisos.push(`${mesCurto(e.comp)}: ${e2.message}`)
         break
       }
-      if (e.comp > mes) avisos.push(`${mesCurto(e.comp)} recalculado: estoque inicial = estoque final de ${mesCurto(somarMes(e.comp, -1))}.`)
+      if (e.comp !== mes) avisos.push(`${mesCurto(e.comp)} recalculado.`)
     }
     return avisos
   }
@@ -424,8 +477,9 @@ export function Cmv({ session }: { session: Session }) {
     if (outrosMeses.size) {
       const lista = [...outrosMeses.keys()].sort()
       if (confirm(`Os arquivos também têm movimento de ${lista.map(mesCurto).join(', ')}.\n\nGravar esses meses também (cria ou atualiza a apuração de cada mês) e recalcular tudo em sequência?`)) {
-        const salvo = await salvar(novoRascunho)
-        if (!salvo) return
+        // o mês aberto só é gravado se recebeu movimento (ou já existia): não cria apuração vazia
+        const gravarAtual = novoRascunho.movimento.length > 0 || Boolean(novoRascunho.id)
+        if (gravarAtual && !(await salvar(novoRascunho))) return
         setOcupado('Gravando os outros meses...')
         for (const comp of lista) {
           const { data: ex, error } = await supabase.from('cmv_apuracoes').select('*').eq('cliente_id', clienteId).eq('competencia', dataComp(comp)).maybeSingle()
@@ -453,8 +507,16 @@ export function Cmv({ session }: { session: Session }) {
             break
           }
         }
+        avisos.push(...(await propagar()))
         setOcupado(null)
-        await recalcularSequencia()
+        await carregarHistorico(clienteId)
+        if (!gravarAtual) {
+          setSujo(false)
+          avisos.unshift(`Arquivos gravados de ${mesCurto(lista[0])} a ${mesCurto(lista[lista.length - 1])}. Abrindo ${mesCurto(lista[0])}.`)
+          avisoAoAbrir.current = avisos.join('\n')
+          setMes(lista[0])
+          return
+        } else await carregarApuracao(clienteId, mes, regime)
       } else avisos.push(`Movimento de ${lista.map(mesCurto).join(', ')} ignorado (só ${mesCurto(mes)} foi importado).`)
     }
     if (avisos.length) setAviso(avisos.join('\n'))
@@ -597,7 +659,7 @@ export function Cmv({ session }: { session: Session }) {
           <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_auto]">
             <div>
               <span className="mb-1.5 block text-xs font-semibold text-slate-600">Empresa (filiais consolidadas na matriz)</span>
-              <BuscaCliente itens={matrizes} value={clienteId} onChange={(id) => trocar(() => setClienteId(id))} />
+              <BuscaCliente itens={matrizes} value={clienteId} onChange={(id) => trocar(() => escolherEmpresa(id))} />
             </div>
             <div>
               <span className="mb-1.5 block text-xs font-semibold text-slate-600">Competência</span>
@@ -663,10 +725,10 @@ export function Cmv({ session }: { session: Session }) {
                       <button className={sujo ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => salvar()} disabled={!!ocupado}>
                         <Save className="h-4 w-4" /> Salvar
                       </button>
-                      {historico.some((h) => h.competencia.slice(0, 7) > mes) && (
-                        <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600" title="CFOPs, fornecedores/clientes, kits/vínculos e créditos deste mês passam para os meses seguintes abertos">
+                      {historico.some((h) => h.competencia.slice(0, 7) !== mes) && (
+                        <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600" title="CFOPs, fornecedores/clientes, produtos desconsiderados, kits/vínculos e créditos deste mês passam para os demais meses abertos (notas desconsideradas e movidas continuam de cada mês)">
                           <input type="checkbox" checked={aplicarSeguintes} onChange={(e) => setAplicarSeguintes(e.target.checked)} />
-                          Aplicar filtros e vínculos aos meses seguintes
+                          Aplicar filtros e vínculos a todos os meses abertos
                         </label>
                       )}
                     </>
@@ -769,9 +831,9 @@ export function Cmv({ session }: { session: Session }) {
                 />
               )}
               {aba === 'vinculos' && (
-                <AbaVinculos movimento={rascunho.movimento} estoque={rascunho.estoque} config={rascunho.config} res={res} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />
+                <AbaVinculos movimento={rascunho.movimento} entradasEmpresa={entradasEmpresa} estoque={rascunho.estoque} config={rascunho.config} res={res} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />
               )}
-              {aba === 'cfops' && <AbaCfops movimento={rascunho.movimento} config={rascunho.config} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />}
+              {aba === 'cfops' && <AbaCfops movimento={rascunho.movimento} config={rascunho.config} empresa={cfopsEmpresa} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />}
               {aba === 'parceiros' && <AbaParceiros movimento={rascunho.movimento} config={rascunho.config} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />}
               {aba === 'estoque' && (
                 <AbaEstoque
@@ -786,6 +848,7 @@ export function Cmv({ session }: { session: Session }) {
                 <AbaArquivos
                   arquivos={rascunho.arquivos}
                   movimento={rascunho.movimento}
+                  config={rascunho.config}
                   matrizCnpj={matriz?.cnpj ?? ''}
                   bloqueado={bloqueado}
                   onRemover={(id) => mudar({ arquivos: rascunho.arquivos.filter((a) => a.id !== id), movimento: rascunho.movimento.filter((m) => m.arq !== id) })}
@@ -866,6 +929,7 @@ function VisaoMensal({ historico, mes, ocupado, onAbrir, onRecalcular }: { histo
               <th className="px-2 py-2 text-left">Competência</th>
               <th className={th}>Estoque inicial</th>
               <th className="px-2 py-2 text-center">EI = EF anterior</th>
+              <th className="px-2 py-2 text-center">Arquivos</th>
               <th className={th}>(+) Compras líq.</th>
               <th className={th}>(−) Estoque final</th>
               <th className={th}>(=) CMV</th>
@@ -895,6 +959,13 @@ function VisaoMensal({ historico, mes, ocupado, onAbrir, onRecalcular }: { histo
                       <span className="font-semibold text-amber-600">⚠ {falta ? 'falta mês anterior' : 'não bate — recalcule'}</span>
                     )}
                   </td>
+                  <td className="px-2 py-1.5 text-center text-xs" title={(h.arquivos ?? []).map((x) => `${x.t === 'E' ? 'Entradas' : 'Saídas'}: ${x.nome}`).join('\n')}>
+                    {(h.arquivos ?? []).length ? (
+                      `${(h.arquivos ?? []).filter((x) => x.t === 'E').length ? 'E' : ''}${(h.arquivos ?? []).filter((x) => x.t === 'E').length && (h.arquivos ?? []).filter((x) => x.t === 'S').length ? ' + ' : ''}${(h.arquivos ?? []).filter((x) => x.t === 'S').length ? 'S' : ''}`
+                    ) : (
+                      <span className="text-amber-600">nenhum</span>
+                    )}
+                  </td>
                   <td className={td}>{fmtMoeda(Number(h.compras_valor))}</td>
                   <td className={td}>{fmtMoeda(Number(h.ef_valor))}</td>
                   <td className={`${td} font-semibold`}>{fmtMoeda(Number(h.cmv_valor))}</td>
@@ -907,7 +978,7 @@ function VisaoMensal({ historico, mes, ocupado, onAbrir, onRecalcular }: { histo
             })}
             {!ord.length && (
               <tr>
-                <td colSpan={10} className="px-2 py-4 text-center text-slate-400">
+                <td colSpan={11} className="px-2 py-4 text-center text-slate-400">
                   Nenhuma apuração salva para esta empresa.
                 </td>
               </tr>
@@ -918,6 +989,7 @@ function VisaoMensal({ historico, mes, ocupado, onAbrir, onRecalcular }: { histo
               <tr>
                 <td className="px-2 py-1.5">Período</td>
                 <td className={td}>{fmtMoeda(Number(ord[0].ei_valor))}</td>
+                <td />
                 <td />
                 <td className={td}>{fmtMoeda(soma((h) => h.compras_valor))}</td>
                 <td className={td}>{fmtMoeda(Number(ord[ord.length - 1].ef_valor))}</td>

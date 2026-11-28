@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { AlertTriangle, ArrowRightLeft, Eye, EyeOff, ClipboardPaste, Link2, Plus, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react'
+import { AlertTriangle, ArrowRightLeft, Check, Eye, EyeOff, ClipboardPaste, Link2, Plus, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react'
 import { classificarCfop, labelNatureza } from '../../tributario/engine/cfop'
 import type { MovEstoque } from '../../tributario/engine/estoque'
 import {
@@ -7,8 +7,14 @@ import {
   TRATAMENTOS_ENTRADA,
   TRATAMENTOS_SAIDA,
   lerEstoqueColado,
+  motivoFora,
+  tratamentoCfop,
+  tratamentoPadrao,
+  ARQ_MOVIDA,
   produtosComprados,
   produtosVendidos,
+  sugerirComprados,
+  termosBusca,
   resumoCfops,
   resumoNotas,
   resumoParceiros,
@@ -412,16 +418,49 @@ export function AbaNotas({
 
 // ---------------------------------------------------------------- CFOPs
 
-export function AbaCfops({ movimento, config, onConfig, bloqueado }: { movimento: MovCmv[]; config: ConfigCmv; onConfig: (c: ConfigCmv) => void; bloqueado: boolean }) {
-  const cfops = useMemo(() => resumoCfops(movimento, config), [movimento, config])
-  const mudar = (cfop: string, t: MovEstoque, padrao: MovEstoque) => {
+/** CFOP no período todo da empresa (todas as apurações). */
+export interface CfopEmpresa {
+  cfop: string
+  t: 'E' | 'S'
+  meses: string[]
+  itens: number
+  valor: number
+}
+
+export function AbaCfops({
+  movimento,
+  config,
+  empresa,
+  onConfig,
+  bloqueado,
+}: {
+  movimento: MovCmv[]
+  config: ConfigCmv
+  /** CFOPs de todos os meses da empresa (null enquanto carrega) */
+  empresa: CfopEmpresa[] | null
+  onConfig: (c: ConfigCmv) => void
+  bloqueado: boolean
+}) {
+  const doMes = useMemo(() => new Map(resumoCfops(movimento, config).map((c) => [c.cfop, c])), [movimento, config])
+  const linhas = useMemo(() => {
+    const m = new Map<string, { cfop: string; t: 'E' | 'S'; meses: string[]; itensMes: number; valorMes: number; valorPeriodo: number }>()
+    for (const e of empresa ?? []) m.set(e.cfop, { cfop: e.cfop, t: e.t, meses: e.meses, itensMes: 0, valorMes: 0, valorPeriodo: e.valor })
+    for (const c of doMes.values()) {
+      const x = m.get(c.cfop) ?? { cfop: c.cfop, t: c.t, meses: [], itensMes: 0, valorMes: 0, valorPeriodo: c.valor }
+      x.itensMes = c.itens
+      x.valorMes = c.valor
+      m.set(c.cfop, x)
+    }
+    return [...m.values()].sort((a, b) => a.cfop.localeCompare(b.cfop))
+  }, [empresa, doMes])
+  const mudar = (cfop: string, t: MovEstoque) => {
     const c = { ...config.cfops }
-    if (t === padrao) delete c[cfop]
+    if (t === tratamentoPadrao(cfop)) delete c[cfop]
     else c[cfop] = t
     onConfig({ ...config, cfops: c })
   }
   const bloco = (t: 'E' | 'S') => {
-    const lista = cfops.filter((c) => c.t === t)
+    const lista = linhas.filter((c) => c.t === t)
     return (
       <div>
         <h4 className="mb-2 text-sm font-bold text-slate-700">{t === 'E' ? 'Entradas' : 'Saídas'}</h4>
@@ -431,47 +470,49 @@ export function AbaCfops({ movimento, config, onConfig, bloqueado }: { movimento
               <tr className="border-b border-slate-200">
                 <th className={thL}>CFOP</th>
                 <th className={thL}>Natureza</th>
-                <th className={th}>Itens</th>
-                <th className={th}>Qtd</th>
-                <th className={th}>Valor contábil</th>
+                <th className={thL}>Aparece em</th>
+                <th className={th}>Itens no mês</th>
+                <th className={th}>Valor no mês</th>
+                <th className={th}>Valor no período</th>
                 <th className={thL}>Tratamento no CMV</th>
               </tr>
             </thead>
             <tbody>
-              {lista.map((c) => (
-                <tr key={c.cfop} className={`border-b border-slate-100 ${c.tratamento === 'neutro' ? 'text-slate-400' : ''}`}>
-                  <td className={`${tdL} font-mono font-semibold`}>{c.cfop}</td>
-                  <td className={`${tdL} text-xs`}>{labelNatureza(classificarCfop(c.cfop))}</td>
-                  <td className={td}>{c.itens}</td>
-                  <td className={td}>{fmtQtd(c.qtd)}</td>
-                  <td className={td}>{fmtNum(c.valor)}</td>
-                  <td className={tdL}>
-                    <div className="flex items-center gap-1">
-                      <select
-                        className="input w-auto py-1.5 text-xs"
-                        disabled={bloqueado}
-                        value={c.tratamento}
-                        onChange={(e) => mudar(c.cfop, e.target.value as MovEstoque, c.padrao)}
-                      >
-                        {(t === 'E' ? TRATAMENTOS_ENTRADA : TRATAMENTOS_SAIDA).map((x) => (
-                          <option key={x} value={x}>
-                            {NOME_TRATAMENTO[x]}
-                          </option>
-                        ))}
-                      </select>
-                      {c.tratamento !== c.padrao && (
-                        <button className="icon-btn h-7 w-7" disabled={bloqueado} title={`Voltar ao padrão: ${NOME_TRATAMENTO[c.padrao]}`} onClick={() => mudar(c.cfop, c.padrao, c.padrao)}>
-                          <RotateCcw className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {lista.map((c) => {
+                const trat = tratamentoCfop(c.cfop, config)
+                const padrao = tratamentoPadrao(c.cfop)
+                return (
+                  <tr key={c.cfop} className={`border-b border-slate-100 ${trat === 'neutro' ? 'text-slate-400' : ''} ${c.itensMes ? '' : 'bg-slate-50/60'}`}>
+                    <td className={`${tdL} font-mono font-semibold`}>{c.cfop}</td>
+                    <td className={`${tdL} text-xs`}>{labelNatureza(classificarCfop(c.cfop))}</td>
+                    <td className={`${tdL} text-xs`}>{c.meses.length ? c.meses.map(mesCurto).join(', ') : 'este mês'}</td>
+                    <td className={td}>{c.itensMes || '—'}</td>
+                    <td className={td}>{c.itensMes ? fmtNum(c.valorMes) : '—'}</td>
+                    <td className={td}>{fmtNum(c.valorPeriodo)}</td>
+                    <td className={tdL}>
+                      <div className="flex items-center gap-1">
+                        <select className="input w-auto py-1.5 text-xs" disabled={bloqueado} value={trat} onChange={(e) => mudar(c.cfop, e.target.value as MovEstoque)}>
+                          {(t === 'E' ? TRATAMENTOS_ENTRADA : TRATAMENTOS_SAIDA).map((x) => (
+                            <option key={x} value={x}>
+                              {NOME_TRATAMENTO[x]}
+                              {x === padrao ? ' (padrão)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                        {trat !== padrao && (
+                          <button className="icon-btn h-7 w-7" disabled={bloqueado} title={`Voltar ao padrão: ${NOME_TRATAMENTO[padrao]}`} onClick={() => mudar(c.cfop, padrao)}>
+                            <RotateCcw className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
               {!lista.length && (
                 <tr>
-                  <td colSpan={6} className="px-3 py-4 text-center text-slate-400">
-                    Sem {t === 'E' ? 'registro de entradas' : 'registro de saídas'} importado.
+                  <td colSpan={7} className="px-3 py-4 text-center text-slate-400">
+                    {empresa === null ? 'Carregando os CFOPs da empresa...' : `Sem ${t === 'E' ? 'registro de entradas' : 'registro de saídas'} importado.`}
                   </td>
                 </tr>
               )}
@@ -484,8 +525,9 @@ export function AbaCfops({ movimento, config, onConfig, bloqueado }: { movimento
   return (
     <div className="space-y-4">
       <p className="rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-800">
-        O tratamento padrão segue a natureza do CFOP (Ajuste SINIEF 07/2001). Transferências entre matriz e filial (x152), remessas e retornos de armazém/
-        marketplace (x905, x907, x949) não entram no CMV: a mercadoria continua sendo da empresa. Ajuste aqui se algum CFOP for usado de outro jeito.
+        Aqui aparecem os CFOPs de <b>todos os meses</b> importados da empresa (as linhas em cinza não têm movimento no mês aberto). O tratamento padrão segue a
+        natureza do CFOP (Ajuste SINIEF 07/2001): transferências entre matriz e filial (x152), remessas e retornos de armazém/marketplace (x905, x907, x949) já
+        ficam fora do CMV. Ao salvar com “Aplicar filtros e vínculos a todos os meses abertos”, a escolha vale para o período inteiro.
       </p>
       {bloco('E')}
       {bloco('S')}
@@ -739,67 +781,224 @@ function NumeroBR({ value, onChange, casas, className, disabled }: { value: numb
 export function AbaArquivos({
   arquivos,
   movimento,
+  config,
   matrizCnpj,
   onRemover,
   bloqueado,
 }: {
   arquivos: ArquivoCmv[]
   movimento: MovCmv[]
+  config: ConfigCmv
   matrizCnpj: string
   onRemover: (id: string) => void
   bloqueado: boolean
 }) {
+  const [vendo, setVendo] = useState<{ titulo: string; arq: string | null } | null>(null)
+  const movidas = movimento.filter((m) => m.arq.startsWith(ARQ_MOVIDA))
   return (
-    <Tabela>
-      <table className="w-full text-sm">
-        <thead className="bg-slate-50">
-          <tr className="border-b border-slate-200">
-            <th className={thL}>Arquivo</th>
-            <th className={thL}>Registro</th>
-            <th className={thL}>Estabelecimento</th>
-            <th className={th}>Itens no mês</th>
-            <th className={thL}>Importado em</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {arquivos.map((a) => {
-            const itens = movimento.filter((m) => m.arq === a.id).reduce((s, m) => s + m.n, 0)
-            return (
-              <tr key={a.id} className="border-b border-slate-100">
-                <td className={tdL}>
-                  <div className="max-w-96 truncate" title={a.nome}>
-                    {a.nome}
-                  </div>
-                </td>
-                <td className={tdL}>{a.t === 'E' ? 'Entradas' : 'Saídas'}</td>
-                <td className={tdL}>
-                  <div>{a.cnpj === matrizCnpj ? 'Matriz' : a.cnpj ? `Filial ${a.cnpj.slice(8, 12)}` : '—'}</div>
-                  <div className="text-xs text-slate-400">{fmtCnpj(a.cnpj)}</div>
-                </td>
-                <td className={td}>{itens}</td>
-                <td className={`${tdL} text-xs`}>{new Date(a.importado_em).toLocaleString('pt-BR')}</td>
-                <td className="px-1">
-                  {!bloqueado && (
-                    <button className="icon-btn h-7 w-7 hover:text-rose-600" onClick={() => onRemover(a.id)} title="Remover o arquivo e o movimento dele">
-                      <Trash2 className="h-3.5 w-3.5" />
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm text-slate-600">
+          {arquivos.length} arquivo(s) neste mês · {movimento.reduce((s, m) => s + m.n, 0)} item(ns) lidos
+        </span>
+        {movimento.length > 0 && (
+          <button className="btn-secondary btn-sm ml-auto" onClick={() => setVendo({ titulo: 'Todos os itens importados do mês', arq: null })}>
+            <Eye className="h-3.5 w-3.5" /> Ver todos os itens do mês
+          </button>
+        )}
+      </div>
+      <Tabela>
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50">
+            <tr className="border-b border-slate-200">
+              <th className={thL}>Arquivo</th>
+              <th className={thL}>Registro</th>
+              <th className={thL}>Estabelecimento</th>
+              <th className={th}>Itens no mês</th>
+              <th className={thL}>Importado em</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {arquivos.map((a) => {
+              const itens = movimento.filter((m) => m.arq === a.id).reduce((s, m) => s + m.n, 0)
+              return (
+                <tr key={a.id} className="border-b border-slate-100">
+                  <td className={tdL}>
+                    <div className="max-w-96 truncate" title={a.nome}>
+                      {a.nome}
+                    </div>
+                  </td>
+                  <td className={tdL}>{a.t === 'E' ? 'Entradas' : 'Saídas'}</td>
+                  <td className={tdL}>
+                    <div>{a.cnpj === matrizCnpj ? 'Matriz' : a.cnpj ? `Filial ${a.cnpj.slice(8, 12)}` : '—'}</div>
+                    <div className="text-xs text-slate-400">{fmtCnpj(a.cnpj)}</div>
+                  </td>
+                  <td className={td}>{itens}</td>
+                  <td className={`${tdL} text-xs`}>{new Date(a.importado_em).toLocaleString('pt-BR')}</td>
+                  <td className="px-1 whitespace-nowrap">
+                    <button className="btn-secondary btn-sm" onClick={() => setVendo({ titulo: a.nome, arq: a.id })}>
+                      <Eye className="h-3.5 w-3.5" /> Ver itens
                     </button>
-                  )}
+                    {!bloqueado && (
+                      <button className="icon-btn ml-1 h-7 w-7 hover:text-rose-600" onClick={() => onRemover(a.id)} title="Remover o arquivo e o movimento dele">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              )
+            })}
+            {movidas.length > 0 && (
+              <tr className="border-b border-slate-100 text-sky-800">
+                <td className={tdL} colSpan={3}>
+                  Notas trazidas de outra competência
+                </td>
+                <td className={td}>{movidas.reduce((s, m) => s + m.n, 0)}</td>
+                <td />
+                <td className="px-1">
+                  <button className="btn-secondary btn-sm" onClick={() => setVendo({ titulo: 'Notas trazidas de outra competência', arq: ARQ_MOVIDA })}>
+                    <Eye className="h-3.5 w-3.5" /> Ver itens
+                  </button>
                 </td>
               </tr>
-            )
-          })}
-          {!arquivos.length && (
-            <tr>
-              <td colSpan={6} className="px-3 py-6 text-center text-slate-400">
-                <AlertTriangle className="mx-auto mb-1 h-5 w-5" />
-                Nenhum arquivo importado neste mês.
-              </td>
+            )}
+            {!arquivos.length && !movidas.length && (
+              <tr>
+                <td colSpan={6} className="px-3 py-6 text-center text-slate-400">
+                  <AlertTriangle className="mx-auto mb-1 h-5 w-5" />
+                  Nenhum arquivo neste mês. Se o relatório é de outros meses, veja a Visão mensal (coluna Arquivos) e abra o mês correspondente.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </Tabela>
+      {vendo && (
+        <ItensImportados
+          titulo={vendo.titulo}
+          movimento={vendo.arq === null ? movimento : vendo.arq === ARQ_MOVIDA ? movidas : movimento.filter((m) => m.arq === vendo.arq)}
+          config={config}
+          onClose={() => setVendo(null)}
+        />
+      )}
+    </div>
+  )
+}
+
+const CURTO: Record<MovEstoque, string> = { compra: 'Compra', dev_compra: 'Dev. compra', venda: 'Venda', dev_venda: 'Dev. venda', neutro: 'Fora' }
+
+/** Itens lidos do relatório (agrupados por CFOP × NCM × produto × parceiro × nota), com a situação no cálculo. */
+function ItensImportados({ titulo, movimento, config, onClose }: { titulo: string; movimento: MovCmv[]; config: ConfigCmv; onClose: () => void }) {
+  const [busca, setBusca] = useState('')
+  const [tipo, setTipo] = useState<'' | 'E' | 'S'>('')
+  const [situacao, setSituacao] = useState<'' | 'dentro' | 'fora'>('')
+  const linhas = useMemo(
+    () =>
+      movimento
+        .map((m) => ({ m, fora: motivoFora(m, config), trat: tratamentoCfop(m.cfop, config) }))
+        .sort((a, b) => a.m.t.localeCompare(b.m.t) || (a.m.data ?? '').localeCompare(b.m.data ?? '') || a.m.cfop.localeCompare(b.m.cfop) || a.m.ncm.localeCompare(b.m.ncm)),
+    [movimento, config],
+  )
+  const lista = useMemo(() => {
+    const t = semAcento(busca.trim())
+    const d = t.replace(/\D/g, '')
+    return linhas.filter(
+      ({ m, fora }) =>
+        (!tipo || m.t === tipo) &&
+        (!situacao || (situacao === 'fora' ? fora : !fora)) &&
+        (!t ||
+          semAcento(`${m.desc} ${m.cod ?? ''} ${m.nome}`).includes(t) ||
+          (d.length >= 3 && (m.ncm.includes(d) || m.doc.includes(d) || (m.nota ?? '').includes(d))) ||
+          m.cfop === d),
+    )
+  }, [linhas, busca, tipo, situacao])
+  const soma = (f: (m: MovCmv) => number) => lista.reduce((s, x) => s + f(x.m), 0)
+  return (
+    <Modal title="Itens importados" subtitulo={titulo} largura="max-w-7xl" onClose={onClose}>
+      <div className="flex flex-wrap items-center gap-3">
+        <Busca value={busca} onChange={setBusca} placeholder="Produto, código, parceiro, NCM, nota ou CFOP" />
+        <select className="input w-auto py-2" value={tipo} onChange={(e) => setTipo(e.target.value as typeof tipo)}>
+          <option value="">Entradas e saídas</option>
+          <option value="E">Só entradas</option>
+          <option value="S">Só saídas</option>
+        </select>
+        <select className="input w-auto py-2" value={situacao} onChange={(e) => setSituacao(e.target.value as typeof situacao)}>
+          <option value="">Todos</option>
+          <option value="dentro">Entram no cálculo</option>
+          <option value="fora">Fora do cálculo</option>
+        </select>
+        <span className="ml-auto text-xs text-slate-500">
+          {lista.length} linha(s) · {soma((m) => m.n)} item(ns) · valor {fmtMoeda(soma((m) => m.valor))}
+        </span>
+      </div>
+      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50">
+            <tr className="border-b border-slate-200">
+              <th className={thL}>Tipo</th>
+              <th className={thL}>Data / nota</th>
+              <th className={thL}>CFOP</th>
+              <th className={thL}>NCM</th>
+              <th className={thL}>Produto</th>
+              <th className={thL}>Fornecedor / cliente</th>
+              <th className={th}>Itens</th>
+              <th className={th}>Qtd</th>
+              <th className={th}>Custo</th>
+              <th className={th}>Valor contábil</th>
+              <th className={thL}>No cálculo</th>
             </tr>
-          )}
-        </tbody>
-      </table>
-    </Tabela>
+          </thead>
+          <tbody>
+            {lista.slice(0, 1000).map(({ m, fora, trat }, i) => (
+              <tr key={i} className={`border-b border-slate-100 align-top ${fora ? 'text-slate-400' : ''}`}>
+                <td className={tdL}>{m.t === 'E' ? 'Entrada' : 'Saída'}</td>
+                <td className={`${tdL} text-xs whitespace-nowrap`}>
+                  {m.data ? formatarData(m.data) : '—'}
+                  {m.nota && <div className="font-mono">NF {m.nota}</div>}
+                </td>
+                <td className={`${tdL} font-mono text-xs`}>{m.cfop}</td>
+                <td className={`${tdL} font-mono text-xs whitespace-nowrap`}>{fmtNcm(m.ncm)}</td>
+                <td className={tdL}>
+                  <div className="max-w-72 truncate" title={m.desc}>
+                    {m.desc}
+                  </div>
+                  <div className="font-mono text-xs text-slate-400">
+                    {m.cod}
+                    {m.un ? ` · ${m.un}` : ''}
+                  </div>
+                </td>
+                <td className={tdL}>
+                  <div className="max-w-64 truncate" title={m.nome}>
+                    {m.nome || '—'}
+                  </div>
+                  <div className="text-xs text-slate-400">{fmtCnpj(m.doc)}</div>
+                </td>
+                <td className={td}>{m.n}</td>
+                <td className={td}>{fmtQtd(m.qtd)}</td>
+                <td className={td}>{fmtNum(m.custo)}</td>
+                <td className={td}>{fmtNum(m.valor)}</td>
+                <td className={`${tdL} text-xs whitespace-nowrap`} title={fora ?? NOME_TRATAMENTO[trat]}>
+                  {fora ? <span className="text-rose-600">{fora}</span> : <span className="text-emerald-700">✓ {CURTO[trat]}</span>}
+                </td>
+              </tr>
+            ))}
+            {!lista.length && (
+              <tr>
+                <td colSpan={11} className="px-3 py-6 text-center text-slate-400">
+                  Nenhum item com esses filtros.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {lista.length > 1000 && <p className="text-xs text-slate-500">Mostrando 1.000 de {lista.length} linhas. Use a busca ou os filtros para ver as demais.</p>}
+      <p className="text-xs text-slate-500">
+        Os itens aparecem somados por CFOP × NCM × produto × fornecedor/cliente (e por nota nas compras e devoluções de compra). Vendas para pessoa física ficam
+        juntas em “Consumidores pessoa física”.
+      </p>
+    </Modal>
   )
 }
 
@@ -814,10 +1013,21 @@ const SITUACAO: Record<SituacaoVendido, { rotulo: string; cor: string }> = {
   excluido: { rotulo: 'Fora do cálculo', cor: 'bg-slate-200 text-slate-600 ring-slate-300' },
 }
 
-const textoComponentes = (v: Vinculo) => v.componentes.map((c) => `${fmtQtd(c.fator)}× ${fmtNcm(c.ncm)}`).join(' + ')
+/** "3× 3302.90.19 (Bamboo + Vanilla + Lavanda)": componentes do mesmo NCM somados. */
+const textoComponentes = (v: Vinculo) => {
+  const m = new Map<string, { fator: number; nomes: string[] }>()
+  for (const c of v.componentes) {
+    const x = m.get(c.ncm) ?? { fator: 0, nomes: [] }
+    x.fator += c.fator
+    if (c.desc) x.nomes.push(c.desc.length > 28 ? `${c.desc.slice(0, 28)}…` : c.desc)
+    m.set(c.ncm, x)
+  }
+  return [...m].map(([ncm, x]) => `${fmtQtd(x.fator)}× ${fmtNcm(ncm)}${x.nomes.length ? ` (${x.nomes.join(' + ')})` : ''}`).join(' + ')
+}
 
 export function AbaVinculos({
   movimento,
+  entradasEmpresa,
   estoque,
   config,
   res,
@@ -825,6 +1035,8 @@ export function AbaVinculos({
   bloqueado,
 }: {
   movimento: MovCmv[]
+  /** entradas de todos os meses da empresa (catálogo de produtos comprados); null enquanto carrega */
+  entradasEmpresa: MovCmv[] | null
   estoque: EstoqueNcm[]
   config: ConfigCmv
   res: ResultadoCmv
@@ -835,7 +1047,7 @@ export function AbaVinculos({
   const [busca, setBusca] = useState('')
   const [editando, setEditando] = useState<{ produto: ProdutoVendido | null; vinculo: Vinculo } | null>(null)
   const vendidos = useMemo(() => produtosVendidos(movimento, config, res), [movimento, config, res])
-  const comprados = useMemo(() => produtosComprados(movimento, estoque, config), [movimento, estoque, config])
+  const comprados = useMemo(() => produtosComprados(entradasEmpresa ?? movimento, estoque, config), [entradasEmpresa, movimento, estoque, config])
   const pend = vendidos.filter((p) => p.situacao === 'sem_compra' || p.situacao === 'negativo' || p.situacao === 'kit')
   const lista = useMemo(() => {
     const t = semAcento(busca.trim())
@@ -1013,22 +1225,21 @@ function EditorVinculo({
   onRemover: () => void
 }) {
   const [v, setV] = useState<Vinculo>(inicial)
-  const [busca, setBusca] = useState(() => (produto ? produto.desc.split(/\s+/).slice(0, 2).join(' ') : ''))
+  const [busca, setBusca] = useState(() => (produto ? termosBusca(produto.desc).join(' ') : ''))
   const chaveProduto = produto ? (produto.cod ? `P:${produto.cod}` : `D:${produto.desc.trim().toUpperCase()}`) : inicial.chave
   const porNcm = v.chave.startsWith('N:')
-  const sugestoes = useMemo(() => {
-    const termos = semAcento(busca.trim()).split(/\s+/).filter(Boolean)
-    const d = busca.replace(/\D/g, '')
-    return comprados.filter((p) => !termos.length || termos.every((t) => semAcento(`${p.desc} ${p.cod}`).includes(t)) || (d.length >= 4 && p.ncm.includes(d))).slice(0, 30)
-  }, [comprados, busca])
+  const sugestoes = useMemo(() => sugerirComprados(comprados, busca, v.ncmVenda).slice(0, 40), [comprados, busca, v.ncmVenda])
   const comps = v.componentes
-  const setComp = (i: number, c: Partial<{ ncm: string; fator: number }>) => setV({ ...v, componentes: comps.map((x, j) => (j === i ? { ...x, ...c } : x)) })
-  const adicionar = (ncm: string) => {
-    const i = comps.findIndex((c) => c.ncm === ncm)
-    if (i >= 0) return
-    const vazio = comps.findIndex((c) => !c.ncm)
-    setV({ ...v, componentes: vazio >= 0 ? comps.map((c, j) => (j === vazio ? { ...c, ncm } : c)) : [...comps, { ncm, fator: 1 }] })
+  const setComp = (i: number, c: Partial<{ ncm: string; fator: number }>) => setV({ ...v, componentes: comps.map((x, j) => (j === i ? { ...x, ...c, ...(c.ncm !== undefined ? { desc: undefined, cod: undefined } : {}) } : x)) })
+  const jaTem = (p: ProdutoComprado) => comps.some((c) => c.ncm === p.ncm && (c.cod ? c.cod === p.cod : c.desc === p.desc))
+  /** cada clique adiciona um produto comprado como componente (pode repetir o NCM: kit com 3 essências do mesmo NCM) */
+  const adicionar = (p: ProdutoComprado) => {
+    if (jaTem(p)) return
+    const novo = { ncm: p.ncm, fator: 1, desc: p.desc, cod: p.cod || undefined }
+    const vazio = comps.findIndex((c) => !c.ncm || (c.ncm === p.ncm && !c.desc && !c.cod))
+    setV({ ...v, componentes: vazio >= 0 ? comps.map((c, j) => (j === vazio ? { ...novo, fator: c.fator || 1 } : c)) : [...comps, novo] })
   }
+  const totalPorNcm = comps.reduce<Record<string, number>>((m, c) => (c.ncm ? { ...m, [c.ncm]: (m[c.ncm] ?? 0) + c.fator } : m), {})
   const valido = comps.some((c) => /^\d{8}$/.test(c.ncm) && c.fator > 0) && comps.every((c) => !c.ncm || (/^\d{8}$/.test(c.ncm) && c.fator > 0))
   return (
     <Modal
@@ -1079,7 +1290,9 @@ function EditorVinculo({
             />
             <span className="text-sm text-slate-500">un. do NCM</span>
             <input className="input w-36 py-1.5 font-mono" placeholder="NCM comprado" value={c.ncm} onChange={(e) => setComp(i, { ncm: e.target.value.replace(/\D/g, '').slice(0, 8) })} />
-            <span className="min-w-0 flex-1 truncate text-xs text-slate-400">{comprados.find((p) => p.ncm === c.ncm)?.desc ?? (c.ncm.length === 8 ? 'NCM sem compra neste mês' : '')}</span>
+            <span className="min-w-0 flex-1 truncate text-xs text-slate-500" title={c.desc}>
+              {c.desc ?? comprados.find((p) => p.ncm === c.ncm)?.desc ?? (c.ncm.length === 8 ? 'NCM sem compra no período' : '')}
+            </span>
             {comps.length > 1 && (
               <button className="icon-btn h-7 w-7 hover:text-rose-600" onClick={() => setV({ ...v, componentes: comps.filter((_, j) => j !== i) })} aria-label="Remover componente">
                 <Trash2 className="h-3.5 w-3.5" />
@@ -1090,14 +1303,28 @@ function EditorVinculo({
         <button className="btn-ghost btn-sm" onClick={() => setV({ ...v, componentes: [...comps, { ncm: '', fator: 1 }] })}>
           <Plus className="h-3.5 w-3.5" /> Adicionar componente
         </button>
+        {Object.keys(totalPorNcm).length > 0 && (
+          <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+            Cada unidade vendida baixa:{' '}
+            {Object.entries(totalPorNcm)
+              .map(([ncm, q]) => `${fmtQtd(q)} un. do NCM ${fmtNcm(ncm)}`)
+              .join(' + ')}
+            . Produtos do mesmo NCM saem pelo mesmo custo médio (o cálculo é por NCM).
+          </div>
+        )}
       </div>
       <div className="space-y-2 rounded-xl bg-white p-4 ring-1 ring-slate-200">
-        <div className="text-xs font-semibold text-slate-600">Produtos comprados (clique para usar o NCM)</div>
+        <div className="text-xs font-semibold text-slate-600">Produtos comprados no período (clique para adicionar cada produto do kit)</div>
         <Busca value={busca} onChange={setBusca} placeholder="Buscar produto comprado ou NCM" />
         <ul className="max-h-60 divide-y divide-slate-100 overflow-y-auto text-sm">
           {sugestoes.map((p) => (
             <li key={`${p.ncm}|${p.cod}|${p.desc}`}>
-              <button className="flex w-full cursor-pointer items-center gap-3 px-2 py-1.5 text-left hover:bg-brand-50" onClick={() => adicionar(p.ncm)}>
+              <button
+                className={`flex w-full cursor-pointer items-center gap-3 px-2 py-1.5 text-left hover:bg-brand-50 ${jaTem(p) ? 'bg-emerald-50 text-emerald-800' : ''}`}
+                onClick={() => adicionar(p)}
+                disabled={jaTem(p)}
+              >
+                {jaTem(p) ? <Check className="h-3.5 w-3.5 shrink-0" /> : <Plus className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
                 <span className="font-mono text-xs text-slate-500">{fmtNcm(p.ncm)}</span>
                 <span className="min-w-0 flex-1 truncate">{p.desc}</span>
                 <span className="text-xs whitespace-nowrap text-slate-400">
@@ -1106,7 +1333,7 @@ function EditorVinculo({
               </button>
             </li>
           ))}
-          {!sugestoes.length && <li className="px-2 py-2 text-slate-400">Nenhum produto comprado com esse texto neste mês. Digite o NCM direto no componente.</li>}
+          {!sugestoes.length && <li className="px-2 py-2 text-slate-400">Nenhum produto comprado com esse texto no período. Busque por outra palavra ou pelo NCM, ou digite o NCM direto no componente.</li>}
         </ul>
       </div>
     </Modal>
