@@ -236,3 +236,58 @@ describe('produtos desconsiderados', () => {
     expect(produtosVendidos(movs, cfg, r).find((p) => p.cod === 'DRAGAO')!.situacao).toBe('excluido')
   })
 })
+
+describe('motivoFora', () => {
+  it('explica por que a linha não entra, na mesma conta do cálculo', async () => {
+    const { calcularCmv, configPadrao, motivoFora, chaveNota } = await import('./calculo')
+    const movs = [
+      mov({ qtd: 10, custo: 1000, nota: '1' }),
+      mov({ qtd: 1, custo: 10, nota: '2' }),
+      mov({ qtd: 1, custo: 10, nota: '3' }),
+      mov({ t: 'S', cfop: '5949', qtd: 4, valor: 400, doc: '15436940000103', nome: 'AMAZON' }),
+      mov({ t: 'S', cfop: '6949', qtd: 4, valor: 400, doc: '1', nome: 'X' }),
+      mov({ t: 'S', cfop: '5102', qtd: 1, valor: 9, cod: 'DRAGAO' }),
+    ]
+    const cfg = { ...configPadrao('simples'), parceirosExcluidos: ['15436940000103'], produtosExcluidos: ['P:DRAGAO'], notasExcluidas: [chaveNota(movs[1])], notasMovidas: { [chaveNota(movs[2])]: '2026-06' } }
+    expect(movs.map((m) => motivoFora(m, cfg))).toEqual([null, 'Nota desconsiderada', 'Nota levada para 06/2026', 'Fornecedor/cliente desconsiderado', 'CFOP fora do CMV', 'Produto desconsiderado'])
+    const r = calcularCmv(movs, [], cfg)
+    const ig = r.ignorados
+    expect(ig.parceiros + ig.produtos + ig.movidas + ig.notas + ig.cfops).toBe(movs.filter((m) => motivoFora(m, cfg)).length)
+  })
+})
+
+describe('kit com produtos do mesmo NCM', () => {
+  it('três essências do mesmo NCM baixam 3 unidades por kit, e a busca acha as essências', async () => {
+    const { calcularCmv, configPadrao, produtosComprados, sugerirComprados } = await import('./calculo')
+    const movs = [
+      mov({ ncm: '33029019', cod: 'VLAR0537', desc: 'Essencia Hidrossoluvel de Bamboo 10ml', qtd: 100, custo: 584.59 }),
+      mov({ ncm: '33029019', cod: 'VLAR0538', desc: 'Essencia Hidrossoluvel de Vanilla 10ml', qtd: 100, custo: 584.59 }),
+      mov({ ncm: '33029019', cod: 'VLAR0542', desc: 'Essencia Hidrossoluvel de Lavanda 10ml', qtd: 100, custo: 584.59 }),
+      mov({ ncm: '96032900', cod: 'X', desc: 'Escova', qtd: 1, custo: 10 }),
+      mov({ t: 'S', cfop: '6106', ncm: '33029019', cod: 'AD-KT09-ABNQ', desc: 'Kit Essencia Hidrossoluvel. Vanilla. Lavanda e Bam', qtd: 98, valor: 3020.77 }),
+    ]
+    const cfg = configPadrao('simples')
+    const sug = sugerirComprados(produtosComprados(movs, [], cfg), 'Kit Essencia Hidrossoluvel. Vanilla. Lavanda e Bam', '33029019')
+    expect(sug.slice(0, 3).map((p) => p.cod).sort()).toEqual(['VLAR0537', 'VLAR0538', 'VLAR0542'])
+    expect(sug.some((p) => p.cod === 'X')).toBe(false)
+    const comKit = {
+      ...cfg,
+      vinculos: [
+        {
+          chave: 'P:AD-KT09-ABNQ',
+          ncmVenda: '33029019',
+          desc: 'Kit',
+          componentes: [
+            { ncm: '33029019', fator: 1, cod: 'VLAR0537' },
+            { ncm: '33029019', fator: 1, cod: 'VLAR0538' },
+            { ncm: '33029019', fator: 1, cod: 'VLAR0542' },
+          ],
+        },
+      ],
+    }
+    const l = calcularCmv(movs, [], comKit).linhas.find((x) => x.ncm === '33029019')!
+    expect(l.vendQ).toBe(294)
+    expect(l.efQ).toBe(6)
+    expect(l.receita).toBe(3020.77)
+  })
+})
