@@ -1339,3 +1339,104 @@ function EditorVinculo({
     </Modal>
   )
 }
+
+// ---------------------------------------------------------------- Estoque final por NCM (inventário do mês)
+
+export function AbaEstoqueFinal({ res, competencia }: { res: ResultadoCmv; competencia: string }) {
+  const [busca, setBusca] = useState('')
+  const [comSaldo, setComSaldo] = useState(true)
+  const linhas = useMemo(() => {
+    const t = semAcento(busca.trim())
+    const d = t.replace(/\D/g, '')
+    return res.linhas.filter((l) => (!comSaldo || l.efQ !== 0 || l.eiQ !== 0) && (!t || (d && l.ncm.includes(d)) || semAcento(l.desc).includes(t)))
+  }, [res.linhas, busca, comSaldo])
+  const soma = (f: (l: LinhaCmv) => number) => linhas.reduce((s, l) => s + f(l), 0)
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <Busca value={busca} onChange={setBusca} placeholder="NCM ou descrição" />
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-600">
+          <input type="checkbox" checked={comSaldo} onChange={(e) => setComSaldo(e.target.checked)} /> Só NCMs com estoque
+        </label>
+        <span className="ml-auto text-sm text-slate-600">
+          Estoque final em {mesCurto(competencia)}: <b className="text-slate-900">{fmtMoeda(res.totais.efV)}</b>
+        </span>
+      </div>
+      <Tabela>
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50">
+            <tr className="border-b border-slate-200">
+              <th className={thL} rowSpan={2}>NCM</th>
+              <th className={thL} rowSpan={2}>Descrição</th>
+              <th className={thL} rowSpan={2}>Unid.</th>
+              <th className={`${th} border-l border-slate-200 text-center`} colSpan={3}>Estoque inicial</th>
+              <th className={`${th} border-l border-slate-200 text-center`} colSpan={3}>Estoque final</th>
+              <th className={`${th} border-l border-slate-200`} rowSpan={2}>Variação</th>
+            </tr>
+            <tr className="border-b border-slate-200">
+              <th className={`${th} border-l border-slate-200`}>Qtd</th>
+              <th className={th}>V. unit.</th>
+              <th className={th}>Total</th>
+              <th className={`${th} border-l border-slate-200`}>Qtd</th>
+              <th className={th}>Custo médio</th>
+              <th className={th}>Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {linhas.map((l) => {
+              const variacao = l.efV - l.eiV
+              return (
+                <tr key={l.ncm} className="border-b border-slate-100 hover:bg-slate-50/60">
+                  <td className={`${tdL} font-mono text-xs font-semibold whitespace-nowrap`}>{fmtNcm(l.ncm)}</td>
+                  <td className={tdL}>
+                    <div className="max-w-96 truncate" title={l.desc}>
+                      {l.desc || '—'}
+                    </div>
+                    {l.negativo && <span className="text-[0.7rem] font-semibold text-rose-600">Saída maior que o disponível: estoque zerado</span>}
+                  </td>
+                  <td className={`${tdL} text-xs`}>{l.unidades.join('/') || '—'}</td>
+                  <td className={`${td} border-l border-slate-100`}>{fmtQtd(l.eiQ)}</td>
+                  <td className={td}>{fmtUnit(l.eiV, l.eiQ)}</td>
+                  <td className={td}>{fmtNum(l.eiV)}</td>
+                  <td className={`${td} border-l border-slate-100 font-semibold`}>{fmtQtd(l.efQ)}</td>
+                  <td className={td}>{l.efQ ? fmtNum(l.custoMedio, 4) : '—'}</td>
+                  <td className={`${td} font-bold text-slate-900`}>{fmtNum(l.efV)}</td>
+                  <td className={`${td} border-l border-slate-100 ${variacao > 0 ? 'text-emerald-700' : variacao < 0 ? 'text-rose-600' : 'text-slate-400'}`}>
+                    {variacao ? `${variacao > 0 ? '+' : ''}${fmtNum(variacao)}` : '—'}
+                  </td>
+                </tr>
+              )
+            })}
+            {!linhas.length && (
+              <tr>
+                <td colSpan={10} className="px-3 py-6 text-center text-slate-400">
+                  Nenhum NCM com estoque neste mês.
+                </td>
+              </tr>
+            )}
+          </tbody>
+          {linhas.length > 0 && (
+            <tfoot className="border-t-2 border-slate-300 bg-slate-50 font-bold">
+              <tr>
+                <td className={tdL} colSpan={3}>
+                  Total ({linhas.length} NCM)
+                </td>
+                <td className={`${td} border-l border-slate-200`}>{fmtQtd(soma((l) => l.eiQ))}</td>
+                <td className={td} />
+                <td className={td}>{fmtNum(soma((l) => l.eiV))}</td>
+                <td className={`${td} border-l border-slate-200`}>{fmtQtd(soma((l) => l.efQ))}</td>
+                <td className={td} />
+                <td className={td}>{fmtNum(soma((l) => l.efV))}</td>
+                <td className={`${td} border-l border-slate-200`}>{fmtNum(soma((l) => l.efV - l.eiV))}</td>
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </Tabela>
+      <p className="text-xs text-slate-500">
+        Estoque final = (estoque inicial + compras líquidas − saídas líquidas) em quantidade × custo médio ponderado do NCM. Ele vira o estoque inicial do mês
+        seguinte. A memória de cálculo de cada NCM está na aba CMV por NCM.
+      </p>
+    </div>
+  )
+}

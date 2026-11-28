@@ -254,7 +254,7 @@ export function calcularCmv(movimento: MovCmv[], estoqueInicial: EstoqueNcm[], c
     l.eiQ += e.qtd
     l.eiV += e.valor
     if (!l.desc) l.desc = e.desc
-    if (e.un && !l.unidades.includes(e.un)) l.unidades.push(e.un)
+    for (const u of (e.un ?? '').split('/')) if (u && !l.unidades.includes(u)) l.unidades.push(u)
   }
 
   const vinculos = new Map((cfg.vinculos ?? []).map((v) => [v.chave, v]))
