@@ -41,10 +41,11 @@ import {
   type OrigemEI,
   type ResultadoCmv,
   type ResumoNota,
+  type MovMes,
 } from './calculo'
 import { lerRelatorioCmv } from './relatorio'
 import { planilhaCmv } from './exportar'
-import { AbaArquivos, AbaCfops, AbaEstoque, AbaEstoqueFinal, AbaNotas, AbaParceiros, AbaResultado, AbaVinculos, type CfopEmpresa } from './abas'
+import { DetalheCtx, AbaArquivos, AbaCfops, AbaEstoque, AbaEstoqueFinal, AbaNotas, AbaParceiros, AbaResultado, AbaVinculos, type CfopEmpresa } from './abas'
 import { Modal } from '../../components/ui'
 import { BASE_LEGAL, NOME_REGIME, ORIGEM_EI, fmtCnpj, fmtMoeda, mesCurto, nomeMes, somarMes } from './util'
 
@@ -219,7 +220,7 @@ export function Cmv({ session }: { session: Session }) {
   }, [clienteId, mes, aba])
   const [aplicarSeguintes, setAplicarSeguintes] = useState(true)
   const [cfopsEmpresa, setCfopsEmpresa] = useState<CfopEmpresa[] | null>(null)
-  const [entradasEmpresa, setEntradasEmpresa] = useState<MovCmv[] | null>(null)
+  const [entradasEmpresa, setEntradasEmpresa] = useState<MovMes[] | null>(null)
   const pedido = useRef(0)
   const avisoAoAbrir = useRef<string | null>(null) // aviso que deve sobreviver à troca de mês
   const [movendo, setMovendo] = useState<{ nota: ResumoNota; destino: string } | null>(null)
@@ -351,9 +352,9 @@ export function Cmv({ session }: { session: Session }) {
     const { data, error } = await supabase.from('cmv_apuracoes').select('competencia, movimento').eq('cliente_id', id)
     if (error) return setErro(error.message)
     const m = new Map<string, CfopEmpresa>()
-    const entradas: MovCmv[] = []
+    const entradas: MovMes[] = []
     for (const a of (data as { competencia: string; movimento: MovCmv[] }[]) ?? []) {
-      entradas.push(...(a.movimento ?? []).filter((x) => x.t === 'E'))
+      entradas.push(...(a.movimento ?? []).filter((x) => x.t === 'E').map((x) => ({ ...x, comp: a.competencia.slice(0, 7) })))
       const comp = a.competencia.slice(0, 7)
       for (const x of a.movimento ?? []) {
         const c = m.get(x.cfop) ?? { cfop: x.cfop, t: x.t, meses: [], itens: 0, valor: 0 }
@@ -368,8 +369,9 @@ export function Cmv({ session }: { session: Session }) {
   }, [])
 
   useEffect(() => {
-    if (clienteId && (aba === 'cfops' || aba === 'vinculos')) carregarCfopsEmpresa(clienteId)
-  }, [clienteId, aba, historico, carregarCfopsEmpresa])
+    // CFOPs e compras de todos os meses (aba CFOPs, catálogo dos vínculos e sugestões do detalhamento)
+    if (clienteId) carregarCfopsEmpresa(clienteId)
+  }, [clienteId, historico, carregarCfopsEmpresa])
 
   function mudar(p: Partial<Rascunho>) {
     setRascunho((r) => (r ? { ...r, ...p } : r))
@@ -852,12 +854,23 @@ export function Cmv({ session }: { session: Session }) {
                   </button>
                 ))}
               </div>
+              <DetalheCtx.Provider
+                value={{
+                  outrosMeses: entradasEmpresa ?? [],
+                  competencia: mes,
+                  primeiroMes: !anterior,
+                  res,
+                  irAba: (a) => setAba(a),
+                  irMes: (m) => trocar(() => setMes(m)),
+                }}
+              >
               {aba === 'resultado' && (
                 <AbaResultado res={res} movimento={rascunho.movimento} config={rascunho.config} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />
               )}
               {aba === 'estoqueFinal' && (
                 <AbaEstoqueFinal res={res} competencia={mes} movimento={rascunho.movimento} config={rascunho.config} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />
               )}
+              </DetalheCtx.Provider>
               {aba === 'notas' && (
                 <AbaNotas
                   movimento={rascunho.movimento}

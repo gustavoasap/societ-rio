@@ -207,6 +207,11 @@ export interface LinhaCmv {
   cmv: number
   /** saídas maiores que o disponível: estoque zerado e CMV limitado ao disponível */
   negativo: boolean
+  /** quantidade que saiu além do disponível (não vira estoque negativo) */
+  semEstoqueQ?: number
+  /** devolução de compra além do estoque (sem a compra correspondente): fica fora do cálculo para não gerar estoque negativo */
+  devExcQ?: number
+  devExcV?: number
   memo: MemoCfop[]
 }
 
@@ -364,6 +369,18 @@ export function calcularCmv(movimento: MovCmv[], estoqueInicial: EstoqueNcm[], c
     l.compV = r2(l.compV)
     l.devCompQ = r4(l.devCompQ)
     l.devCompV = r2(l.devCompV)
+    // estoque nunca negativo: a devolução de compra só abate até o que existe (estoque inicial + compras do mês);
+    // o excedente (devolução sem a compra correspondente) fica fora do cálculo e vira alerta
+    const baseQ = Math.max(0, l.eiQ + l.compQ)
+    const baseV = Math.max(0, l.eiV + l.compV)
+    if (l.devCompQ > baseQ + 1e-9 || l.devCompV > baseV + 0.005) {
+      const usadoQ = Math.min(l.devCompQ, baseQ)
+      const usadoV = Math.min(l.devCompQ > 0 ? l.devCompV * (usadoQ / l.devCompQ) : l.devCompV, baseV)
+      l.devExcQ = r4(l.devCompQ - usadoQ)
+      l.devExcV = r2(l.devCompV - usadoV)
+      l.devCompQ = r4(usadoQ)
+      l.devCompV = r2(usadoV)
+    }
     l.liqQ = r4(l.compQ - l.devCompQ)
     l.liqV = r2(l.compV - l.devCompV)
     l.dispQ = r4(l.eiQ + l.liqQ)
@@ -386,6 +403,7 @@ export function calcularCmv(movimento: MovCmv[], estoqueInicial: EstoqueNcm[], c
       l.efQ = r4(l.dispQ - l.saidaQ)
       l.efV = r2(l.efQ * l.custoMedio)
     }
+    if (l.negativo) l.semEstoqueQ = r4(l.saidaQ - Math.max(0, l.dispQ))
     l.cmv = r2(l.dispV - l.efV)
     l.memo = l.memo.map((x) => ({ ...x, qtd: r4(x.qtd), valor: r2(x.valor) })).sort((a, b) => a.cfop.localeCompare(b.cfop) || (a.kit ?? '').localeCompare(b.kit ?? ''))
     l.unidades.sort()
@@ -745,7 +763,7 @@ export function sugerirComprados(comprados: ProdutoComprado[], busca: string, nc
 // ---------------------------------------------------------------- Devoluções de compra sem a compra
 
 /** Compras líquidas negativas: devolveu mais do que comprou no mês (a compra foi desconsiderada, movida ou está em outro mês). */
-export const devolucaoMaiorQueCompra = (l: LinhaCmv) => l.liqQ < 0 || l.liqV < -0.005
+export const devolucaoMaiorQueCompra = (l: LinhaCmv) => (l.devExcQ ?? 0) > 0 || (l.devExcV ?? 0) > 0.005 || l.liqQ < 0 || l.liqV < -0.005
 
 /**
  * Devoluções de compra que continuam no cálculo enquanto a compra do mesmo fornecedor (com algum NCM em comum) foi
@@ -762,4 +780,145 @@ export function devolucoesSemCompra(movimento: MovCmv[], cfg: ConfigCmv): Map<st
     if (compras.length) saida.set(d.chave, compras.map((c) => c.nota))
   }
   return saida
+}
+
+// ---------------------------------------------------------------- Sugestões: por que faltou estoque?
+
+/** Linha de compra de outro mês (para sugerir "a compra está em outro mês"). */
+export type MovMes = MovCmv & { comp: string }
+
+export type AcaoSugestao =
+  | { tipo: 'considerar_nota' | 'desconsiderar_nota'; chave: string; rotulo: string }
+  | { tipo: 'aba'; aba: 'estoque' | 'vinculos' | 'cfops' | 'notas'; rotulo: string }
+  | { tipo: 'mes'; mes: string; rotulo: string }
+
+export interface Sugestao {
+  titulo: string
+  texto: string
+  acoes: AcaoSugestao[]
+}
+
+const mesBR = (c: string) => `${c.slice(5, 7)}/${c.slice(0, 4)}`
+
+/**
+ * Prováveis motivos de um NCM ter saído mais do que havia (ou devolvido mais do que comprou), com a ação de correção.
+ * O estoque nunca fica negativo no cálculo; estas sugestões explicam o que faltou.
+ */
+export function sugestoesNcm(
+  l: LinhaCmv,
+  ctx: { movimento: MovCmv[]; cfg: ConfigCmv; res: ResultadoCmv; outrosMeses: MovMes[]; competencia: string; primeiroMes: boolean },
+): Sugestao[] {
+  const { movimento, cfg, res, outrosMeses, competencia, primeiroMes } = ctx
+  const falta = l.negativo
+  const devExc = devolucaoMaiorQueCompra(l)
+  if (!falta && !devExc && l.unidades.length < 2) return []
+  const out: Sugestao[] = []
+  const notas = resumoNotas(movimento, cfg).filter((n) => n.ncms.includes(l.ncm))
+
+  // 1) devolução de compra sem a compra
+  if (devExc) {
+    const orfas = devolucoesSemCompra(movimento, cfg)
+    const devs = notas.filter((n) => n.tratamento === 'dev_compra' && orfas.has(n.chave))
+    out.push({
+      titulo: 'Devolução de compra maior que o estoque',
+      texto:
+        `Foram devolvidas ${(l.devCompQ + (l.devExcQ ?? 0)).toLocaleString('pt-BR')} un., mas só havia ${(l.eiQ + l.compQ).toLocaleString('pt-BR')} un. (estoque inicial + compras). ` +
+        `O excedente (${(l.devExcQ ?? 0).toLocaleString('pt-BR')} un.) ficou fora do cálculo para não gerar estoque negativo.` +
+        (devs.length ? ` A compra destas devoluções está fora do cálculo: ${devs.map((d) => `devolução NF ${d.nota} ↔ compra NF ${orfas.get(d.chave)!.join(', ')}`).join('; ')}.` : ''),
+      acoes: devs.map((d) => ({ tipo: 'desconsiderar_nota' as const, chave: d.chave, rotulo: `Desconsiderar a devolução NF ${d.nota}` })),
+    })
+  }
+
+  if (falta) {
+    const semQ = l.semEstoqueQ ?? Math.max(0, l.saidaQ - l.dispQ)
+    // 2) compras deste NCM que estão fora do cálculo
+    const comprasFora = notas.filter((n) => n.tratamento === 'compra' && (n.excluida || n.movidaPara || n.foraPorCfop))
+    for (const n of comprasFora) {
+      out.push({
+        titulo: `Compra NF ${n.nota} está fora do cálculo`,
+        texto: n.foraPorCfop
+          ? `A nota de ${n.nome} saiu porque o CFOP ${n.foraPorCfop} está como "Não considerar".`
+          : n.movidaPara
+            ? `A nota de ${n.nome} foi levada para ${mesBR(n.movidaPara)}.`
+            : `A nota de ${n.nome} (${n.qtd.toLocaleString('pt-BR')} un.) foi desconsiderada.`,
+        acoes: n.foraPorCfop
+          ? [{ tipo: 'aba', aba: 'cfops', rotulo: 'Abrir CFOPs' }]
+          : n.movidaPara
+            ? [{ tipo: 'aba', aba: 'notas', rotulo: 'Abrir notas (desfazer)' }]
+            : [{ tipo: 'considerar_nota', chave: n.chave, rotulo: `Considerar a NF ${n.nota}` }],
+      })
+    }
+    // 3) compras do mesmo NCM em outros meses
+    const porMes = new Map<string, { notas: Set<string>; qtd: number }>()
+    for (const m of outrosMeses) {
+      if (m.ncm !== l.ncm || m.comp === competencia || tratamentoCfop(m.cfop, cfg) !== 'compra') continue
+      const x = porMes.get(m.comp) ?? { notas: new Set<string>(), qtd: 0 }
+      if (m.nota) x.notas.add(`NF ${m.nota} (${m.nome.slice(0, 30)})`)
+      x.qtd += m.qtd
+      porMes.set(m.comp, x)
+    }
+    const meses = [...porMes.keys()].sort()
+    const depois = meses.filter((c) => c > competencia)
+    const antes = meses.filter((c) => c < competencia)
+    if (depois.length) {
+      const c = depois[0]
+      const x = porMes.get(c)!
+      out.push({
+        titulo: `Há compra deste NCM em ${mesBR(c)}`,
+        texto: `${x.qtd.toLocaleString('pt-BR')} un. compradas em ${mesBR(c)} (${[...x.notas].slice(0, 3).join(', ')}). Se a mercadoria chegou antes da escrituração, abra ${mesBR(c)} e use "Mover" na aba Notas para considerar a nota em ${mesBR(competencia)}.`,
+        acoes: [{ tipo: 'mes', mes: c, rotulo: `Abrir ${mesBR(c)}` }],
+      })
+    }
+    if (!antes.length && primeiroMes && l.eiQ === 0) {
+      out.push({
+        titulo: 'Primeira apuração sem estoque inicial',
+        texto: `Este é o primeiro mês apurado e o NCM não tem estoque inicial. Se havia mercadoria no fim do mês anterior, informe o inventário de abertura na aba Estoque inicial.`,
+        acoes: [{ tipo: 'aba', aba: 'estoque', rotulo: 'Abrir Estoque inicial' }],
+      })
+    } else if (l.eiQ === 0 && !primeiroMes) {
+      out.push({
+        titulo: 'Estoque inicial zerado',
+        texto: `O mês anterior terminou sem saldo deste NCM. Confira se as compras dos meses anteriores foram importadas e se não há nota desconsiderada lá. Se havia mercadoria antes da primeira apuração, informe-a no estoque inicial do primeiro mês apurado.`,
+        acoes: [],
+      })
+    }
+    // 4) produtos vendidos que podem ser kit ou ter NCM diferente do comprado
+    const vendidos = produtosVendidos(movimento, cfg, res).filter((p) => p.ncm === l.ncm && !p.vinculo && p.situacao !== 'excluido')
+    if (vendidos.length) {
+      const kits = vendidos.filter((p) => pareceKit(p.desc))
+      out.push({
+        titulo: kits.length ? 'Produto vendido parece kit' : 'Produto vendido pode ter outro NCM na compra',
+        texto: `${vendidos
+          .slice(0, 4)
+          .map((p) => `${p.desc.slice(0, 45)} (${p.qtd.toLocaleString('pt-BR')} un.)`)
+          .join('; ')}. ${kits.length ? 'Se cada venda leva mais de uma unidade, vincule os componentes com a quantidade.' : 'Se o mesmo produto foi comprado com outro NCM, vincule a venda ao NCM da compra.'} Se o produto não terá entrada, desconsidere-o.`,
+        acoes: [{ tipo: 'aba', aba: 'vinculos', rotulo: 'Abrir Kits e vínculos' }],
+      })
+    }
+    // 5) entradas do NCM em CFOP fora do CMV
+    const neutras = new Map<string, number>()
+    for (const m of movimento) if (m.t === 'E' && m.ncm === l.ncm && tratamentoCfop(m.cfop, cfg) === 'neutro') neutras.set(m.cfop, (neutras.get(m.cfop) ?? 0) + m.qtd)
+    if (neutras.size) {
+      out.push({
+        titulo: 'Entradas deste NCM em CFOPs fora do CMV',
+        texto: `${[...neutras].map(([c, q]) => `CFOP ${c}: ${q.toLocaleString('pt-BR')} un.`).join('; ')}. Retornos de remessa/marketplace não são compra; se algum desses CFOPs for compra de fato, mude o tratamento.`,
+        acoes: [{ tipo: 'aba', aba: 'cfops', rotulo: 'Abrir CFOPs' }],
+      })
+    }
+    if (!out.some((s) => s.acoes.length)) {
+      out.push({
+        titulo: 'Saída sem estoque',
+        texto: `Saíram ${semQ.toLocaleString('pt-BR')} un. além do disponível. O estoque foi zerado (não fica negativo) e o CMV ficou limitado ao custo disponível.`,
+        acoes: [],
+      })
+    }
+  }
+  if (l.unidades.length > 1) {
+    out.push({
+      titulo: 'Unidades diferentes no mesmo NCM',
+      texto: `${l.unidades.join(', ')}: quantidades em caixa e em unidade somam no mesmo custo médio. Se a compra é em caixa e a venda em unidade, use um vínculo com o fator de conversão.`,
+      acoes: [{ tipo: 'aba', aba: 'vinculos', rotulo: 'Abrir Kits e vínculos' }],
+    })
+  }
+  return out
 }
