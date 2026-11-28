@@ -139,6 +139,7 @@ export function planilhaCmv(p: {
       ...cfops.map((c) => [`CFOP ${c.cfop}`, `${NOME_TRATAMENTO[c.tratamento]}${c.tratamento !== c.padrao ? ' (alterado)' : ''}`]),
       ['Fornecedores/clientes desconsiderados', excluidos.map((x) => `${x.nome}${x.doc ? ` (${x.doc})` : ''}`).join('; ') || 'Nenhum'],
       ['Notas desconsideradas', String(config.notasExcluidas.length)],
+      ['Produtos desconsiderados', (config.produtosExcluidos ?? []).map((k) => k.replace(/^[PD]:/, '')).join('; ') || 'Nenhum'],
       ['Notas levadas para outra competência', String(Object.keys(config.notasMovidas ?? {}).length)],
       ...(config.vinculos ?? []).map((v) => [
         `Vínculo: ${v.desc || v.chave}`,

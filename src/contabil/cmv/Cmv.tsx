@@ -140,6 +140,7 @@ const configSeguinte = (deste: ConfigCmv, dele: ConfigCmv): ConfigCmv => ({
   cfops: deste.cfops,
   parceirosExcluidos: deste.parceirosExcluidos,
   vinculos: deste.vinculos,
+  produtosExcluidos: deste.produtosExcluidos,
   deduzir: deste.deduzir,
   deduzirManual: deste.deduzirManual,
 })
@@ -725,8 +726,9 @@ export function Cmv({ session }: { session: Session }) {
                   {rascunho.config.deduzir.icms || rascunho.config.deduzir.pis || rascunho.config.deduzir.cofins
                     ? ` − créditos de ${[rascunho.config.deduzir.icms && 'ICMS', rascunho.config.deduzir.pis && 'PIS', rascunho.config.deduzir.cofins && 'COFINS'].filter(Boolean).join(', ')}`
                     : ' (sem créditos: ICMS, PIS e COFINS ficam no custo)'}
-                  . Custo médio ponderado por NCM. Fora do cálculo: {res.ignorados.cfops} linha(s) por CFOP, {res.ignorados.parceiros} por fornecedor/cliente e{' '}
-                  {res.ignorados.notas} por nota.
+                  . Custo médio ponderado por NCM. Fora do cálculo: {res.ignorados.cfops} linha(s) por CFOP, {res.ignorados.parceiros} por fornecedor/cliente,{' '}
+                  {res.ignorados.notas} por nota
+                  {res.ignorados.produtos > 0 && `, ${res.ignorados.produtos} por produto desconsiderado (receita de ${fmtMoeda(res.ignorados.receitaProdutos)} fora)`}.
                 </div>
                 <Creditos config={rascunho.config} regime={regime} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />
               </div>

@@ -89,7 +89,7 @@ describe('calcularCmv', () => {
     expect(l.compQ).toBe(10)
     expect(l.saidaQ).toBe(2)
     expect(l.cmv).toBe(200)
-    expect(r.ignorados).toEqual({ parceiros: 2, notas: 1, cfops: 0, movidas: 0 })
+    expect(r.ignorados).toEqual({ parceiros: 2, notas: 1, cfops: 0, movidas: 0, produtos: 0, receitaProdutos: 0 })
   })
 
   it('tira os impostos recuperáveis do custo no Lucro Real', () => {
@@ -216,5 +216,23 @@ describe('mudar a competência de uma nota', () => {
     expect(calcularCmv(junho, [], cfg).totais.compV).toBe(650)
     expect(resumoNotas(junho, cfg).find((n) => n.nota === '2')!.veioDe).toBe('2026-05')
     expect(devolverNota(junho, k, '2026-05')).toHaveLength(1)
+  })
+})
+
+describe('produtos desconsiderados', () => {
+  it('saem do CMV e da receita e aparecem como desconsiderados', async () => {
+    const { calcularCmv, configPadrao, produtosVendidos } = await import('./calculo')
+    const movs = [
+      mov({ qtd: 10, custo: 1000 }),
+      mov({ t: 'S', cfop: '5102', qtd: 2, valor: 400, cod: 'CEL' }),
+      mov({ t: 'S', cfop: '5102', ncm: '85102000', desc: 'Maquina Dragao', cod: 'DRAGAO', qtd: 4, valor: 72.9 }),
+    ]
+    const cfg = { ...configPadrao('simples'), produtosExcluidos: ['P:DRAGAO'] }
+    const r = calcularCmv(movs, [], cfg)
+    expect(r.linhas.map((l) => l.ncm)).toEqual(['85171231'])
+    expect(r.totais.receita).toBe(400)
+    expect(r.ignorados.produtos).toBe(1)
+    expect(r.ignorados.receitaProdutos).toBe(72.9)
+    expect(produtosVendidos(movs, cfg, r).find((p) => p.cod === 'DRAGAO')!.situacao).toBe('excluido')
   })
 })

@@ -69,6 +69,8 @@ export interface ConfigCmv {
   deduzirManual?: boolean
   /** Kits e vínculos: produto vendido (ou NCM inteiro) que baixa o estoque de outros NCMs comprados. */
   vinculos?: Vinculo[]
+  /** Produtos fora do cálculo (chaveProdutoVendido): ex.: vendidos sem entrada prevista. Saem do CMV e da receita. */
+  produtosExcluidos?: string[]
   /** Notas deste mês levadas para outra competência (chaveNota → AAAA-MM de destino). */
   notasMovidas?: Record<string, string>
 }
@@ -135,6 +137,7 @@ export function normalizarConfig(c: Partial<ConfigCmv> | null | undefined, regim
     deduzir: manual && c?.deduzir ? c.deduzir : base.deduzir,
     deduzirManual: manual,
     vinculos: c?.vinculos ?? [],
+    produtosExcluidos: c?.produtosExcluidos ?? [],
     notasMovidas: c?.notasMovidas ?? {},
   }
 }
@@ -206,7 +209,7 @@ export interface TotaisCmv {
 export interface ResultadoCmv {
   linhas: LinhaCmv[]
   totais: TotaisCmv
-  ignorados: { parceiros: number; notas: number; cfops: number; movidas: number }
+  ignorados: { parceiros: number; notas: number; cfops: number; movidas: number; produtos: number; receitaProdutos: number }
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100
@@ -256,11 +259,19 @@ export function calcularCmv(movimento: MovCmv[], estoqueInicial: EstoqueNcm[], c
   const vinculos = new Map((cfg.vinculos ?? []).map((v) => [v.chave, v]))
   const forParceiro = new Set(cfg.parceirosExcluidos)
   const forNota = new Set(cfg.notasExcluidas)
-  const ignorados = { parceiros: 0, notas: 0, cfops: 0, movidas: 0 }
+  const ignorados = { parceiros: 0, notas: 0, cfops: 0, movidas: 0, produtos: 0, receitaProdutos: 0 }
+  const forProduto = new Set(cfg.produtosExcluidos ?? [])
   const movidas = cfg.notasMovidas ?? {}
   for (const m of movimento) {
     if (forParceiro.has(chaveParceiro(m))) {
       ignorados.parceiros++
+      continue
+    }
+    if (forProduto.size && forProduto.has(chaveProdutoVendido(m))) {
+      ignorados.produtos++
+      const t = tratamentoCfop(m.cfop, cfg)
+      if (t === 'venda') ignorados.receitaProdutos += m.valor
+      else if (t === 'dev_venda') ignorados.receitaProdutos -= m.valor
       continue
     }
     const kn = chaveNota(m)
@@ -379,7 +390,7 @@ export function calcularCmv(movimento: MovCmv[], estoqueInicial: EstoqueNcm[], c
       cmv: soma((l) => l.cmv),
       receita: soma((l) => l.receita),
     },
-    ignorados,
+    ignorados: { ...ignorados, receitaProdutos: r2(ignorados.receitaProdutos) },
   }
 }
 
@@ -588,7 +599,7 @@ export function encadearMeses(meses: MesEncadear[]): MesEncadeado[] {
 
 // ---------------------------------------------------------------- Produtos vendidos e comprados (kits e vínculos)
 
-export type SituacaoVendido = 'vinculado' | 'sem_compra' | 'negativo' | 'kit' | 'ok'
+export type SituacaoVendido = 'vinculado' | 'sem_compra' | 'negativo' | 'kit' | 'ok' | 'excluido'
 
 export interface ProdutoVendido {
   chave: string
@@ -610,6 +621,7 @@ export function produtosVendidos(movimento: MovCmv[], cfg: ConfigCmv, res: Resul
   const fora = new Set(cfg.parceirosExcluidos)
   const foraNota = new Set(cfg.notasExcluidas)
   const porNcm = new Map(res.linhas.map((l) => [l.ncm, l]))
+  const foraProduto = new Set(cfg.produtosExcluidos ?? [])
   const m = new Map<string, ProdutoVendido>()
   for (const x of movimento) {
     if (fora.has(chaveParceiro(x))) continue
@@ -627,12 +639,12 @@ export function produtosVendidos(movimento: MovCmv[], cfg: ConfigCmv, res: Resul
   return [...m.values()]
     .map((r) => {
       const l = porNcm.get(r.ncm)
-      const situacao: SituacaoVendido = r.vinculo ? 'vinculado' : !l || l.dispQ <= 0 ? 'sem_compra' : l.negativo ? 'negativo' : pareceKit(r.desc) ? 'kit' : 'ok'
+      const situacao: SituacaoVendido = foraProduto.has(r.chave) ? 'excluido' : r.vinculo ? 'vinculado' : !l || l.dispQ <= 0 ? 'sem_compra' : l.negativo ? 'negativo' : pareceKit(r.desc) ? 'kit' : 'ok'
       return { ...r, qtd: r4(r.qtd), receita: r2(r.receita), situacao }
     })
     .sort((a, b) => ORDEM_SITUACAO[a.situacao] - ORDEM_SITUACAO[b.situacao] || b.receita - a.receita)
 }
-const ORDEM_SITUACAO: Record<SituacaoVendido, number> = { sem_compra: 0, negativo: 1, kit: 2, vinculado: 3, ok: 4 }
+const ORDEM_SITUACAO: Record<SituacaoVendido, number> = { sem_compra: 0, negativo: 1, kit: 2, vinculado: 3, ok: 4, excluido: 5 }
 
 export interface ProdutoComprado {
   cod: string

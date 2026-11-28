@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { AlertTriangle, ArrowRightLeft, ClipboardPaste, Link2, Plus, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react'
+import { AlertTriangle, ArrowRightLeft, Eye, EyeOff, ClipboardPaste, Link2, Plus, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react'
 import { classificarCfop, labelNatureza } from '../../tributario/engine/cfop'
 import type { MovEstoque } from '../../tributario/engine/estoque'
 import {
@@ -811,6 +811,7 @@ const SITUACAO: Record<SituacaoVendido, { rotulo: string; cor: string }> = {
   kit: { rotulo: 'Parece kit', cor: 'bg-violet-50 text-violet-700 ring-violet-200' },
   vinculado: { rotulo: 'Vinculado', cor: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
   ok: { rotulo: 'Custo pelo próprio NCM', cor: 'bg-slate-100 text-slate-600 ring-slate-200' },
+  excluido: { rotulo: 'Fora do cálculo', cor: 'bg-slate-200 text-slate-600 ring-slate-300' },
 }
 
 const textoComponentes = (v: Vinculo) => v.componentes.map((c) => `${fmtQtd(c.fator)}× ${fmtNcm(c.ncm)}`).join(' + ')
@@ -830,7 +831,7 @@ export function AbaVinculos({
   onConfig: (c: ConfigCmv) => void
   bloqueado: boolean
 }) {
-  const [filtro, setFiltro] = useState<'pendentes' | 'todos' | 'vinculados'>('pendentes')
+  const [filtro, setFiltro] = useState<'pendentes' | 'todos' | 'vinculados' | 'excluidos'>('pendentes')
   const [busca, setBusca] = useState('')
   const [editando, setEditando] = useState<{ produto: ProdutoVendido | null; vinculo: Vinculo } | null>(null)
   const vendidos = useMemo(() => produtosVendidos(movimento, config, res), [movimento, config, res])
@@ -838,12 +839,20 @@ export function AbaVinculos({
   const pend = vendidos.filter((p) => p.situacao === 'sem_compra' || p.situacao === 'negativo' || p.situacao === 'kit')
   const lista = useMemo(() => {
     const t = semAcento(busca.trim())
-    const base = filtro === 'pendentes' ? pend : filtro === 'vinculados' ? vendidos.filter((p) => p.vinculo) : vendidos
+    const base =
+      filtro === 'pendentes' ? pend : filtro === 'vinculados' ? vendidos.filter((p) => p.situacao === 'vinculado') : filtro === 'excluidos' ? vendidos.filter((p) => p.situacao === 'excluido') : vendidos
     return base.filter((p) => !t || semAcento(p.desc).includes(t) || semAcento(p.cod).includes(t) || p.ncm.includes(t.replace(/\D/g, '') || '§'))
   }, [vendidos, pend, filtro, busca])
   const vinculos = config.vinculos ?? []
   const usados = new Set(vendidos.map((p) => p.vinculo?.chave).filter(Boolean))
 
+  const excluidos = config.produtosExcluidos ?? []
+  function alternarProduto(chave: string, considerar: boolean) {
+    const s = new Set(excluidos)
+    if (considerar) s.delete(chave)
+    else s.add(chave)
+    onConfig({ ...config, produtosExcluidos: [...s] })
+  }
   function salvarVinculo(v: Vinculo, chaveAntiga?: string) {
     const outros = vinculos.filter((x) => x.chave !== v.chave && x.chave !== chaveAntiga)
     onConfig({ ...config, vinculos: [...outros, v] })
@@ -868,13 +877,16 @@ export function AbaVinculos({
       <p className="rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-800">
         Ligue o produto vendido ao(s) NCM(s) comprado(s): <b>kit</b> (ex.: 1 kit de essências = 3 essências de 10 ml → 3× NCM da essência) ou <b>mesmo produto com NCM
         diferente</b> na venda e na compra (ex.: óleo vendido no 3304 e comprado no 1515 → 1× 1515). Cada unidade vendida baixa as quantidades informadas pelo custo
-        médio do NCM do componente; a receita é rateada entre os componentes. O vínculo é guardado na empresa e vale para os meses seguintes.
+        médio do NCM do componente; a receita é rateada entre os componentes. O vínculo é guardado na empresa e vale para os meses seguintes. Produto que não vai ter
+        entrada (ex.: vendido sem nota de compra) pode ser <b>desconsiderado</b>: sai do CMV e da receita desta calculadora, e a escolha também passa para os meses
+        seguintes.
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <Busca value={busca} onChange={setBusca} placeholder="Produto, código ou NCM" />
         <select className="input w-auto py-2" value={filtro} onChange={(e) => setFiltro(e.target.value as typeof filtro)}>
           <option value="pendentes">Para conferir ({pend.length})</option>
-          <option value="vinculados">Vinculados ({vendidos.filter((p) => p.vinculo).length})</option>
+          <option value="vinculados">Vinculados ({vendidos.filter((p) => p.situacao === 'vinculado').length})</option>
+          <option value="excluidos">Fora do cálculo ({vendidos.filter((p) => p.situacao === 'excluido').length})</option>
           <option value="todos">Todos os vendidos ({vendidos.length})</option>
         </select>
       </div>
@@ -907,7 +919,9 @@ export function AbaVinculos({
                 <td className={td}>{fmtQtd(p.qtd)}</td>
                 <td className={td}>{fmtNum(p.receita)}</td>
                 <td className={`${tdL} text-xs`}>
-                  {p.vinculo ? (
+                  {p.situacao === 'excluido' ? (
+                    <span className="text-slate-400">não entra no cálculo</span>
+                  ) : p.vinculo ? (
                     <>
                       {textoComponentes(p.vinculo)}
                       {p.vinculo.chave.startsWith('N:') && <span className="ml-1 text-slate-400">(todo o NCM)</span>}
@@ -916,12 +930,26 @@ export function AbaVinculos({
                     <span className="text-slate-400">1× {fmtNcm(p.ncm)}</span>
                   )}
                 </td>
-                <td className="px-2 py-1.5 text-right">
-                  {!bloqueado && (
-                    <button className="btn-secondary btn-sm" onClick={() => abrir(p)}>
-                      <Link2 className="h-3.5 w-3.5" /> {p.vinculo ? 'Editar' : 'Vincular'}
-                    </button>
-                  )}
+                <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                  {!bloqueado &&
+                    (p.situacao === 'excluido' ? (
+                      <button className="btn-secondary btn-sm" onClick={() => alternarProduto(p.chave, true)} title="Voltar o produto para o cálculo">
+                        <Eye className="h-3.5 w-3.5" /> Considerar
+                      </button>
+                    ) : (
+                      <div className="flex justify-end gap-1.5">
+                        <button className="btn-secondary btn-sm" onClick={() => abrir(p)}>
+                          <Link2 className="h-3.5 w-3.5" /> {p.vinculo ? 'Editar' : 'Vincular'}
+                        </button>
+                        <button
+                          className="btn-ghost btn-sm"
+                          onClick={() => alternarProduto(p.chave, false)}
+                          title="Tirar este produto do cálculo (vendas e receita), ex.: não vai ter entrada"
+                        >
+                          <EyeOff className="h-3.5 w-3.5" /> Desconsiderar
+                        </button>
+                      </div>
+                    ))}
                 </td>
               </tr>
             ))}
