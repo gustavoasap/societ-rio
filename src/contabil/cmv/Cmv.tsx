@@ -44,7 +44,7 @@ import {
 } from './calculo'
 import { lerRelatorioCmv } from './relatorio'
 import { planilhaCmv } from './exportar'
-import { AbaArquivos, AbaCfops, AbaEstoque, AbaNotas, AbaParceiros, AbaResultado, AbaVinculos, type CfopEmpresa } from './abas'
+import { AbaArquivos, AbaCfops, AbaEstoque, AbaEstoqueFinal, AbaNotas, AbaParceiros, AbaResultado, AbaVinculos, type CfopEmpresa } from './abas'
 import { Modal } from '../../components/ui'
 import { BASE_LEGAL, NOME_REGIME, ORIGEM_EI, fmtCnpj, fmtMoeda, mesCurto, nomeMes, somarMes } from './util'
 
@@ -94,7 +94,7 @@ interface Rascunho {
   observacao: string
 }
 
-type Aba = 'resultado' | 'vinculos' | 'notas' | 'cfops' | 'parceiros' | 'estoque' | 'arquivos' | 'legislacao'
+type Aba = 'resultado' | 'estoqueFinal' | 'vinculos' | 'notas' | 'cfops' | 'parceiros' | 'estoque' | 'arquivos' | 'legislacao'
 
 const mesAnterior = () => somarMes(`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`, -1)
 const dataComp = (mes: string) => `${mes}-01`
@@ -774,7 +774,7 @@ export function Cmv({ session }: { session: Session }) {
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
                 <Cartao titulo="Estoque inicial" valor={t.eiV} sub={anterior ? `= estoque final de ${mesCurto(anterior.comp)}` : ORIGEM_EI[rascunho.origem]} />
                 <Cartao titulo="(+) Compras líquidas" valor={t.liqV} sub={`${fmtMoeda(t.compV)} − dev. ${fmtMoeda(t.devCompV)}`} />
-                <Cartao titulo="(−) Estoque final" valor={t.efV} sub={`${res.linhas.filter((l) => l.efQ > 0).length} NCM com saldo`} />
+                <Cartao onClick={() => setAba('estoqueFinal')} titulo="(−) Estoque final" valor={t.efV} sub={`${res.linhas.filter((l) => l.efQ > 0).length} NCM com saldo`} />
                 <Cartao titulo="(=) CMV" valor={t.cmv} destaque />
                 <Cartao titulo="Receita líquida" valor={t.receita} sub="vendas − devoluções de venda" />
                 <Cartao titulo="Lucro bruto" valor={lucro} sub={t.receita ? `margem ${((lucro / t.receita) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%` : 'sem receita'} />
@@ -801,6 +801,7 @@ export function Cmv({ session }: { session: Session }) {
                 {(
                   [
                     ['resultado', `CMV por NCM (${res.linhas.length})`],
+                    ['estoqueFinal', `Estoque final por NCM (${res.linhas.filter((l) => l.efQ !== 0).length})`],
                     ['vinculos', `Kits e vínculos${pendVinculo ? ` (${pendVinculo} p/ conferir)` : ''}`],
                     ['notas', `Notas de compra (${qtdNotas})`],
                     ['cfops', 'CFOPs'],
@@ -820,6 +821,7 @@ export function Cmv({ session }: { session: Session }) {
                 ))}
               </div>
               {aba === 'resultado' && <AbaResultado res={res} />}
+              {aba === 'estoqueFinal' && <AbaEstoqueFinal res={res} competencia={mes} />}
               {aba === 'notas' && (
                 <AbaNotas
                   movimento={rascunho.movimento}
@@ -1006,9 +1008,12 @@ function VisaoMensal({ historico, mes, ocupado, onAbrir, onRecalcular }: { histo
   )
 }
 
-function Cartao({ titulo, valor, sub, destaque }: { titulo: string; valor: number; sub?: ReactNode; destaque?: boolean }) {
+function Cartao({ titulo, valor, sub, destaque, onClick }: { titulo: string; valor: number; sub?: ReactNode; destaque?: boolean; onClick?: () => void }) {
   return (
-    <div className={`rounded-xl p-3 ring-1 ${destaque ? 'bg-gradient-to-br from-brand-600 to-brand-500 text-white ring-brand-500' : 'bg-white ring-slate-200'}`}>
+    <div
+      onClick={onClick}
+      title={onClick ? 'Ver o estoque final por NCM' : undefined}
+      className={`${onClick ? 'cursor-pointer hover:ring-brand-300' : ''} rounded-xl p-3 ring-1 ${destaque ? 'bg-gradient-to-br from-brand-600 to-brand-500 text-white ring-brand-500' : 'bg-white ring-slate-200'}`}>
       <div className={`text-[0.6875rem] font-semibold tracking-wide uppercase ${destaque ? 'text-white/80' : 'text-slate-400'}`}>{titulo}</div>
       <div className={`mt-1 text-lg font-extrabold tabular-nums ${destaque ? '' : 'text-slate-900'}`}>{fmtMoeda(valor)}</div>
       {sub && <div className={`mt-0.5 truncate text-xs ${destaque ? 'text-white/70' : 'text-slate-500'}`}>{sub}</div>}

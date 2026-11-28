@@ -153,7 +153,21 @@ export function planilhaCmv(p: {
     colunas: [{ titulo: 'NCM', largura: 12 }, { titulo: 'Descrição', largura: 40 }, { titulo: 'Quantidade', tipo: 'numero' }, { titulo: 'Valor total', tipo: 'moeda' }],
     linhas: p.estoque.map((e) => [fmtNcm(e.ncm), e.desc, e.qtd, e.valor]),
   }
-  return gerarXlsxAbas([ncm, memo, notas, ei, parametros])
+  const comEf = res.linhas.filter((l) => l.efQ !== 0 || l.efV !== 0)
+  const ef: AbaPlanilha = {
+    aba: 'Estoque final',
+    colunas: [
+      { titulo: 'NCM', largura: 12 },
+      { titulo: 'Descrição', largura: 45 },
+      { titulo: 'Unid.', largura: 8 },
+      { titulo: 'Quantidade', tipo: 'numero' },
+      { titulo: 'Custo médio', tipo: 'moeda' },
+      { titulo: 'Valor total', tipo: 'moeda' },
+    ],
+    linhas: comEf.map((l) => [fmtNcm(l.ncm), l.desc, l.unidades.join('/'), l.efQ, Math.round(l.custoMedio * 10000) / 10000, l.efV]),
+    total: ['TOTAL', `${comEf.length} NCM`, '', null, null, res.totais.efV],
+  }
+  return gerarXlsxAbas([ncm, ef, memo, notas, ei, parametros])
 }
 
 /** Memória de cálculo do NCM em texto. */
