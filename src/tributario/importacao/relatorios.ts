@@ -55,14 +55,14 @@ export interface RelatorioLido {
   avisos: string[]
 }
 
-const normalizar = (s: unknown) =>
+export const normalizar = (s: unknown) =>
   String(s ?? '')
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '')
 
-const numero = (v: Celula | undefined): number => {
+export const numero = (v: Celula | undefined): number => {
   if (v === null || v === undefined || v === '') return 0
   if (typeof v === 'number') return v
   if (typeof v === 'boolean') return 0
@@ -72,7 +72,7 @@ const numero = (v: Celula | undefined): number => {
   return Number.isFinite(n) ? n : 0
 }
 
-const texto = (v: Celula | undefined) => (v === null || v === undefined ? '' : typeof v === 'number' ? String(v) : String(v).trim())
+export const texto = (v: Celula | undefined) => (v === null || v === undefined ? '' : typeof v === 'number' ? String(v) : String(v).trim())
 
 /** Converte data do relatório (dd/mm/aaaa, aaaa-mm-dd ou número serial do Excel) em AAAA-MM. */
 export function competenciaDe(v: Celula | undefined): string | null {
@@ -135,7 +135,7 @@ export function tipoDestinatario(documento: Celula | undefined, ie: Celula | und
   return temIe ? 'PJ_C' : 'PJ_N'
 }
 
-function cabecalhoDoArquivo(celulas: Celula[][]) {
+export function cabecalhoDoArquivo(celulas: Celula[][]) {
   const topo = celulas
     .slice(0, 15)
     .flat()
@@ -149,7 +149,7 @@ function cabecalhoDoArquivo(celulas: Celula[][]) {
   return { topo, cnpj, empresa, periodo, municipio: cidade?.[1]?.trim() ?? '', uf: cidade?.[2] ?? '' }
 }
 
-function acharCabecalho(celulas: Celula[][], obrigatorios: string[]) {
+export function acharCabecalho(celulas: Celula[][], obrigatorios: string[]) {
   for (let i = 0; i < Math.min(celulas.length, 40); i++) {
     const nomes = (celulas[i] ?? []).map(normalizar)
     if (obrigatorios.every((o) => nomes.includes(o))) {
@@ -170,7 +170,7 @@ const cstPis = (v: Celula | undefined) => {
 }
 
 /** Busca a coluna pelo primeiro nome (normalizado) que existir. */
-const coluna = (indice: Map<string, number>, ...nomes: string[]) => {
+export const coluna = (indice: Map<string, number>, ...nomes: string[]) => {
   for (const n of nomes) {
     const i = indice.get(normalizar(n))
     if (i !== undefined) return i
