@@ -9,6 +9,11 @@ import {
   lerEstoqueColado,
   motivoFora,
   notasForaPorCfop,
+  devolucoesSemCompra,
+  devolucaoMaiorQueCompra,
+  chaveNota,
+  custoLiquido,
+  vinculoDe,
   tratamentoCfop,
   tratamentoPadrao,
   ARQ_MOVIDA,
@@ -58,7 +63,21 @@ function Tabela({ children }: { children: ReactNode }) {
 
 // ---------------------------------------------------------------- Resultado por NCM (com memória de cálculo)
 
-export function AbaResultado({ res }: { res: ResultadoCmv }) {
+export function AbaResultado({
+  res,
+  movimento,
+  config,
+  onConfig,
+  bloqueado,
+}: {
+  res: ResultadoCmv
+  movimento: MovCmv[]
+  config: ConfigCmv
+  onConfig: (c: ConfigCmv) => void
+  bloqueado: boolean
+}) {
+  const [aberto, setAberto] = useState<string | null>(null)
+  const linhaAberta = aberto ? res.linhas.find((x) => x.ncm === aberto) : null
   const [busca, setBusca] = useState('')
   const [soAlerta, setSoAlerta] = useState(false)
   const [memoria, setMemoria] = useState(true)
@@ -66,10 +85,10 @@ export function AbaResultado({ res }: { res: ResultadoCmv }) {
     const t = semAcento(busca.trim())
     const d = t.replace(/\D/g, '')
     return res.linhas.filter(
-      (l) => (!soAlerta || l.negativo || l.unidades.length > 1) && (!t || (d && l.ncm.includes(d)) || semAcento(l.desc).includes(t)),
+      (l) => (!soAlerta || l.negativo || l.unidades.length > 1 || devolucaoMaiorQueCompra(l)) && (!t || (d && l.ncm.includes(d)) || semAcento(l.desc).includes(t)),
     )
   }, [res.linhas, busca, soAlerta])
-  const alertas = res.linhas.filter((l) => l.negativo || l.unidades.length > 1).length
+  const alertas = res.linhas.filter((l) => l.negativo || l.unidades.length > 1 || devolucaoMaiorQueCompra(l)).length
 
   return (
     <div className="space-y-3">
@@ -121,7 +140,7 @@ export function AbaResultado({ res }: { res: ResultadoCmv }) {
           </thead>
           <tbody>
             {linhas.map((l) => (
-              <LinhaNcm key={l.ncm} l={l} memoria={memoria} />
+              <LinhaNcm key={l.ncm} l={l} memoria={memoria} onAbrir={() => setAberto(l.ncm)} />
             ))}
             {!linhas.length && (
               <tr>
@@ -157,22 +176,30 @@ export function AbaResultado({ res }: { res: ResultadoCmv }) {
           )}
         </table>
       </Tabela>
+      {linhaAberta && (
+        <DetalheNcm l={linhaAberta} movimento={movimento} config={config} onConfig={onConfig} bloqueado={bloqueado} onClose={() => setAberto(null)} />
+      )}
     </div>
   )
 }
 
-function LinhaNcm({ l, memoria }: { l: LinhaCmv; memoria: boolean }) {
+function LinhaNcm({ l, memoria, onAbrir }: { l: LinhaCmv; memoria: boolean; onAbrir: () => void }) {
   const b = 'border-l border-slate-100'
   return (
     <>
       <tr className={`${memoria ? '' : 'border-b border-slate-100'} align-top hover:bg-slate-50/60`}>
         <td className={`${tdL} min-w-52`}>
-          <div className="font-mono text-xs font-semibold text-slate-800">{fmtNcm(l.ncm)}</div>
-          <div className="max-w-64 truncate text-xs text-slate-500" title={l.desc}>
-            {l.desc || '—'}
-          </div>
-          {(l.negativo || l.unidades.length > 1) && (
+          <button className="group block cursor-pointer text-left" onClick={onAbrir} title="Abrir o detalhamento do cálculo deste NCM">
+            <div className="font-mono text-xs font-semibold text-brand-700 group-hover:underline">{fmtNcm(l.ncm)} ›</div>
+            <div className="max-w-64 truncate text-xs text-slate-500 group-hover:text-slate-800">{l.desc || '—'}</div>
+          </button>
+          {(l.negativo || l.unidades.length > 1 || devolucaoMaiorQueCompra(l)) && (
             <div className="mt-0.5 flex flex-wrap gap-1">
+              {devolucaoMaiorQueCompra(l) && (
+                <button onClick={onAbrir} className="cursor-pointer rounded bg-rose-50 px-1.5 py-0.5 text-[0.65rem] font-semibold text-rose-700">
+                  Devolução &gt; compra — ver motivo
+                </button>
+              )}
               {l.negativo && <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[0.65rem] font-semibold text-rose-700">Saída &gt; disponível</span>}
               {l.unidades.length > 1 && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[0.65rem] font-semibold text-amber-700">Unid.: {l.unidades.join(', ')}</span>}
             </div>
@@ -299,6 +326,7 @@ export function AbaNotas({
     onConfig({ ...config, notasExcluidas: [...s] })
   }
   const fora = notas.filter((n) => n.excluida || n.foraPorCfop)
+  const orfas = useMemo(() => devolucoesSemCompra(movimento, config), [movimento, config])
 
   return (
     <div className="space-y-3">
@@ -308,6 +336,20 @@ export function AbaNotas({
         CFOPs sai inteira do cálculo. Se a compra foi devolvida e a devolução também está no registro de saídas, desconsidere as <b>duas</b> — ou mantenha as
         duas (a devolução já desconta a compra); desconsiderar só uma delas desconta duas vezes ou deixa a compra inteira.
       </p>
+      {orfas.size > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800 ring-1 ring-rose-200">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span className="flex-1">
+            {orfas.size} devolução(ões) de compra continua(m) no cálculo, mas a compra correspondente está fora (
+            {[...orfas.values()].flat().map((x) => `NF ${x}`).join(', ')}). Isso deixa as compras líquidas e o CMV negativos.
+          </span>
+          {!bloqueado && (
+            <button className="btn-secondary btn-sm" onClick={() => marcar([...orfas.keys()], false)}>
+              <EyeOff className="h-3.5 w-3.5" /> Desconsiderar também essas devoluções
+            </button>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <Busca value={busca} onChange={setBusca} placeholder="Nota, fornecedor, CNPJ ou NCM" />
         <select className="input w-auto py-2" value={filtro} onChange={(e) => setFiltro(e.target.value as typeof filtro)}>
@@ -359,6 +401,10 @@ export function AbaNotas({
                     <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[0.7rem] font-semibold text-amber-700">Em {mesCurto(n.movidaPara)}</span>
                   ) : n.excluida ? (
                     <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[0.7rem] font-semibold text-rose-700">Desconsiderada</span>
+                  ) : orfas.has(n.chave) ? (
+                    <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[0.7rem] font-semibold text-rose-800" title="A compra desta devolução está fora do cálculo">
+                      Sem a compra (NF {orfas.get(n.chave)!.join(', ')})
+                    </span>
                   ) : (
                     <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[0.7rem] font-semibold text-emerald-700">Considerada</span>
                   )}
@@ -1371,7 +1417,23 @@ function EditorVinculo({
 
 // ---------------------------------------------------------------- Estoque final por NCM (inventário do mês)
 
-export function AbaEstoqueFinal({ res, competencia }: { res: ResultadoCmv; competencia: string }) {
+export function AbaEstoqueFinal({
+  res,
+  competencia,
+  movimento,
+  config,
+  onConfig,
+  bloqueado,
+}: {
+  res: ResultadoCmv
+  competencia: string
+  movimento: MovCmv[]
+  config: ConfigCmv
+  onConfig: (c: ConfigCmv) => void
+  bloqueado: boolean
+}) {
+  const [aberto, setAberto] = useState<string | null>(null)
+  const linhaAberta = aberto ? res.linhas.find((x) => x.ncm === aberto) : null
   const [busca, setBusca] = useState('')
   const [comSaldo, setComSaldo] = useState(true)
   const linhas = useMemo(() => {
@@ -1416,11 +1478,15 @@ export function AbaEstoqueFinal({ res, competencia }: { res: ResultadoCmv; compe
               const variacao = l.efV - l.eiV
               return (
                 <tr key={l.ncm} className="border-b border-slate-100 hover:bg-slate-50/60">
-                  <td className={`${tdL} font-mono text-xs font-semibold whitespace-nowrap`}>{fmtNcm(l.ncm)}</td>
+                  <td className={`${tdL} font-mono text-xs font-semibold whitespace-nowrap`}>
+                    <button className="cursor-pointer text-brand-700 hover:underline" onClick={() => setAberto(l.ncm)} title="Abrir o detalhamento do cálculo">
+                      {fmtNcm(l.ncm)} ›
+                    </button>
+                  </td>
                   <td className={tdL}>
-                    <div className="max-w-96 truncate" title={l.desc}>
+                    <button className="block max-w-96 cursor-pointer truncate text-left hover:underline" title={l.desc} onClick={() => setAberto(l.ncm)}>
                       {l.desc || '—'}
-                    </div>
+                    </button>
                     {l.negativo && <span className="text-[0.7rem] font-semibold text-rose-600">Saída maior que o disponível: estoque zerado</span>}
                   </td>
                   <td className={`${tdL} text-xs`}>{l.unidades.join('/') || '—'}</td>
@@ -1464,8 +1530,217 @@ export function AbaEstoqueFinal({ res, competencia }: { res: ResultadoCmv; compe
       </Tabela>
       <p className="text-xs text-slate-500">
         Estoque final = (estoque inicial + compras líquidas − saídas líquidas) em quantidade × custo médio ponderado do NCM. Ele vira o estoque inicial do mês
-        seguinte. A memória de cálculo de cada NCM está na aba CMV por NCM.
+        seguinte. Clique no NCM para ver o cálculo passo a passo e as notas.
       </p>
+      {linhaAberta && (
+        <DetalheNcm l={linhaAberta} movimento={movimento} config={config} onConfig={onConfig} bloqueado={bloqueado} onClose={() => setAberto(null)} />
+      )}
     </div>
+  )
+}
+
+// ---------------------------------------------------------------- Detalhamento de um NCM (clique no NCM)
+
+export function DetalheNcm({
+  l,
+  movimento,
+  config,
+  onConfig,
+  bloqueado,
+  onClose,
+}: {
+  l: LinhaCmv
+  movimento: MovCmv[]
+  config: ConfigCmv
+  onConfig: (c: ConfigCmv) => void
+  bloqueado: boolean
+  onClose: () => void
+}) {
+  const porCfop = useMemo(() => notasForaPorCfop(movimento, config), [movimento, config])
+  const orfas = useMemo(() => devolucoesSemCompra(movimento, config), [movimento, config])
+  const vinculos = useMemo(() => new Map((config.vinculos ?? []).map((v) => [v.chave, v])), [config.vinculos])
+  // linhas do NCM e vendas de kits/vínculos que baixam este NCM
+  const linhas = useMemo(() => {
+    const out: { m: MovCmv; fator: number; kit: string | null; fora: string | null; trat: MovEstoque }[] = []
+    for (const m of movimento) {
+      const trat = tratamentoCfop(m.cfop, config)
+      const v = trat === 'venda' || trat === 'dev_venda' ? vinculoDe(m, vinculos) : null
+      if (v) {
+        const f = v.componentes.filter((c) => c.ncm === l.ncm).reduce((s, c) => s + c.fator, 0)
+        if (f) out.push({ m, fator: f, kit: v.desc || v.chave, fora: motivoFora(m, config, porCfop), trat })
+        continue
+      }
+      if (m.ncm === l.ncm) out.push({ m, fator: 1, kit: null, fora: motivoFora(m, config, porCfop), trat })
+    }
+    const ordem: Record<MovEstoque, number> = { compra: 0, dev_compra: 1, venda: 2, dev_venda: 3, neutro: 4 }
+    return out.sort((a, b) => Number(!!a.fora) - Number(!!b.fora) || ordem[a.trat] - ordem[b.trat] || (a.m.data ?? '').localeCompare(b.m.data ?? ''))
+  }, [movimento, config, porCfop, vinculos, l.ncm])
+  const orfasDoNcm = linhas.filter(({ m, fora }) => !fora && orfas.has(chaveNota(m)))
+  const notasOrfas = [...new Set(orfasDoNcm.map(({ m }) => chaveNota(m)))]
+  const marcarNota = (chave: string, considerar: boolean) => {
+    const s = new Set(config.notasExcluidas)
+    if (considerar) s.delete(chave)
+    else s.add(chave)
+    onConfig({ ...config, notasExcluidas: [...s] })
+  }
+  const n = (v: number, d = 2) => fmtNum(v, d)
+  const passos: [string, ReactNode, ReactNode, ReactNode?][] = [
+    ['Estoque inicial', fmtQtd(l.eiQ), n(l.eiV), 'estoque final do mês anterior'],
+    ['(+) Compras', fmtQtd(l.compQ), n(l.compV), 'notas de compra consideradas'],
+    ['(−) Devoluções de compra', fmtQtd(l.devCompQ), n(l.devCompV), 'pelo valor da nota de devolução'],
+    ['(=) Compras líquidas', fmtQtd(l.liqQ), n(l.liqV), `${n(l.compV)} − ${n(l.devCompV)}`],
+    ['(=) Disponível', fmtQtd(l.dispQ), n(l.dispV), 'estoque inicial + compras líquidas'],
+    ['Custo médio ponderado', '', l.dispQ > 0 ? n(l.custoMedio, 4) : '—', l.dispQ > 0 ? `${n(l.dispV)} ÷ ${fmtQtd(l.dispQ)}` : 'sem quantidade disponível'],
+    ['Vendas (qtd)', fmtQtd(l.vendQ), '', 'inclui baixas por kit/vínculo'],
+    ['(−) Devoluções de venda (qtd)', fmtQtd(l.devVendQ), '', 'voltam ao estoque pelo custo médio'],
+    ['(=) Saídas líquidas (qtd)', fmtQtd(l.saidaQ), '', ''],
+    ['Estoque final', fmtQtd(l.efQ), n(l.efV), l.negativo ? 'zerado: saídas maiores que o disponível' : `(${fmtQtd(l.dispQ)} − ${fmtQtd(l.saidaQ)}) × ${n(l.custoMedio, 4)}`],
+    ['CMV', '', n(l.cmv), `${n(l.eiV)} + ${n(l.liqV)} − ${n(l.efV)}`],
+    ['Receita líquida', '', n(l.receita), 'vendas − devoluções de venda (valor contábil)'],
+    ['Lucro bruto', '', n(l.receita - l.cmv), l.receita > 0 && l.cmv >= 0 ? `margem ${((1 - l.cmv / l.receita) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%` : ''],
+  ]
+  return (
+    <Modal title={`NCM ${fmtNcm(l.ncm)}`} subtitulo={l.desc} largura="max-w-6xl" onClose={onClose}>
+      {devolucaoMaiorQueCompra(l) && (
+        <div className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800 ring-1 ring-rose-200">
+          <div className="font-semibold">Por que o valor está negativo?</div>
+          As devoluções de compra ({fmtMoeda(l.devCompV)}, {fmtQtd(l.devCompQ)} un.) são maiores que as compras consideradas ({fmtMoeda(l.compV)},{' '}
+          {fmtQtd(l.compQ)} un.). A devolução abate compras que não estão no cálculo deste mês — normalmente porque a nota de compra foi desconsiderada, levada
+          para outra competência ou está em outro mês.
+          {notasOrfas.length > 0 && (
+            <div className="mt-2 space-y-1">
+              {notasOrfas.map((k) => {
+                const dev = linhas.find(({ m }) => chaveNota(m) === k)!.m
+                return (
+                  <div key={k} className="flex flex-wrap items-center gap-2">
+                    <span>
+                      A devolução <b>NF {dev.nota}</b> ({dev.nome}) continua no cálculo, mas a compra <b>NF {orfas.get(k)!.join(', ')}</b> está fora.
+                    </span>
+                    {!bloqueado && (
+                      <button className="btn-secondary btn-sm" onClick={() => marcarNota(k, false)}>
+                        <EyeOff className="h-3.5 w-3.5" /> Desconsiderar também a devolução NF {dev.nota}
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+      {l.negativo && !devolucaoMaiorQueCompra(l) && (
+        <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200">
+          <div className="font-semibold">Saídas maiores que o disponível</div>
+          Saíram {fmtQtd(l.saidaQ)} un., mas havia {fmtQtd(l.dispQ)} un. disponíveis (estoque inicial + compras líquidas). O estoque final foi zerado e o CMV ficou
+          limitado ao valor disponível. Confira: estoque inicial do primeiro mês, compras em outro mês, produto vendido com NCM diferente do comprado ou kit (aba Kits e
+          vínculos).
+        </div>
+      )}
+      {l.unidades.length > 1 && (
+        <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200">
+          Este NCM tem unidades diferentes ({l.unidades.join(', ')}): quantidades em caixa e em unidade se somam no mesmo custo médio. Se for o caso, use um vínculo com o
+          fator de conversão.
+        </div>
+      )}
+      <div className="space-y-4">
+        <div className="max-w-2xl rounded-xl bg-white ring-1 ring-slate-200">
+          <div className="border-b border-slate-100 px-4 py-2 text-xs font-bold tracking-wide text-slate-500 uppercase">Cálculo passo a passo</div>
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-[0.6875rem] text-slate-400 uppercase">
+                <th className="px-3 py-1 text-left" />
+                <th className="px-3 py-1 text-right">Qtd</th>
+                <th className="px-3 py-1 text-right">R$</th>
+              </tr>
+            </thead>
+            <tbody>
+              {passos.map(([rot, q, v, obs]) => (
+                <tr key={rot} className={`border-t border-slate-100 ${rot === 'CMV' || rot === 'Estoque final' ? 'font-bold text-slate-900' : ''}`}>
+                  <td className="px-3 py-1.5">
+                    {rot}
+                    {obs && <div className="text-[0.7rem] font-normal text-slate-400">{obs}</div>}
+                  </td>
+                  <td className="px-3 py-1.5 text-right tabular-nums">{q}</td>
+                  <td className={`px-3 py-1.5 text-right tabular-nums ${typeof v === 'string' && v.startsWith('-') ? 'text-rose-600' : ''}`}>{v}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="min-w-0 rounded-xl bg-white ring-1 ring-slate-200">
+          <div className="border-b border-slate-100 px-4 py-2 text-xs font-bold tracking-wide text-slate-500 uppercase">
+            Notas e itens deste NCM ({linhas.length})
+          </div>
+          <div className="max-h-[36rem] overflow-auto">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-slate-50">
+                <tr className="border-b border-slate-200">
+                  <th className={thL}>Movimento</th>
+                  <th className={thL}>Data / nota</th>
+                  <th className={thL}>Fornecedor / cliente · produto</th>
+                  <th className={th}>Qtd</th>
+                  <th className={th}>Valor</th>
+                  <th className={thL}>No cálculo</th>
+                </tr>
+              </thead>
+              <tbody>
+                {linhas.map(({ m, fator, kit, fora, trat }, i) => {
+                  const kn = chaveNota(m)
+                  const valor = trat === 'compra' || trat === 'dev_compra' ? custoLiquido(m, config) : m.valor
+                  const orfa = !fora && kn && orfas.has(kn)
+                  return (
+                    <tr key={i} className={`border-b border-slate-100 align-top ${fora ? 'text-slate-400' : orfa ? 'bg-rose-50/60' : ''}`}>
+                      <td className={`${tdL} text-xs whitespace-nowrap`}>
+                        <div className="font-semibold">{CURTO[trat] === 'Fora' ? (m.t === 'E' ? 'Entrada' : 'Saída') : CURTO[trat]}</div>
+                        <div className="font-mono">CFOP {m.cfop}</div>
+                      </td>
+                      <td className={`${tdL} text-xs whitespace-nowrap`}>
+                        {m.data ? formatarData(m.data) : '—'}
+                        {m.nota && <div className="font-mono">NF {m.nota}</div>}
+                      </td>
+                      <td className={tdL}>
+                        <div className="max-w-md truncate text-xs" title={m.nome}>
+                          {m.nome || '—'}
+                        </div>
+                        <div className="max-w-md truncate text-xs text-slate-400" title={m.desc}>
+                          {kit ? `kit/vínculo "${kit}" · ${fmtQtd(fator)} un. por venda` : `${m.cod ?? ''} ${m.desc}`}
+                        </div>
+                      </td>
+                      <td className={td}>{fmtQtd(m.qtd * fator)}</td>
+                      <td className={td}>{fmtNum(kit ? 0 : valor)}</td>
+                      <td className={`${tdL} text-xs whitespace-nowrap`}>
+                        {fora ? (
+                          <span className="text-rose-600">{fora}</span>
+                        ) : orfa ? (
+                          <span className="font-semibold text-rose-700">Sem a compra (NF {orfas.get(kn)!.join(', ')} fora)</span>
+                        ) : (
+                          <span className="text-emerald-700">✓ entra</span>
+                        )}
+                        {!bloqueado && kn && !m.arq.startsWith(ARQ_MOVIDA) && !config.notasMovidas?.[kn] && !porCfop.has(kn) && (
+                          <div>
+                            {config.notasExcluidas.includes(kn) ? (
+                              <button className="text-brand-600 hover:underline" onClick={() => marcarNota(kn, true)}>
+                                considerar a nota
+                              </button>
+                            ) : (
+                              <button className="text-brand-600 hover:underline" onClick={() => marcarNota(kn, false)}>
+                                desconsiderar a nota
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <p className="text-xs text-slate-500">
+        Alterações feitas aqui (desconsiderar/considerar nota) entram no cálculo na hora; clique em Salvar na apuração para gravar e recalcular os meses seguintes.
+      </p>
+    </Modal>
   )
 }

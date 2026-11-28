@@ -741,3 +741,25 @@ export function sugerirComprados(comprados: ProdutoComprado[], busca: string, nc
     .sort((a, b) => b.n - a.n || a.p.desc.localeCompare(b.p.desc))
     .map((x) => x.p)
 }
+
+// ---------------------------------------------------------------- Devoluções de compra sem a compra
+
+/** Compras líquidas negativas: devolveu mais do que comprou no mês (a compra foi desconsiderada, movida ou está em outro mês). */
+export const devolucaoMaiorQueCompra = (l: LinhaCmv) => l.liqQ < 0 || l.liqV < -0.005
+
+/**
+ * Devoluções de compra que continuam no cálculo enquanto a compra do mesmo fornecedor (com algum NCM em comum) foi
+ * desconsiderada, movida ou tirada pelo CFOP. Desconsiderar só a compra deixa a devolução abatendo compras que não estão
+ * mais lá — o CMV fica negativo. Devolve: chave da devolução → notas de compra relacionadas.
+ */
+export function devolucoesSemCompra(movimento: MovCmv[], cfg: ConfigCmv): Map<string, string[]> {
+  const notas = resumoNotas(movimento, cfg)
+  const fora = (n: ResumoNota) => n.excluida || Boolean(n.movidaPara) || Boolean(n.foraPorCfop)
+  const saida = new Map<string, string[]>()
+  for (const d of notas) {
+    if (d.tratamento !== 'dev_compra' || fora(d)) continue
+    const compras = notas.filter((c) => c.tratamento === 'compra' && fora(c) && (c.doc ? c.doc === d.doc : c.nome === d.nome) && c.ncms.some((x) => d.ncms.includes(x)))
+    if (compras.length) saida.set(d.chave, compras.map((c) => c.nota))
+  }
+  return saida
+}

@@ -311,3 +311,22 @@ describe('CFOP desconsiderado tira a nota inteira', () => {
     expect(calcularCmv(movs, [], configPadrao('simples')).totais.compV).toBe(1700)
   })
 })
+
+describe('devolução de compra sem a compra', () => {
+  it('aponta a devolução que ficou quando a compra foi desconsiderada', async () => {
+    const { calcularCmv, configPadrao, chaveNota, devolucoesSemCompra, devolucaoMaiorQueCompra } = await import('./calculo')
+    const movs = [
+      mov({ ncm: '33051000', qtd: 30, custo: 1305.6, nota: '61437', doc: '9' }),
+      mov({ t: 'S', cfop: '5202', ncm: '33051000', qtd: 30, custo: 1305.6, nota: '1', doc: '9' }),
+    ]
+    const cfg = { ...configPadrao('simples'), notasExcluidas: [chaveNota(movs[0])] }
+    const l = calcularCmv(movs, [], cfg).linhas[0]
+    expect(l.liqV).toBe(-1305.6)
+    expect(devolucaoMaiorQueCompra(l)).toBe(true)
+    expect([...devolucoesSemCompra(movs, cfg)]).toEqual([[chaveNota(movs[1]), ['61437']]])
+    // desconsiderando as duas, zera
+    const ambas = { ...cfg, notasExcluidas: [chaveNota(movs[0]), chaveNota(movs[1])] }
+    expect(calcularCmv(movs, [], ambas).totais.cmv).toBe(0)
+    expect(devolucoesSemCompra(movs, ambas).size).toBe(0)
+  })
+})
