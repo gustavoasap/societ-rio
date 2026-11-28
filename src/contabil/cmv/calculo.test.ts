@@ -1,0 +1,238 @@
+import { describe, expect, it } from 'vitest'
+import { calcularCmv, configPadrao, estoqueFinalDe, lerEstoqueColado, mesmoEstoque, resumoNotas, tratamentoPadrao, type MovCmv } from './calculo'
+
+const mov = (p: Partial<MovCmv>): MovCmv => ({
+  arq: 'a',
+  t: 'E',
+  cfop: '1102',
+  ncm: '85171231',
+  desc: 'Celular',
+  un: 'UN',
+  doc: '11222333000181',
+  nome: 'Fornecedor',
+  qtd: 0,
+  custo: 0,
+  icms: 0,
+  pis: 0,
+  cofins: 0,
+  valor: 0,
+  n: 1,
+  ...p,
+})
+
+describe('tratamento padrão do CFOP', () => {
+  it('classifica compras, vendas, devoluções e transferências', () => {
+    expect(tratamentoPadrao('1102')).toBe('compra')
+    expect(tratamentoPadrao('2403')).toBe('compra')
+    expect(tratamentoPadrao('5102')).toBe('venda')
+    expect(tratamentoPadrao('6108')).toBe('venda')
+    expect(tratamentoPadrao('5202')).toBe('dev_compra')
+    expect(tratamentoPadrao('1202')).toBe('dev_venda')
+    expect(tratamentoPadrao('5152')).toBe('neutro')
+    expect(tratamentoPadrao('6949')).toBe('neutro')
+  })
+})
+
+describe('calcularCmv', () => {
+  const cfg = configPadrao('simples')
+
+  it('custo médio ponderado: CMV = EI + compras − EF', () => {
+    const r = calcularCmv(
+      [mov({ qtd: 10, custo: 1200, valor: 1200 }), mov({ t: 'S', cfop: '5102', qtd: 12, valor: 3000, doc: '' })],
+      [{ ncm: '85171231', desc: 'Celular', un: 'UN', qtd: 5, valor: 500 }],
+      cfg,
+    )
+    const l = r.linhas[0]
+    expect(l.dispQ).toBe(15)
+    expect(l.dispV).toBe(1700)
+    expect(l.custoMedio).toBeCloseTo(113.3333, 4)
+    expect(l.efQ).toBe(3)
+    expect(l.efV).toBe(340)
+    expect(l.cmv).toBe(1360)
+    expect(r.totais.cmv).toBe(r.totais.eiV + r.totais.liqV - r.totais.efV)
+    expect(l.receita).toBe(3000)
+  })
+
+  it('devolução de compra reduz as compras e devolução de venda reduz a saída', () => {
+    const r = calcularCmv(
+      [
+        mov({ qtd: 10, custo: 1000 }),
+        mov({ t: 'S', cfop: '5202', qtd: 2, custo: 200 }),
+        mov({ t: 'S', cfop: '5102', qtd: 6, valor: 900 }),
+        mov({ t: 'E', cfop: '1202', qtd: 1, valor: 150 }),
+      ],
+      [],
+      cfg,
+    )
+    const l = r.linhas[0]
+    expect(l.liqQ).toBe(8)
+    expect(l.liqV).toBe(800)
+    expect(l.saidaQ).toBe(5)
+    expect(l.efQ).toBe(3)
+    expect(l.efV).toBe(300)
+    expect(l.cmv).toBe(500)
+    expect(l.receita).toBe(750)
+  })
+
+  it('ignora transferências, parceiros e notas excluídos', () => {
+    const movs = [
+      mov({ qtd: 10, custo: 1000, nota: '1' }),
+      mov({ qtd: 5, custo: 999, nota: '2' }),
+      mov({ t: 'S', cfop: '5949', qtd: 4, valor: 400, doc: '15436940000103', nome: 'AMAZON' }),
+      mov({ t: 'S', cfop: '5102', qtd: 3, valor: 600, doc: '15436940000103', nome: 'AMAZON' }),
+      mov({ t: 'S', cfop: '5102', qtd: 2, valor: 500, doc: '' , nome: 'PF' }),
+    ]
+    const notas = resumoNotas(movs, cfg)
+    expect(notas).toHaveLength(2)
+    const r = calcularCmv(movs, [], { ...cfg, parceirosExcluidos: ['15436940000103'], notasExcluidas: [notas[1].chave] })
+    const l = r.linhas[0]
+    expect(l.compQ).toBe(10)
+    expect(l.saidaQ).toBe(2)
+    expect(l.cmv).toBe(200)
+    expect(r.ignorados).toEqual({ parceiros: 2, notas: 1, cfops: 0, movidas: 0, produtos: 0, receitaProdutos: 0 })
+  })
+
+  it('tira os impostos recuperáveis do custo no Lucro Real', () => {
+    const r = calcularCmv([mov({ qtd: 1, custo: 100, icms: 12, pis: 1.65, cofins: 7.6 })], [], configPadrao('real'))
+    expect(r.linhas[0].compV).toBe(78.75)
+    const p = calcularCmv([mov({ qtd: 1, custo: 100, icms: 12, pis: 1.65, cofins: 7.6 })], [], configPadrao('presumido'))
+    expect(p.linhas[0].compV).toBe(88)
+  })
+
+  it('saída maior que o disponível zera o estoque e marca negativo', () => {
+    const r = calcularCmv([mov({ qtd: 2, custo: 200 }), mov({ t: 'S', cfop: '5102', qtd: 5, valor: 1000 })], [], cfg)
+    expect(r.linhas[0].negativo).toBe(true)
+    expect(r.linhas[0].efV).toBe(0)
+    expect(r.linhas[0].cmv).toBe(200)
+  })
+
+  it('estoque final vira o inicial do mês seguinte', () => {
+    const r = calcularCmv([mov({ qtd: 10, custo: 1000 }), mov({ t: 'S', cfop: '5102', qtd: 4, valor: 800 })], [], cfg)
+    const ef = estoqueFinalDe(r.linhas)
+    expect(ef).toEqual([{ ncm: '85171231', desc: 'Celular', un: 'UN', qtd: 6, valor: 600 }])
+    expect(mesmoEstoque(ef, [{ ...ef[0], desc: 'x' }])).toBe(true)
+    expect(mesmoEstoque(ef, [{ ...ef[0], valor: 601 }])).toBe(false)
+  })
+})
+
+describe('lerEstoqueColado', () => {
+  it('aceita NCM, descrição, quantidade e valor', () => {
+    expect(lerEstoqueColado('8517.12.31\tCelular\t5\t1.234,50\n39269090;Peça;10;100')).toEqual([
+      { ncm: '85171231', desc: 'Celular', un: '', qtd: 5, valor: 1234.5 },
+      { ncm: '39269090', desc: 'Peça', un: '', qtd: 10, valor: 100 },
+    ])
+  })
+})
+
+describe('créditos por regime', () => {
+  it('segue o regime, salvo ajuste manual', async () => {
+    const { normalizarConfig } = await import('./calculo')
+    expect(normalizarConfig({ deduzir: { icms: true, pis: true, cofins: true } }, 'simples').deduzir).toEqual({ icms: false, pis: false, cofins: false })
+    expect(normalizarConfig({ deduzir: { icms: true, pis: false, cofins: false }, deduzirManual: true }, 'simples').deduzir).toEqual({ icms: true, pis: false, cofins: false })
+    expect(normalizarConfig(null, 'real').deduzir).toEqual({ icms: true, pis: true, cofins: true })
+  })
+})
+
+describe('encadearMeses', () => {
+  it('estoque inicial é sempre o final do mês anterior', async () => {
+    const { encadearMeses, configPadrao } = await import('./calculo')
+    const cfg = configPadrao('simples')
+    const r = encadearMeses([
+      { comp: '2026-05', movimento: [mov({ qtd: 4, custo: 480 }), mov({ t: 'S', cfop: '5102', qtd: 6, valor: 1000 })], estoque: [{ ncm: '1', desc: '', un: '', qtd: 99, valor: 9999 }], config: cfg, fechada: false, resultado: [] },
+      { comp: '2026-04', movimento: [mov({ qtd: 10, custo: 1000 }), mov({ t: 'S', cfop: '5102', qtd: 4, valor: 800 })], estoque: [], config: cfg, fechada: false, resultado: [] },
+      { comp: '2026-07', movimento: [mov({ ncm: '39269090', qtd: 1, custo: 10 })], estoque: [], config: cfg, fechada: false, resultado: [] },
+    ])
+    expect(r.map((x) => x.comp)).toEqual(['2026-04', '2026-05', '2026-07'])
+    expect(r[0].origem).toBe('nenhum')
+    expect(r[1].origem).toBe('anterior')
+    // abril: EF 6 un. a 100 = 600 · maio: (600 + 480) ÷ (6 + 4) = 108 → EF 4 × 108 = 432
+    expect(r[1].estoque).toEqual([{ ncm: '85171231', desc: 'Celular', un: 'UN', qtd: 6, valor: 600 }])
+    expect(r[1].res!.totais.efV).toBe(432)
+    expect(r[1].res!.totais.cmv).toBe(648)
+    // julho: falta junho (aviso), herda maio; NCM novo começa do zero
+    expect(r[2].avisos[0]).toMatch(/Falta/)
+    expect(r[2].estoque[0].valor).toBe(432)
+    expect(r[2].res!.linhas.find((l) => l.ncm === '39269090')!.eiQ).toBe(0)
+  })
+})
+
+describe('kits e vínculos', () => {
+  it('kit vendido baixa os componentes comprados em outro NCM e sai da lista sem custo', async () => {
+    const { calcularCmv, configPadrao, produtosVendidos } = await import('./calculo')
+    const cfg = configPadrao('simples')
+    const movs = [
+      mov({ ncm: '33029019', desc: 'Essência hidrossolúvel', qtd: 30, custo: 300 }),
+      mov({ t: 'S', cfop: '5102', ncm: '33079000', desc: 'Kit 3 essências', cod: 'KIT3', qtd: 5, valor: 500, doc: '' }),
+    ]
+    const sem = calcularCmv(movs, [], cfg)
+    const lista = produtosVendidos(movs, cfg, sem)
+    expect(lista).toEqual([{ chave: 'P:KIT3', cod: 'KIT3', desc: 'Kit 3 essências', ncm: '33079000', qtd: 5, receita: 500, situacao: 'sem_compra', vinculo: null }])
+    const comKit = { ...cfg, vinculos: [{ chave: 'P:KIT3', ncmVenda: '33079000', desc: 'Kit 3 essências', componentes: [{ ncm: '33029019', fator: 3 }] }] }
+    const r = calcularCmv(movs, [], comKit)
+    expect(r.linhas.map((l) => l.ncm)).toEqual(['33029019'])
+    const l = r.linhas[0]
+    expect(l.vendQ).toBe(15)
+    expect(l.efQ).toBe(15)
+    expect(l.cmv).toBe(150)
+    expect(l.receita).toBe(500)
+    expect(l.memo.find((x) => x.kit)?.qtd).toBe(15)
+    expect(produtosVendidos(movs, comKit, r)[0].situacao).toBe('vinculado')
+  })
+
+  it('vínculo por NCM vale para todas as vendas do NCM e rateia a receita', async () => {
+    const { calcularCmv, configPadrao } = await import('./calculo')
+    const cfg = { ...configPadrao('simples'), vinculos: [{ chave: 'N:99999999', ncmVenda: '99999999', desc: 'Kit', componentes: [{ ncm: 'A', fator: 1 }, { ncm: 'B', fator: 3 }] }] }
+    const r = calcularCmv(
+      [mov({ ncm: 'A', qtd: 10, custo: 100 }), mov({ ncm: 'B', qtd: 30, custo: 60 }), mov({ t: 'S', cfop: '5102', ncm: '99999999', qtd: 2, valor: 80 })],
+      [],
+      cfg,
+    )
+    expect(r.linhas.find((l) => l.ncm === 'A')).toMatchObject({ vendQ: 2, receita: 20, cmv: 20 })
+    expect(r.linhas.find((l) => l.ncm === 'B')).toMatchObject({ vendQ: 6, receita: 60, cmv: 12 })
+  })
+})
+
+describe('pareceKit', () => {
+  it('reconhece kits pela descrição', async () => {
+    const { pareceKit } = await import('./calculo')
+    expect(pareceKit('Kit Essencia Hidrossoluvel. Vanilla. Lavanda e Bamboo')).toBe(true)
+    expect(pareceKit('Tapete Higienico para Caes Good Pad 80cmx60cm 30 Unidades')).toBe(true)
+    expect(pareceKit('Oleo de Ricino 100% Puro Natural')).toBe(false)
+  })
+})
+
+describe('mudar a competência de uma nota', () => {
+  it('sai do mês de origem e entra no de destino, sem duplicar ao reimportar', async () => {
+    const { calcularCmv, configPadrao, chaveNota, linhasDaNota, receberNota, devolverNota, resumoNotas } = await import('./calculo')
+    const cfg = configPadrao('simples')
+    const maio = [mov({ qtd: 10, custo: 1000, nota: '1' }), mov({ qtd: 5, custo: 600, nota: '2' })]
+    const k = chaveNota(maio[1])
+    const cfgMaio = { ...cfg, notasMovidas: { [k]: '2026-06' } }
+    expect(calcularCmv(maio, [], cfgMaio).totais.compV).toBe(1000)
+    expect(resumoNotas(maio, cfgMaio)[1].movidaPara).toBe('2026-06')
+    let junho = receberNota([mov({ qtd: 1, custo: 50, nota: '9', arq: 'b' })], linhasDaNota(maio, k), '2026-05')
+    junho = receberNota(junho, linhasDaNota(maio, k), '2026-05')
+    expect(junho).toHaveLength(2)
+    expect(calcularCmv(junho, [], cfg).totais.compV).toBe(650)
+    expect(resumoNotas(junho, cfg).find((n) => n.nota === '2')!.veioDe).toBe('2026-05')
+    expect(devolverNota(junho, k, '2026-05')).toHaveLength(1)
+  })
+})
+
+describe('produtos desconsiderados', () => {
+  it('saem do CMV e da receita e aparecem como desconsiderados', async () => {
+    const { calcularCmv, configPadrao, produtosVendidos } = await import('./calculo')
+    const movs = [
+      mov({ qtd: 10, custo: 1000 }),
+      mov({ t: 'S', cfop: '5102', qtd: 2, valor: 400, cod: 'CEL' }),
+      mov({ t: 'S', cfop: '5102', ncm: '85102000', desc: 'Maquina Dragao', cod: 'DRAGAO', qtd: 4, valor: 72.9 }),
+    ]
+    const cfg = { ...configPadrao('simples'), produtosExcluidos: ['P:DRAGAO'] }
+    const r = calcularCmv(movs, [], cfg)
+    expect(r.linhas.map((l) => l.ncm)).toEqual(['85171231'])
+    expect(r.totais.receita).toBe(400)
+    expect(r.ignorados.produtos).toBe(1)
+    expect(r.ignorados.receitaProdutos).toBe(72.9)
+    expect(produtosVendidos(movs, cfg, r).find((p) => p.cod === 'DRAGAO')!.situacao).toBe('excluido')
+  })
+})
