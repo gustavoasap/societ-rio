@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BookOpen,
   Calculator,
+  FileText,
   FileSpreadsheet,
   FileUp,
   History,
@@ -50,6 +51,9 @@ import { lerRelatorioCmv } from './relatorio'
 import { planilhaCmv } from './exportar'
 import { DetalheCtx, AbaArquivos, AbaCfops, AbaEstoque, AbaEstoqueFinal, AbaNotas, AbaParceiros, AbaResultado, AbaVinculos, type CfopEmpresa } from './abas'
 import { Modal } from '../../components/ui'
+import { RelatorioAnual, RelatorioMensal, type EmpresaRelatorio, type MesAnual } from './Relatorio'
+import { CONTAS_PADRAO, gerarLancamento, ultimoDia, type ContasLancamento } from './lancamento'
+import modeloLancamentosUrl from './modelo-lancamentos.xlsx?url'
 import { BASE_LEGAL, NOME_REGIME, ORIGEM_EI, fmtCnpj, fmtMoeda, mesCurto, nomeMes, somarMes } from './util'
 
 interface Empresa {
@@ -210,6 +214,9 @@ export function Cmv({ session }: { session: Session }) {
     return () => window.removeEventListener('beforeunload', avisar)
   }, [sujo])
   const [aba, setAba] = useState<Aba>(() => lerEndereco().aba ?? 'resultado')
+  const [relatorio, setRelatorio] = useState<null | { modo: 'escolher' } | { modo: 'mensal' } | { modo: 'anual'; ano: string; meses: MesAnual[] }>(null)
+  const [anoRelatorio, setAnoRelatorio] = useState('')
+  const [lancando, setLancando] = useState<null | { contas: ContasLancamento; periodo: 'mes' | 'ano' }>(null)
   const [chaveDetalhe, setChaveDetalhe] = useState(0) // reabre o detalhamento pedido pela conferência do mês
 
   // guarda a tela no endereço (sem criar entrada nova no histórico do navegador)
@@ -653,6 +660,67 @@ export function Cmv({ session }: { session: Session }) {
     baixarArquivo(`CMV ${String(matriz.codigo).padStart(3, '0')} - ${matriz.razao_social} - ${mes}.xlsx`, dados, TIPO_XLSX)
   }
 
+  /** Linhas do lançamento: o mês aberto (valor da tela) ou todos os meses gravados do ano. */
+  function linhasLancamento(periodo: 'mes' | 'ano') {
+    // sem lançamento de valor zero
+    if (periodo === 'mes') return res && res.totais.cmv > 0 ? [{ competencia: mes, valor: res.totais.cmv }] : []
+    const ano = mes.slice(0, 4)
+    return [...historico]
+      .filter((h) => h.competencia.startsWith(ano))
+      .sort((a, b) => a.competencia.localeCompare(b.competencia))
+      .map((h) => ({ competencia: h.competencia.slice(0, 7), valor: h.competencia.slice(0, 7) === mes && res ? res.totais.cmv : Number(h.cmv_valor) }))
+      .filter((l) => l.valor > 0)
+  }
+
+  async function baixarLancamento() {
+    if (!lancando || !matriz) return
+    try {
+      const modelo = new Uint8Array(await (await fetch(modeloLancamentosUrl)).arrayBuffer())
+      const linhas = linhasLancamento(lancando.periodo)
+      const arq = gerarLancamento(modelo, linhas, lancando.contas) as Uint8Array<ArrayBuffer>
+      const quando = lancando.periodo === 'mes' ? `${mes.slice(5, 7)}-${mes.slice(0, 4)}` : mes.slice(0, 4)
+      baixarArquivo(`Lancamento CMV ${String(matriz.codigo).padStart(3, '0')} - ${matriz.razao_social} - ${quando}.xlsx`, arq, TIPO_XLSX)
+      try {
+        localStorage.setItem('cmv-contas-lancamento', JSON.stringify(lancando.contas))
+      } catch {
+        /* sem armazenamento */
+      }
+      setLancando(null)
+    } catch (e) {
+      setErro(`Não foi possível gerar o lançamento: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  async function abrirAnual(ano: string) {
+    setOcupado(`Carregando as apurações de ${ano}...`)
+    const { data, error } = await supabase
+      .from('cmv_apuracoes')
+      .select('competencia, status, resultado, arquivos, ei_valor, compras_valor, ef_valor, cmv_valor, receita_valor')
+      .eq('cliente_id', clienteId)
+      .gte('competencia', `${ano}-01-01`)
+      .lte('competencia', `${ano}-12-01`)
+      .order('competencia')
+    setOcupado(null)
+    if (error) return setErro(error.message)
+    setRelatorio({ modo: 'anual', ano, meses: (data as MesAnual[]) ?? [] })
+  }
+
+  const empresaRelatorio: EmpresaRelatorio | null = matriz
+    ? { codigo: matriz.codigo, razao_social: matriz.razao_social, cnpj: matriz.cnpj, regime, filiais: matriz.filiais.map((f) => ({ cnpj: f.cnpj, codigo: f.codigo })) }
+    : null
+  if (relatorio?.modo === 'mensal' && empresaRelatorio && rascunho && res)
+    return (
+      <RelatorioMensal
+        empresa={empresaRelatorio}
+        sujo={sujo}
+        d={{ competencia: mes, status: rascunho.status, res, movimento: rascunho.movimento, estoque: rascunho.estoque, origem: rascunho.origem, config: rascunho.config, arquivos: rascunho.arquivos, observacao: rascunho.observacao }}
+        onVoltar={() => setRelatorio(null)}
+      />
+    )
+  if (relatorio?.modo === 'anual' && empresaRelatorio)
+    return <RelatorioAnual empresa={empresaRelatorio} ano={relatorio.ano} meses={relatorio.meses} onVoltar={() => setRelatorio(null)} />
+
+  const anosRelatorio = [...new Set([...historico.map((h) => h.competencia.slice(0, 4)), mes.slice(0, 4)])].sort().reverse()
   const t = res?.totais
   const lucro = t ? t.receita - t.cmv : 0
   const pendVinculo = rascunho && res ? produtosVendidos(rascunho.movimento, rascunho.config, res).filter((p) => p.situacao === 'sem_compra' || p.situacao === 'negativo' || p.situacao === 'kit').length : 0
@@ -779,6 +847,30 @@ export function Cmv({ session }: { session: Session }) {
                   )}
                   <button className="btn-secondary btn-sm" onClick={exportar} disabled={!rascunho.movimento.length && !rascunho.estoque.length}>
                     <FileSpreadsheet className="h-4 w-4" /> Excel
+                  </button>
+                  <button
+                    className="btn-secondary btn-sm"
+                    onClick={() => {
+                      let contas = CONTAS_PADRAO
+                      try {
+                        contas = { ...CONTAS_PADRAO, ...JSON.parse(localStorage.getItem('cmv-contas-lancamento') ?? '{}') }
+                      } catch {
+                        /* usa o padrão */
+                      }
+                      setLancando({ contas, periodo: 'mes' })
+                    }}
+                    title="Planilha de importação do lançamento contábil do CMV"
+                  >
+                    <BookOpen className="h-4 w-4" /> Lançamento contábil
+                  </button>
+                  <button
+                    className="btn-secondary btn-sm"
+                    onClick={() => {
+                      setAnoRelatorio(mes.slice(0, 4))
+                      setRelatorio({ modo: 'escolher' })
+                    }}
+                  >
+                    <FileText className="h-4 w-4" /> Relatório PDF
                   </button>
                   {rascunho.id && !bloqueado && (
                     <button className="btn-danger btn-sm" onClick={excluir}>
@@ -937,6 +1029,117 @@ export function Cmv({ session }: { session: Session }) {
           </>
         )}
       </main>
+      {lancando && rascunho && res && (
+        <Modal
+          title="Exportar lançamento contábil"
+          subtitulo={`${matriz?.razao_social ?? ''} · planilha de importação de lançamentos`}
+          largura="max-w-3xl"
+          onClose={() => setLancando(null)}
+          footer={
+            <>
+              <button className="btn-secondary" onClick={() => setLancando(null)}>
+                Cancelar
+              </button>
+              <button className="btn-primary" onClick={baixarLancamento} disabled={!linhasLancamento(lancando.periodo).length}>
+                <FileSpreadsheet className="h-4 w-4" /> Baixar planilha
+              </button>
+            </>
+          }
+        >
+          <div className="flex flex-wrap gap-4 text-sm">
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="radio" checked={lancando.periodo === 'mes'} onChange={() => setLancando({ ...lancando, periodo: 'mes' })} /> Só {mesCurto(mes)}
+            </label>
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="radio" checked={lancando.periodo === 'ano'} onChange={() => setLancando({ ...lancando, periodo: 'ano' })} /> Todos os meses apurados de {mes.slice(0, 4)} (uma linha por mês)
+            </label>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            {(
+              [
+                ['debito', 'Conta débito (CMV)'],
+                ['credito', 'Conta crédito (Estoque)'],
+                ['historico', 'Histórico'],
+              ] as const
+            ).map(([k, rot]) => (
+              <label key={k} className="block">
+                <span className="mb-1 block text-xs font-semibold text-slate-600">{rot}</span>
+                <input className="input" value={lancando.contas[k]} onChange={(e) => setLancando({ ...lancando, contas: { ...lancando.contas, [k]: e.target.value.trim() } })} />
+              </label>
+            ))}
+          </div>
+          <div className="overflow-x-auto rounded-xl bg-white ring-1 ring-slate-200">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 text-[0.6875rem] text-slate-500 uppercase">
+                <tr>
+                  <th className="px-3 py-2 text-left">Data</th>
+                  <th className="px-3 py-2 text-left">Conta</th>
+                  <th className="px-3 py-2 text-right">Valor</th>
+                  <th className="px-3 py-2 text-right">Débito</th>
+                  <th className="px-3 py-2 text-right">Crédito</th>
+                  <th className="px-3 py-2 text-right">Histórico</th>
+                </tr>
+              </thead>
+              <tbody>
+                {linhasLancamento(lancando.periodo).map((l) => (
+                  <tr key={l.competencia} className="border-t border-slate-100">
+                    <td className="px-3 py-1.5">{ultimoDia(l.competencia).split('-').reverse().join('/')}</td>
+                    <td className="px-3 py-1.5">{mesCurto(l.competencia)}</td>
+                    <td className="px-3 py-1.5 text-right font-semibold tabular-nums">{fmtMoeda(l.valor)}</td>
+                    <td className="px-3 py-1.5 text-right">{lancando.contas.debito}</td>
+                    <td className="px-3 py-1.5 text-right">{lancando.contas.credito}</td>
+                    <td className="px-3 py-1.5 text-right">{lancando.contas.historico}</td>
+                  </tr>
+                ))}
+                {!linhasLancamento(lancando.periodo).length && (
+                  <tr>
+                    <td colSpan={6} className="px-3 py-4 text-center text-slate-400">
+                      Sem CMV a lançar {lancando.periodo === 'mes' ? `em ${mesCurto(mes)}` : `em ${mes.slice(0, 4)}`} (valor zero).
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-slate-500">
+            Meses com CMV zero não geram lançamento. Data = último dia do mês · Conta = mês/ano (MM/AAAA) · Valor = CMV do mês. Mesmo layout da planilha de importação (Data, Conta, Valor, Débito, Crédito,
+            Histórico, SCP, Departamento, Documento, CNPJ). As contas ficam lembradas neste navegador.
+            {sujo && <span className="font-semibold text-amber-700"> Há alterações não salvas: o valor do mês aberto é o da tela — salve a apuração antes de lançar.</span>}
+            {rascunho.status === 'aberta' && !sujo && <span className="text-amber-700"> A apuração está aberta; feche o mês depois de lançar para não mudar o valor.</span>}
+          </p>
+        </Modal>
+      )}
+      {relatorio?.modo === 'escolher' && (
+        <Modal
+          title="Relatório em PDF"
+          subtitulo={matriz?.razao_social}
+          largura="max-w-lg"
+          onClose={() => setRelatorio(null)}
+        >
+          <div className="space-y-3">
+            <button className="w-full cursor-pointer rounded-xl bg-white p-4 text-left ring-1 ring-slate-200 hover:ring-brand-400" onClick={() => setRelatorio({ modo: 'mensal' })}>
+              <div className="font-bold text-slate-800">Relatório mensal — {nomeMes(mes)}</div>
+              <div className="text-xs text-slate-500">Resumo e fórmula, critérios e filtros, CMV por NCM, memória de cálculo, estoque final, notas de compra, conferência do mês e base legal.</div>
+            </button>
+            <div className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
+              <div className="font-bold text-slate-800">Relatório anual</div>
+              <div className="text-xs text-slate-500">Resumo do ano, evolução mês a mês (valores e quantidade), CMV do ano por NCM, estoque final, pendências por mês e anexo com cada mês.</div>
+              <div className="mt-2 flex items-center gap-2">
+                <select className="input w-auto py-2" value={anoRelatorio} onChange={(e) => setAnoRelatorio(e.target.value)}>
+                  {anosRelatorio.map((a) => (
+                    <option key={a} value={a}>
+                      {a}
+                    </option>
+                  ))}
+                </select>
+                <button className="btn-primary btn-sm" onClick={() => abrirAnual(anoRelatorio)} disabled={!!ocupado}>
+                  Abrir relatório de {anoRelatorio}
+                </button>
+              </div>
+            </div>
+          </div>
+        </Modal>
+      )}
       {movendo && (
         <Modal
           title={`Mudar a competência da nota ${movendo.nota.nota}`}
