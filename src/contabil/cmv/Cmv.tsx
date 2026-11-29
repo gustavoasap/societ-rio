@@ -213,6 +213,7 @@ export function Cmv({ session }: { session: Session }) {
     const q = new URLSearchParams(window.location.search)
     if (clienteId) q.set('empresa', clienteId)
     else q.delete('empresa')
+    if (aba !== 'resultado' && aba !== 'estoqueFinal') q.delete('ncm')
     q.set('mes', mes)
     q.set('aba', aba)
     const novo = `${window.location.pathname}?${q.toString()}`

@@ -64,6 +64,19 @@ function Tabela({ children }: { children: ReactNode }) {
   return <div className="overflow-x-auto rounded-xl border border-slate-200">{children}</div>
 }
 
+/** NCM com o detalhamento aberto, guardado no endereço (?ncm=): o F5 reabre o mesmo detalhamento. */
+function useNcmAberto(): [string | null, (ncm: string | null) => void] {
+  const [aberto, setAberto] = useState<string | null>(() => new URLSearchParams(window.location.search).get('ncm'))
+  const mudar = (ncm: string | null) => {
+    setAberto(ncm)
+    const q = new URLSearchParams(window.location.search)
+    if (ncm) q.set('ncm', ncm)
+    else q.delete('ncm')
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}?${q.toString()}`)
+  }
+  return [aberto, mudar]
+}
+
 // ---------------------------------------------------------------- Resultado por NCM (com memória de cálculo)
 
 export function AbaResultado({
@@ -79,7 +92,7 @@ export function AbaResultado({
   onConfig: (c: ConfigCmv) => void
   bloqueado: boolean
 }) {
-  const [aberto, setAberto] = useState<string | null>(null)
+  const [aberto, setAberto] = useNcmAberto()
   const linhaAberta = aberto ? res.linhas.find((x) => x.ncm === aberto) : null
   const [busca, setBusca] = useState('')
   const [soAlerta, setSoAlerta] = useState(false)
@@ -1439,7 +1452,7 @@ export function AbaEstoqueFinal({
   onConfig: (c: ConfigCmv) => void
   bloqueado: boolean
 }) {
-  const [aberto, setAberto] = useState<string | null>(null)
+  const [aberto, setAberto] = useNcmAberto()
   const linhaAberta = aberto ? res.linhas.find((x) => x.ncm === aberto) : null
   const [busca, setBusca] = useState('')
   const [comSaldo, setComSaldo] = useState(true)
