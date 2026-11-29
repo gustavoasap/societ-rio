@@ -388,3 +388,19 @@ describe('sugestoesNcm', () => {
     expect(s.find((x) => x.titulo.startsWith('Compra NF 8'))!.acoes[0]).toEqual({ tipo: 'considerar_nota', chave: chaveNota(movs[1]), rotulo: 'Considerar a NF 8' })
   })
 })
+
+describe('conferirMes', () => {
+  it('lista as inconsistências do mês', async () => {
+    const { calcularCmv, configPadrao, conferirMes } = await import('./calculo')
+    const cfg = configPadrao('simples')
+    const movs = [mov({ qtd: 2, custo: 20 }), mov({ t: 'S', cfop: '5102', qtd: 5, valor: 10, cod: 'X' }), mov({ ncm: '11111111', un: 'CX', qtd: 1, custo: 5 }), mov({ ncm: '11111111', un: 'UN', qtd: 1, custo: 5 })]
+    const res = calcularCmv(movs, [], cfg)
+    const ids = conferirMes(res, movs, cfg, { arquivos: [] }).map((p) => p.id)
+    expect(ids).toContain('saida_sem_estoque')
+    expect(ids).toContain('unidades')
+    expect(ids).toContain('abaixo_custo')
+    expect(conferirMes(res, movs.slice(0, 1), cfg, { arquivos: [] }).map((p) => p.id)).toContain('falta_registro')
+    const ok = [mov({ qtd: 10, custo: 100 }), mov({ t: 'S', cfop: '5102', qtd: 5, valor: 300, cod: 'Y' })]
+    expect(conferirMes(calcularCmv(ok, [], cfg), ok, cfg, { arquivos: [] })).toEqual([])
+  })
+})

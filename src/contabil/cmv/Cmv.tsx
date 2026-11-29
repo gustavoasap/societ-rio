@@ -32,6 +32,9 @@ import {
   estoqueFinalDe,
   mesmoEstoque,
   normalizarConfig,
+  conferirMes,
+  pendenciasDoResultado,
+  type Pendencia,
   produtosVendidos,
   type ArquivoCmv,
   type ConfigCmv,
@@ -207,6 +210,7 @@ export function Cmv({ session }: { session: Session }) {
     return () => window.removeEventListener('beforeunload', avisar)
   }, [sujo])
   const [aba, setAba] = useState<Aba>(() => lerEndereco().aba ?? 'resultado')
+  const [chaveDetalhe, setChaveDetalhe] = useState(0) // reabre o detalhamento pedido pela conferência do mês
 
   // guarda a tela no endereço (sem criar entrada nova no histórico do navegador)
   useEffect(() => {
@@ -829,6 +833,22 @@ export function Cmv({ session }: { session: Session }) {
                 </div>
                 <Creditos config={rascunho.config} regime={regime} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />
               </div>
+              <ConferenciaMes
+                pendencias={conferirMes(res, rascunho.movimento, rascunho.config, {
+                  arquivos: rascunho.arquivos,
+                  eiDiferenteDoAnterior: Boolean(anterior && rascunho.origem === 'anterior' && !mesmoEstoque(rascunho.estoque, anterior.ef)),
+                  mesFaltando: lacuna ? mesCurto(somarMes(lacuna, 1)) : null,
+                })}
+                descricao={(ncm) => res.linhas.find((l) => l.ncm === ncm)?.desc ?? ''}
+                onAba={(a) => setAba(a)}
+                onNcm={(ncm) => {
+                  const q = new URLSearchParams(window.location.search)
+                  q.set('ncm', ncm)
+                  window.history.replaceState(window.history.state, '', `${window.location.pathname}?${q.toString()}`)
+                  setAba('resultado')
+                  setChaveDetalhe((n) => n + 1)
+                }}
+              />
             </section>
 
             <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_3px_rgba(16,24,40,0.05)]">
@@ -866,7 +886,7 @@ export function Cmv({ session }: { session: Session }) {
                 }}
               >
               {aba === 'resultado' && (
-                <AbaResultado res={res} movimento={rascunho.movimento} config={rascunho.config} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />
+                <AbaResultado key={chaveDetalhe} res={res} movimento={rascunho.movimento} config={rascunho.config} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />
               )}
               {aba === 'estoqueFinal' && (
                 <AbaEstoqueFinal res={res} competencia={mes} movimento={rascunho.movimento} config={rascunho.config} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />
@@ -956,6 +976,70 @@ export function Cmv({ session }: { session: Session }) {
   )
 }
 
+/** Conferência do mês: inconsistências que deixam o CMV errado (erro) ou pedem conferência (atenção). */
+function ConferenciaMes({
+  pendencias,
+  descricao,
+  onAba,
+  onNcm,
+}: {
+  pendencias: Pendencia[]
+  descricao: (ncm: string) => string
+  onAba: (a: Aba) => void
+  onNcm: (ncm: string) => void
+}) {
+  const [aberta, setAberta] = useState<string | null>(null)
+  const erros = pendencias.filter((p) => p.gravidade === 'erro').length
+  if (!pendencias.length)
+    return (
+      <div className="mt-3 flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800 ring-1 ring-emerald-200">
+        <span className="text-base">✓</span> Conferência do mês: nenhuma inconsistência encontrada (sem saída sem estoque, devolução sem compra, produto sem custo ou registro faltando).
+      </div>
+    )
+  return (
+    <div className={`mt-3 rounded-xl px-4 py-3 ring-1 ${erros ? 'bg-rose-50/60 ring-rose-200' : 'bg-amber-50/60 ring-amber-200'}`}>
+      <div className="mb-2 flex items-center gap-2 text-sm font-bold text-slate-800">
+        <AlertTriangle className={`h-4 w-4 ${erros ? 'text-rose-600' : 'text-amber-600'}`} />
+        Conferência do mês: {erros ? `${erros} inconsistência(s) que afetam o CMV` : 'nenhum erro'}
+        {pendencias.length - erros > 0 && `, ${pendencias.length - erros} ponto(s) para conferir`}
+      </div>
+      <ul className="space-y-1.5">
+        {pendencias.map((p) => (
+          <li key={p.id} className="rounded-lg bg-white/80 px-3 py-2 text-sm ring-1 ring-black/5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`rounded-full px-2 py-0.5 text-[0.65rem] font-bold uppercase ${p.gravidade === 'erro' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'}`}>
+                {p.gravidade === 'erro' ? 'Erro' : 'Conferir'}
+              </span>
+              <span className="font-semibold text-slate-800">{p.titulo}</span>
+              <div className="ml-auto flex gap-1.5">
+                {p.ncms.length > 0 && (
+                  <button className="btn-ghost btn-sm" onClick={() => setAberta(aberta === p.id ? null : p.id)}>
+                    {aberta === p.id ? 'Ocultar NCMs' : `Ver ${p.ncms.length} NCM(s)`}
+                  </button>
+                )}
+                <button className="btn-secondary btn-sm" onClick={() => onAba(p.aba)}>
+                  Resolver
+                </button>
+              </div>
+            </div>
+            <div className="mt-0.5 text-xs text-slate-600">{p.detalhe}</div>
+            {aberta === p.id && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {p.ncms.map((n) => (
+                  <button key={n} className="rounded-md bg-slate-100 px-2 py-1 text-left text-xs hover:bg-brand-50 hover:text-brand-800" onClick={() => onNcm(n)} title="Abrir o detalhamento deste NCM">
+                    <span className="font-mono font-semibold">{n.length === 8 ? `${n.slice(0, 4)}.${n.slice(4, 6)}.${n.slice(6)}` : n}</span>{' '}
+                    <span className="text-slate-500">{descricao(n).slice(0, 35)}</span> ›
+                  </button>
+                ))}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function VisaoMensal({ historico, mes, ocupado, onAbrir, onRecalcular }: { historico: Resumo[]; mes: string; ocupado: boolean; onAbrir: (c: string) => void; onRecalcular: () => void }) {
   const [modo, setModo] = useState<'valor' | 'qtd'>(() => {
     try {
@@ -1018,6 +1102,9 @@ function VisaoMensal({ historico, mes, ocupado, onAbrir, onRecalcular }: { histo
               <th className={th}>Estoque inicial</th>
               <th className="px-2 py-2 text-center">EI = EF anterior</th>
               <th className="px-2 py-2 text-center">Arquivos</th>
+              <th className="px-2 py-2 text-center" title="NCMs com saída sem estoque ou devolução sem compra">
+                Pendências
+              </th>
               <th className={th}>(+) Compras líq.</th>
               <th className={th}>(−) Estoque final</th>
               <th className={th}>(=) CMV</th>
@@ -1054,6 +1141,9 @@ function VisaoMensal({ historico, mes, ocupado, onAbrir, onRecalcular }: { histo
                       <span className="text-amber-600">nenhum</span>
                     )}
                   </td>
+                  <td className="px-2 py-1.5 text-center text-xs">
+                    <BadgePendencias h={h} />
+                  </td>
                   <td className={td}>{fmtMoeda(Number(h.compras_valor))}</td>
                   <td className={td}>{fmtMoeda(Number(h.ef_valor))}</td>
                   <td className={`${td} font-semibold`}>{fmtMoeda(Number(h.cmv_valor))}</td>
@@ -1066,7 +1156,7 @@ function VisaoMensal({ historico, mes, ocupado, onAbrir, onRecalcular }: { histo
             })}
             {!ord.length && (
               <tr>
-                <td colSpan={11} className="px-2 py-4 text-center text-slate-400">
+                <td colSpan={13} className="px-2 py-4 text-center text-slate-400">
                   Nenhuma apuração salva para esta empresa.
                 </td>
               </tr>
@@ -1077,6 +1167,7 @@ function VisaoMensal({ historico, mes, ocupado, onAbrir, onRecalcular }: { histo
               <tr>
                 <td className="px-2 py-1.5">Período</td>
                 <td className={td}>{fmtMoeda(Number(ord[0].ei_valor))}</td>
+                <td />
                 <td />
                 <td />
                 <td className={td}>{fmtMoeda(soma((h) => h.compras_valor))}</td>
@@ -1092,6 +1183,17 @@ function VisaoMensal({ historico, mes, ocupado, onAbrir, onRecalcular }: { histo
       </div>
       )}
     </section>
+  )
+}
+
+function BadgePendencias({ h }: { h: Resumo }) {
+  const n = pendenciasDoResultado(h.resultado ?? [])
+  const semArquivo = !(h.arquivos ?? []).length
+  if (!n && !semArquivo) return <span className="font-semibold text-emerald-600">✓ ok</span>
+  return (
+    <span className="font-semibold text-rose-600" title="Abra o mês para ver a conferência">
+      ⚠ {semArquivo ? 'sem arquivos' : `${n} NCM`}
+    </span>
   )
 }
 
@@ -1126,6 +1228,7 @@ function TabelaQtdMensal({ ord, mes, onAbrir }: { ord: Resumo[]; mes: string; on
             <th className="px-2 py-2 text-left">Competência</th>
             <th className={th}>Estoque inicial</th>
             <th className="px-2 py-2 text-center">EI = EF anterior</th>
+            <th className="px-2 py-2 text-center">Pendências</th>
             <th className={th}>(+) Compras</th>
             <th className={th}>(−) Dev. compra</th>
             <th className={th}>(=) Compras líq.</th>
@@ -1158,6 +1261,9 @@ function TabelaQtdMensal({ ord, mes, onAbrir }: { ord: Resumo[]; mes: string; on
                     <span className="font-semibold text-amber-600">⚠ {falta ? 'falta mês anterior' : 'não bate — recalcule'}</span>
                   )}
                 </td>
+                <td className="px-2 py-1.5 text-center text-xs">
+                  <BadgePendencias h={h} />
+                </td>
                 <td className={td}>{q(t.compras)}</td>
                 <td className={`${td} ${t.devCompra ? 'text-rose-600' : 'text-slate-400'}`}>{t.devCompra ? q(t.devCompra) : '—'}</td>
                 <td className={td}>{q(t.liq)}</td>
@@ -1183,6 +1289,7 @@ function TabelaQtdMensal({ ord, mes, onAbrir }: { ord: Resumo[]; mes: string; on
             <tr>
               <td className="px-2 py-1.5">Período</td>
               <td className={td}>{q(linhas[0].t.ei)}</td>
+              <td />
               <td />
               <td className={td}>{q(soma((t) => t.compras))}</td>
               <td className={td}>{q(soma((t) => t.devCompra))}</td>
