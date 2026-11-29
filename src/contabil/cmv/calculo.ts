@@ -922,3 +922,128 @@ export function sugestoesNcm(
   }
   return out
 }
+
+// ---------------------------------------------------------------- Conferência do mês (inconsistências)
+
+export type GravidadePendencia = 'erro' | 'atencao'
+
+export interface Pendencia {
+  id: string
+  gravidade: GravidadePendencia
+  titulo: string
+  detalhe: string
+  /** NCMs envolvidos (clique abre o detalhamento) */
+  ncms: string[]
+  /** aba que resolve */
+  aba: 'resultado' | 'vinculos' | 'notas' | 'cfops' | 'estoque' | 'arquivos'
+}
+
+/** Inconsistências do mês: o que impede o CMV de ficar certo (erro) e o que vale conferir (atenção). */
+export function conferirMes(
+  res: ResultadoCmv,
+  movimento: MovCmv[],
+  cfg: ConfigCmv,
+  extra: { arquivos: ArquivoCmv[]; eiDiferenteDoAnterior?: boolean; mesFaltando?: string | null },
+): Pendencia[] {
+  const out: Pendencia[] = []
+  const q = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 })
+  const r = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+  const temE = extra.arquivos.some((a) => a.t === 'E') || movimento.some((m) => m.t === 'E')
+  const temS = extra.arquivos.some((a) => a.t === 'S') || movimento.some((m) => m.t === 'S')
+
+  if (!movimento.length) out.push({ id: 'sem_arquivos', gravidade: 'erro', titulo: 'Mês sem relatórios importados', detalhe: 'Importe o Registro de Entradas e o Registro de Saídas detalhados do mês.', ncms: [], aba: 'arquivos' })
+  else if (!temE || !temS)
+    out.push({
+      id: 'falta_registro',
+      gravidade: 'erro',
+      titulo: `Falta o Registro de ${temE ? 'Saídas' : 'Entradas'}`,
+      detalhe: `Só o registro de ${temE ? 'entradas' : 'saídas'} foi importado neste mês: o CMV fica ${temE ? 'zerado (sem vendas)' : 'sem as compras'}.`,
+      ncms: [],
+      aba: 'arquivos',
+    })
+  if (extra.mesFaltando) out.push({ id: 'mes_faltando', gravidade: 'erro', titulo: 'Mês anterior não apurado', detalhe: `Falta a apuração de ${extra.mesFaltando}: o estoque inicial veio de um mês mais antigo.`, ncms: [], aba: 'arquivos' })
+  if (extra.eiDiferenteDoAnterior) out.push({ id: 'ei_diferente', gravidade: 'erro', titulo: 'Estoque inicial diferente do final do mês anterior', detalhe: 'O mês anterior foi alterado depois desta apuração. Salve para atualizar (ou use "Conferir e recalcular a sequência").', ncms: [], aba: 'estoque' })
+
+  const neg = res.linhas.filter((l) => l.negativo)
+  if (neg.length)
+    out.push({
+      id: 'saida_sem_estoque',
+      gravidade: 'erro',
+      titulo: `${neg.length} NCM(s) venderam mais do que havia em estoque`,
+      detalhe: `${q(neg.reduce((s, l) => s + (l.semEstoqueQ ?? 0), 0))} un. saíram sem estoque. O estoque foi zerado (não fica negativo) e o CMV desses NCMs ficou limitado ao custo disponível — provavelmente está menor do que o real. Clique no NCM para ver os prováveis motivos.`,
+      ncms: neg.map((l) => l.ncm),
+      aba: 'resultado',
+    })
+  const dev = res.linhas.filter((l) => devolucaoMaiorQueCompra(l))
+  const orfas = devolucoesSemCompra(movimento, cfg)
+  if (dev.length || orfas.size)
+    out.push({
+      id: 'devolucao_sem_compra',
+      gravidade: 'erro',
+      titulo: 'Devolução de compra sem a compra correspondente',
+      detalhe:
+        `${dev.length} NCM(s) com devolução maior que o estoque` +
+        (dev.length ? ` (${r(dev.reduce((s, l) => s + (l.devExcV ?? 0), 0))} ficaram fora do cálculo)` : '') +
+        (orfas.size ? `; ${orfas.size} devolução(ões) com a compra desconsiderada/movida (${[...orfas.values()].flat().map((n) => `NF ${n}`).join(', ')}).` : '.'),
+      ncms: dev.map((l) => l.ncm),
+      aba: orfas.size ? 'notas' : 'resultado',
+    })
+  const vendidos = produtosVendidos(movimento, cfg, res)
+  const semCusto = vendidos.filter((p) => p.situacao === 'sem_compra')
+  if (semCusto.length)
+    out.push({
+      id: 'vendido_sem_custo',
+      gravidade: 'erro',
+      titulo: `${semCusto.length} produto(s) vendido(s) sem custo no NCM`,
+      detalhe: `${semCusto
+        .slice(0, 3)
+        .map((p) => p.desc.slice(0, 40))
+        .join('; ')}${semCusto.length > 3 ? '…' : ''}. Vincule ao NCM comprado (kit ou NCM diferente) ou desconsidere o produto.`,
+      ncms: [...new Set(semCusto.map((p) => p.ncm))],
+      aba: 'vinculos',
+    })
+  const kits = vendidos.filter((p) => p.situacao === 'kit')
+  if (kits.length)
+    out.push({
+      id: 'kit_sem_vinculo',
+      gravidade: 'atencao',
+      titulo: `${kits.length} produto(s) vendido(s) parecem kit e não têm vínculo`,
+      detalhe: `${kits
+        .slice(0, 3)
+        .map((p) => p.desc.slice(0, 40))
+        .join('; ')}. Sem vínculo, cada venda baixa 1 unidade do NCM.`,
+      ncms: [...new Set(kits.map((p) => p.ncm))],
+      aba: 'vinculos',
+    })
+  const unid = res.linhas.filter((l) => l.unidades.length > 1)
+  if (unid.length)
+    out.push({
+      id: 'unidades',
+      gravidade: 'atencao',
+      titulo: `${unid.length} NCM(s) com unidades diferentes`,
+      detalhe: `Caixa, peça e unidade somadas no mesmo custo médio (${unid
+        .slice(0, 3)
+        .map((l) => `${l.ncm}: ${l.unidades.join('/')}`)
+        .join('; ')}). Confira se a compra e a venda estão na mesma unidade.`,
+      ncms: unid.map((l) => l.ncm),
+      aba: 'resultado',
+    })
+  const abaixo = res.linhas.filter((l) => l.receita > 0 && l.cmv > l.receita)
+  if (abaixo.length)
+    out.push({
+      id: 'abaixo_custo',
+      gravidade: 'atencao',
+      titulo: `${abaixo.length} NCM(s) com CMV maior que a receita`,
+      detalhe: 'Venda abaixo do custo: pode ser promoção, mas também kit sem vínculo, unidade errada ou compra com valor alto.',
+      ncms: abaixo.map((l) => l.ncm),
+      aba: 'resultado',
+    })
+  const semNcm = movimento.filter((m) => m.ncm === 'SEM NCM' && !motivoFora(m, cfg))
+  if (semNcm.length)
+    out.push({ id: 'sem_ncm', gravidade: 'atencao', titulo: `${semNcm.reduce((s, m) => s + m.n, 0)} item(ns) sem NCM`, detalhe: 'Itens sem NCM no relatório ficaram agrupados em "SEM NCM". Corrija o cadastro do produto no sistema e reimporte.', ncms: ['SEM NCM'], aba: 'resultado' })
+  return out
+}
+
+/** Pendências que dá para contar só com o resultado gravado (visão mensal). */
+export const pendenciasDoResultado = (linhas: LinhaCmv[]) =>
+  linhas.filter((l) => l.negativo || devolucaoMaiorQueCompra(l)).length
