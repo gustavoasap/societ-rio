@@ -82,7 +82,7 @@ interface Registro {
   updated_at: string
 }
 
-type Resumo = Pick<Registro, 'id' | 'competencia' | 'status' | 'arquivos' | 'ei_valor' | 'compras_valor' | 'ef_valor' | 'cmv_valor' | 'receita_valor' | 'origem_estoque_inicial' | 'updated_at'>
+type Resumo = Pick<Registro, 'id' | 'competencia' | 'status' | 'arquivos' | 'resultado' | 'ei_valor' | 'compras_valor' | 'ef_valor' | 'cmv_valor' | 'receita_valor' | 'origem_estoque_inicial' | 'updated_at'>
 
 interface Rascunho {
   id: string | null
@@ -244,7 +244,7 @@ export function Cmv({ session }: { session: Session }) {
   const carregarHistorico = useCallback(async (id: string) => {
     const { data, error } = await supabase
       .from('cmv_apuracoes')
-      .select('id, competencia, status, arquivos, ei_valor, compras_valor, ef_valor, cmv_valor, receita_valor, origem_estoque_inicial, updated_at')
+      .select('id, competencia, status, arquivos, resultado, ei_valor, compras_valor, ef_valor, cmv_valor, receita_valor, origem_estoque_inicial, updated_at')
       .eq('cliente_id', id)
       .order('competencia', { ascending: false })
     if (error) setErro(error.message)
@@ -956,6 +956,21 @@ export function Cmv({ session }: { session: Session }) {
 }
 
 function VisaoMensal({ historico, mes, ocupado, onAbrir, onRecalcular }: { historico: Resumo[]; mes: string; ocupado: boolean; onAbrir: (c: string) => void; onRecalcular: () => void }) {
+  const [modo, setModo] = useState<'valor' | 'qtd'>(() => {
+    try {
+      return localStorage.getItem('cmv-visao-mensal') === 'qtd' ? 'qtd' : 'valor'
+    } catch {
+      return 'valor'
+    }
+  })
+  const escolher = (m: 'valor' | 'qtd') => {
+    setModo(m)
+    try {
+      localStorage.setItem('cmv-visao-mensal', m)
+    } catch {
+      /* sem armazenamento: só não lembra a escolha */
+    }
+  }
   const ord = [...historico].sort((a, b) => a.competencia.localeCompare(b.competencia))
   const soma = (f: (h: Resumo) => number) => ord.reduce((s, h) => s + Number(f(h)), 0)
   const th = 'px-2 py-2 text-right'
@@ -967,12 +982,33 @@ function VisaoMensal({ historico, mes, ocupado, onAbrir, onRecalcular }: { histo
           <History className="h-4 w-4 text-brand-600" /> Visão mensal
         </h3>
         <span className="text-xs text-slate-500">O estoque inicial de cada mês é o estoque final do mês anterior. Clique no mês para abrir.</span>
+        <div className="ml-auto inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-semibold" role="tablist" aria-label="Ver a visão mensal em">
+          {(
+            [
+              ['valor', 'Valores'],
+              ['qtd', 'Quantidade'],
+            ] as const
+          ).map(([k, rot]) => (
+            <button
+              key={k}
+              role="tab"
+              aria-selected={modo === k}
+              className={`cursor-pointer rounded-md px-3 py-1.5 ${modo === k ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+              onClick={() => escolher(k)}
+            >
+              {rot}
+            </button>
+          ))}
+        </div>
         {ord.length > 1 && (
-          <button className="btn-secondary btn-sm ml-auto" onClick={onRecalcular} disabled={ocupado}>
+          <button className="btn-secondary btn-sm" onClick={onRecalcular} disabled={ocupado}>
             <RefreshCw className="h-4 w-4" /> Conferir e recalcular a sequência
           </button>
         )}
       </div>
+      {modo === 'qtd' ? (
+        <TabelaQtdMensal ord={ord} mes={mes} onAbrir={onAbrir} />
+      ) : (
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -1053,7 +1089,118 @@ function VisaoMensal({ historico, mes, ocupado, onAbrir, onRecalcular }: { histo
           )}
         </table>
       </div>
+      )}
     </section>
+  )
+}
+
+/** Visão mensal em quantidade (soma das unidades de todos os NCMs). */
+function TabelaQtdMensal({ ord, mes, onAbrir }: { ord: Resumo[]; mes: string; onAbrir: (c: string) => void }) {
+  const th = 'px-2 py-2 text-right'
+  const td = 'px-2 py-1.5 text-right tabular-nums'
+  const q = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 })
+  const tot = (h: Resumo) => {
+    const ls = h.resultado ?? []
+    const s = (f: (l: LinhaCmv) => number) => ls.reduce((a, l) => a + (f(l) || 0), 0)
+    return {
+      ei: s((l) => l.eiQ),
+      compras: s((l) => l.compQ),
+      devCompra: s((l) => l.devCompQ),
+      liq: s((l) => l.liqQ),
+      vendas: s((l) => l.vendQ),
+      devVenda: s((l) => l.devVendQ),
+      saidas: s((l) => l.saidaQ),
+      ef: s((l) => l.efQ),
+      semEstoque: s((l) => l.semEstoqueQ ?? 0),
+      ncmsSaldo: ls.filter((l) => l.efQ > 0).length,
+    }
+  }
+  const linhas = ord.map((h) => ({ h, t: tot(h) }))
+  const soma = (f: (t: ReturnType<typeof tot>) => number) => linhas.reduce((a, x) => a + f(x.t), 0)
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-slate-200 text-[0.6875rem] tracking-wide text-slate-500 uppercase">
+            <th className="px-2 py-2 text-left">Competência</th>
+            <th className={th}>Estoque inicial</th>
+            <th className="px-2 py-2 text-center">EI = EF anterior</th>
+            <th className={th}>(+) Compras</th>
+            <th className={th}>(−) Dev. compra</th>
+            <th className={th}>(=) Compras líq.</th>
+            <th className={th}>Vendas</th>
+            <th className={th}>(−) Dev. venda</th>
+            <th className={th}>(−) Saídas líq.</th>
+            <th className={th}>(=) Estoque final</th>
+            <th className={th}>NCMs com saldo</th>
+            <th className={th} title="Unidades que saíram além do disponível (o estoque foi zerado, não fica negativo)">
+              Saída sem estoque
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {linhas.map(({ h, t }, i) => {
+            const comp = h.competencia.slice(0, 7)
+            const ant = linhas[i - 1]
+            const falta = ant && somarMes(ant.h.competencia.slice(0, 7), 1) !== comp
+            const bate = !ant || Math.abs(ant.t.ef - t.ei) <= 0.001
+            return (
+              <tr key={h.id} className={`cursor-pointer border-b border-slate-100 hover:bg-slate-50 ${comp === mes ? 'bg-brand-50/60 font-semibold' : ''}`} onClick={() => onAbrir(comp)}>
+                <td className="px-2 py-1.5">{mesCurto(comp)}</td>
+                <td className={td}>{q(t.ei)}</td>
+                <td className="px-2 py-1.5 text-center text-xs">
+                  {!ant ? (
+                    <span className="text-slate-400">{h.origem_estoque_inicial === 'manual' ? 'inventário inicial' : 'primeiro mês'}</span>
+                  ) : bate && !falta ? (
+                    <span className="font-semibold text-emerald-600">✓ {mesCurto(ant.h.competencia.slice(0, 7))}</span>
+                  ) : (
+                    <span className="font-semibold text-amber-600">⚠ {falta ? 'falta mês anterior' : 'não bate — recalcule'}</span>
+                  )}
+                </td>
+                <td className={td}>{q(t.compras)}</td>
+                <td className={`${td} ${t.devCompra ? 'text-rose-600' : 'text-slate-400'}`}>{t.devCompra ? q(t.devCompra) : '—'}</td>
+                <td className={td}>{q(t.liq)}</td>
+                <td className={td}>{q(t.vendas)}</td>
+                <td className={`${td} ${t.devVenda ? '' : 'text-slate-400'}`}>{t.devVenda ? q(t.devVenda) : '—'}</td>
+                <td className={td}>{q(t.saidas)}</td>
+                <td className={`${td} font-semibold`}>{q(t.ef)}</td>
+                <td className={td}>{t.ncmsSaldo}</td>
+                <td className={`${td} ${t.semEstoque ? 'font-semibold text-amber-600' : 'text-slate-400'}`}>{t.semEstoque ? q(t.semEstoque) : '—'}</td>
+              </tr>
+            )
+          })}
+          {!linhas.length && (
+            <tr>
+              <td colSpan={12} className="px-2 py-4 text-center text-slate-400">
+                Nenhuma apuração salva para esta empresa.
+              </td>
+            </tr>
+          )}
+        </tbody>
+        {linhas.length > 1 && (
+          <tfoot className="border-t-2 border-slate-300 bg-slate-50 font-bold">
+            <tr>
+              <td className="px-2 py-1.5">Período</td>
+              <td className={td}>{q(linhas[0].t.ei)}</td>
+              <td />
+              <td className={td}>{q(soma((t) => t.compras))}</td>
+              <td className={td}>{q(soma((t) => t.devCompra))}</td>
+              <td className={td}>{q(soma((t) => t.liq))}</td>
+              <td className={td}>{q(soma((t) => t.vendas))}</td>
+              <td className={td}>{q(soma((t) => t.devVenda))}</td>
+              <td className={td}>{q(soma((t) => t.saidas))}</td>
+              <td className={td}>{q(linhas[linhas.length - 1].t.ef)}</td>
+              <td />
+              <td className={td}>{q(soma((t) => t.semEstoque))}</td>
+            </tr>
+          </tfoot>
+        )}
+      </table>
+      <p className="mt-2 text-xs text-slate-500">
+        Soma das unidades de todos os NCMs (unidades diferentes — caixa, peça, unidade — entram somadas). Estoque final = estoque inicial + compras líquidas − saídas
+        líquidas; quando sai mais do que havia, o estoque é zerado e a diferença aparece em “Saída sem estoque”.
+      </p>
+    </div>
   )
 }
 
