@@ -99,7 +99,7 @@ export function planilhaConciliacao(dados: Dados, per: Periodo, conta: string, e
             : l.ajuste
               ? TIPOS_AJUSTE[l.ajuste.tipo].nome
               : 'SEM NOTA'
-        return [l.data, l.hist, l.d, v, l.obs ?? '']
+        return [l.data, l.manual ? `${l.hist} (MANUAL - não está no razão)` : l.hist, l.d, v, l.obs ?? '']
       }),
   }
 

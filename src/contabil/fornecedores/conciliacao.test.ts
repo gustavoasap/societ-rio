@@ -9,6 +9,11 @@ import {
   periodo,
   periodoDaData,
   ratear,
+  restante,
+  adicionarPagamentoManual,
+  definirParte,
+  editarPagamentoManual,
+  removerLancamentos,
   removerArquivo,
   resumir,
   resumoConciliacao,
@@ -211,8 +216,9 @@ describe('um pagamento para várias notas (rateio) e resumo do período', () => 
     expect(resumir(d, '2026-01-01', '2026-01-31').pendentes.map((l) => l.id)).not.toContain(generico.id)
     d = tirarDoRateio(d, generico.id, beta)
     const l = d.lancs.find((x) => x.id === generico.id)!
-    expect(l.rateio).toBeUndefined()
-    expect(l.tit).toBe(alfa)
+    expect(l.rateio).toEqual([{ tit: alfa, valor: 150 }])
+    // os 50 que eram da Beta voltam a ficar sem nota
+    expect(restante(l)).toBe(50)
   })
 
   it('separa conciliadas e não conciliadas no período', () => {
@@ -223,5 +229,48 @@ describe('um pagamento para várias notas (rateio) e resumo do período', () => 
     expect(r.naoConciliadas.map((s) => s.t.nf)).toEqual(['', '777']) // saldo anterior e Beta parcial
     expect(r.notasPeriodo).toMatchObject({ total: 2, conciliadas: 1 })
     expect(r.pagamentosPeriodo).toMatchObject({ total: 3, vinculados: 2, valorSemNota: 200 })
+  })
+})
+
+describe('pagamento manual, valor da parte e reimportação', () => {
+  it('pagamento manual baixa a parcela e vira ajuste a lançar, sem mexer no saldo do razão', () => {
+    let d = carregar()
+    const beta = d.titulos.find((t) => t.nf === '777')!
+    d = adicionarPagamentoManual(d, { data: '2026-01-31', valor: 900, hist: 'Parcela paga no cartão', contra: 'Cartão empresa', obs: '', tit: beta.id })
+    const r = resumir(d, '2026-01-01', '2026-01-31')
+    expect(r.saldoContabil).toBe(1400) // o manual não está no razão
+    expect(situacoes(d, '2026-01-31').find((s) => s.t.id === beta.id)!.aberto).toBe(0)
+    expect(r.ajustesPeriodo.find((a) => a.tipo === 'pagamento_manual')).toMatchObject({ debito: 'Fornecedores a pagar', credito: 'Cartão empresa', valor: 900 })
+    // a ponte continua fechando: diferença = só os pagamentos do razão sem nota
+    expect(r.diferenca).toBe(-r.pendenteValor)
+    const man = d.lancs.find((l) => l.manual)!
+    d = editarPagamentoManual(d, man.id, { data: '2026-01-31', valor: 600, hist: 'Parcela 1', contra: 'Cartão empresa', obs: '' })
+    expect(situacoes(d, '2026-01-31').find((s) => s.t.id === beta.id)!.aberto).toBe(300)
+  })
+
+  it('informa só uma parte do pagamento para a nota e edita depois', () => {
+    let d = carregar()
+    const alfa = d.titulos.find((t) => t.nf === '1234')!
+    const pag = d.lancs.find((l) => l.hist.startsWith('PAGTO NF 1234'))! // 500
+    d = vincular(d, pag.id, alfa.id, 200)
+    expect(restante(d.lancs.find((l) => l.id === pag.id)!)).toBe(300)
+    d = definirParte(d, pag.id, alfa.id, 500)
+    const l = d.lancs.find((x) => x.id === pag.id)!
+    expect(l.tit).toBe(alfa.id)
+    expect(restante(l)).toBe(0)
+  })
+
+  it('reimportar o mesmo período só acrescenta o novo e aponta o que saiu do razão', () => {
+    const d = carregar()
+    const r = lerRazao(razaoSimples)
+    const semUm = r.lancs.filter((l) => !l.hist.startsWith('PAGAMENTO FORNECEDOR'))
+    const novo = { ...r.lancs[0], hist: 'VLR REF NF 999 OMEGA LTDA', c: 70, nf: '999', forn: 'OMEGA LTDA' }
+    const res = importar(d, [...semUm, novo], { nome: 'razao2.xlsx', saldoAnterior: r.saldoAnterior })
+    expect(res.novos).toBe(1)
+    expect(res.repetidos).toBe(5)
+    expect(res.ausentes).toHaveLength(1)
+    const ausente = d.lancs.find((l) => l.id === res.ausentes[0])!
+    expect(ausente.hist).toContain('PAGAMENTO FORNECEDOR')
+    expect(removerLancamentos(res.dados, res.ausentes).lancs).toHaveLength(6)
   })
 })

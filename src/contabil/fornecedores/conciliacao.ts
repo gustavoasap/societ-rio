@@ -25,6 +25,10 @@ export interface Lanc {
   rateio?: { tit: string; valor: number }[]
   /** Só nas partes de um rateio: valor total do pagamento. */
   parteDe?: number
+  /** Pagamento lançado à mão (não está no razão): entra nos ajustes a lançar. */
+  manual?: boolean
+  /** Conta da contrapartida do pagamento manual (ex.: "Banco do Brasil"). */
+  contra?: string
   /** Débito sem nota classificado (adiantamento, juros, reclassificação...). */
   ajuste?: Ajuste
   obs?: string
@@ -250,7 +254,11 @@ export interface SituacaoTitulo {
 
 /** Situação de cada título na data `ate` (inclusive). Inclui o título do saldo anterior não detalhado. */
 /** Pagamento ainda sem nota e sem classificação. */
-export const livre = (l: Lanc) => l.d > 0 && !l.tit && !l.rateio?.length && !l.ajuste
+export const alocado = (l: Lanc) => (l.tit ? l.d : r2((l.rateio ?? []).reduce((t, r) => t + r.valor, 0)))
+/** Quanto do pagamento ainda não foi para nenhuma nota. */
+export const restante = (l: Lanc) => (l.d > 0 ? r2(l.d - alocado(l)) : 0)
+export const livre = (l: Lanc) => l.d > 0 && !l.ajuste && restante(l) > 0.005
+export const CONTRA_MANUAL = 'Bancos / Caixa'
 
 /** Lançamentos de cada título; um pagamento rateado entra em cada nota com a sua parte. */
 export function partesPorTitulo(dados: Dados, ate = '9999-12-31') {
@@ -313,7 +321,7 @@ export function tituloSaldoAnterior(dados: Dados): Titulo | null {
 export interface LinhaAjuste {
   id: string
   data: string
-  tipo: TipoAjuste | 'inclusao'
+  tipo: TipoAjuste | 'inclusao' | 'pagamento_manual'
   descricao: string
   debito: string
   credito: string
@@ -383,7 +391,22 @@ export function linhasDeAjuste(dados: Dados, ate: string, conta = CONTA_FORNECED
     }
   }
   for (const l of dados.lancs) {
-    if (!l.ajuste || l.tit || l.rateio?.length || l.data > ate) continue
+    if (!l.manual || l.data > ate || l.d <= 0) continue
+    linhas.push({
+      id: `man-${l.id}`,
+      data: l.data,
+      tipo: 'pagamento_manual',
+      descricao: `Pagamento não lançado no razão — ${l.hist}`,
+      debito: conta,
+      credito: l.contra || CONTRA_MANUAL,
+      valor: l.d,
+      efeito: -1,
+      obs: l.obs ?? '',
+      lanc: l.id,
+    })
+  }
+  for (const l of dados.lancs) {
+    if (!l.ajuste || l.manual || l.tit || l.rateio?.length || l.data > ate) continue
     const a = l.ajuste
     const tp = TIPOS_AJUSTE[a.tipo]
     const contra = a.contra || contraDe(dados, a.tipo)
@@ -405,7 +428,7 @@ export function linhasDeAjuste(dados: Dados, ate: string, conta = CONTA_FORNECED
 
 export function saldoContabilEm(dados: Dados, ate: string) {
   const si = dados.saldoInicial && dados.saldoInicial.data <= ate ? dados.saldoInicial.valor : 0
-  return r2(si + dados.lancs.reduce((s, l) => (l.data <= ate ? s + l.c - l.d : s), 0))
+  return r2(si + dados.lancs.reduce((s, l) => (l.data <= ate && !l.manual ? s + l.c - l.d : s), 0))
 }
 
 export function resumir(dados: Dados, ini: string, fim: string, conta?: string): Resumo {
@@ -415,7 +438,7 @@ export function resumir(dados: Dados, ini: string, fim: string, conta?: string):
   let debitos = 0
   let qtd = 0
   for (const l of dados.lancs)
-    if (l.data >= ini && l.data <= fim) {
+    if (l.data >= ini && l.data <= fim && !l.manual) {
       creditos += l.c
       debitos += l.d
       qtd++
@@ -429,7 +452,7 @@ export function resumir(dados: Dados, ini: string, fim: string, conta?: string):
       .reduce((s, x) => s + x.aberto, 0),
   )
   const pendentes = dados.lancs.filter((l) => livre(l) && l.data <= fim)
-  const pendenteValor = r2(pendentes.reduce((s, l) => s + l.d, 0))
+  const pendenteValor = r2(pendentes.reduce((s, l) => s + restante(l), 0))
   const saldoAjustado = r2(saldoContabil + ajustesAcum)
   return {
     saldoAnterior,
@@ -469,6 +492,8 @@ export interface ResultadoImportacao {
   novos: number
   repetidos: number
   titulosNovos: number
+  /** Lançamentos já salvos, no período do arquivo, que não estão mais no razão (o usuário decide se exclui). */
+  ausentes: string[]
   avisos: string[]
 }
 
@@ -483,7 +508,8 @@ export function importar(
 ): ResultadoImportacao {
   const avisos: string[] = []
   const contagem = new Map<string, number>()
-  for (const l of dados.lancs) contagem.set(chaveLanc(l), (contagem.get(chaveLanc(l)) ?? 0) + 1)
+  const importados = dados.lancs.filter((l) => !l.manual)
+  for (const l of importados) contagem.set(chaveLanc(l), (contagem.get(chaveLanc(l)) ?? 0) + 1)
   const vistos = new Map<string, number>()
   const arqId = novoId()
   const novos: Lanc[] = []
@@ -501,6 +527,16 @@ export function importar(
   const datas = lidos.map((l) => l.data).sort()
   const inicio = datas[0] ?? ''
   const fim = datas[datas.length - 1] ?? ''
+  // já salvos no período do arquivo que o arquivo não tem mais (excluídos/alterados na contabilidade)
+  const noArquivo = new Map(vistos)
+  const ausentes: string[] = []
+  for (const l of importados) {
+    if (!inicio || l.data < inicio || l.data > fim) continue
+    const k = chaveLanc(l)
+    const n = noArquivo.get(k) ?? 0
+    if (n > 0) noArquivo.set(k, n - 1)
+    else ausentes.push(l.id)
+  }
 
   let saldoInicial = dados.saldoInicial
   if (arquivo.saldoAnterior !== null && inicio) {
@@ -545,7 +581,23 @@ export function importar(
     novos: novos.length,
     repetidos,
     titulosNovos,
+    ausentes,
     avisos,
+  }
+}
+
+/** Exclui lançamentos (ex.: os que saíram do razão); notas que ficarem sem lançamento saem também. */
+export function removerLancamentos(dados: Dados, ids: string[]): Dados {
+  const fora = new Set(ids)
+  const lancs = dados.lancs.filter((l) => !fora.has(l.id))
+  const usados = new Set(lancs.flatMap((l) => [l.tit, ...(l.rateio ?? []).map((r) => r.tit)]).filter(Boolean))
+  const titulos = dados.titulos.filter((t) => t.manual || t.id === SALDO_ANTERIOR || usados.has(t.id) || t.ajustes.length > 0 || !!t.obs)
+  const vivos = new Set(titulos.map((t) => t.id).concat(SALDO_ANTERIOR))
+  // pagamentos que apontavam para notas excluídas perdem só essa parte
+  return {
+    ...dados,
+    titulos,
+    lancs: lancs.map((l) => (l.tit && !vivos.has(l.tit) ? { ...l, tit: undefined } : l.rateio?.some((r) => !vivos.has(r.tit)) ? comPartes(l, l.rateio.filter((r) => vivos.has(r.tit))) : l)),
   }
 }
 
@@ -590,7 +642,7 @@ export function sugerirVinculos(dados: Dados): Sugestao[] {
       if (s.t.data > somaDias(l.data, 5)) continue
       const nfOk = !!nfNum(l.nf) && nfNum(l.nf) === nfNum(s.t.nf)
       const fornOk = !!l.forn && !!s.t.forn && mesmoFornecedor(l.forn, s.t.forn)
-      const v = r2(l.d)
+      const v = restante(l)
       const valorSaldo = zero(v - ab)
       const valorNota = zero(v - s.valor)
       const valorParcela = s.parcelaPrevista !== null && zero(v - s.parcelaPrevista)
@@ -630,17 +682,83 @@ export function sugerirVinculos(dados: Dados): Sugestao[] {
     if (melhor.pontos < 40 && cands.filter((c) => c.pontos >= melhor.pontos - 5).length > 1) continue
     if (cands[1] && cands[1].pontos === melhor.pontos) melhor.forte = false
     res.push(melhor)
-    aberto.set(melhor.tit, r2((aberto.get(melhor.tit) ?? 0) - l.d))
+    aberto.set(melhor.tit, r2((aberto.get(melhor.tit) ?? 0) - restante(l)))
   }
   return res
 }
 
-/** Vincula um pagamento (débito) a um título. Se o título passar a ter 2+ pagamentos, vira parcelado. */
-export function vincular(dados: Dados, lancId: string, titId: string): Dados {
-  const lancs = dados.lancs.map((l) => (l.id === lancId ? { ...l, tit: titId, rateio: undefined, ajuste: undefined } : l))
-  const pagamentos = lancs.filter((l) => (l.tit === titId || l.rateio?.some((r) => r.tit === titId)) && l.d > 0).length
-  const titulos = dados.titulos.map((t) => (t.id === titId && pagamentos > 1 && t.forma === 'avista' ? { ...t, forma: 'parcelado' as const } : t))
-  return { ...dados, lancs, titulos }
+/** Partes de um pagamento (nota → valor). */
+export const partesDe = (l: Lanc) => (l.tit ? [{ tit: l.tit, valor: l.d }] : (l.rateio ?? []).map((r) => ({ ...r })))
+
+/** Grava as partes de um pagamento: uma nota com o valor inteiro vira vínculo simples; senão, rateio (o que sobrar fica sem nota). */
+function comPartes(l: Lanc, partes: { tit: string; valor: number }[]): Lanc {
+  const ps = partes.filter((p) => p.valor > 0.005).map((p) => ({ tit: p.tit, valor: r2(p.valor) }))
+  if (!ps.length) return { ...l, tit: undefined, rateio: undefined }
+  if (ps.length === 1 && zero(ps[0].valor - l.d)) return { ...l, tit: ps[0].tit, rateio: undefined, ajuste: undefined }
+  return { ...l, tit: undefined, rateio: ps, ajuste: undefined }
+}
+
+function marcarParcelado(dados: Dados, titId: string): Dados {
+  const pagamentos = dados.lancs.filter((l) => l.d > 0 && partesDe(l).some((p) => p.tit === titId)).length
+  if (pagamentos < 2) return dados
+  return { ...dados, titulos: dados.titulos.map((t) => (t.id === titId && t.forma === 'avista' ? { ...t, forma: 'parcelado' as const } : t)) }
+}
+
+/**
+ * Vincula um pagamento (débito) a um título. Sem valor, vai o que ainda está livre do pagamento;
+ * com valor, só essa parte (o resto continua sem nota). Com 2+ pagamentos, a nota vira parcelada.
+ */
+export function vincular(dados: Dados, lancId: string, titId: string, valor?: number): Dados {
+  const l = dados.lancs.find((x) => x.id === lancId)
+  if (!l || l.d <= 0) return dados
+  const v = r2(Math.min(valor ?? restante(l), restante(l) || l.d))
+  if (v <= 0) return dados
+  const partes = l.ajuste ? [] : partesDe(l)
+  const ja = partes.find((p) => p.tit === titId)
+  if (ja) ja.valor = r2(ja.valor + v)
+  else partes.push({ tit: titId, valor: v })
+  const novo = comPartes({ ...l, ajuste: undefined }, partes)
+  return marcarParcelado({ ...dados, lancs: dados.lancs.map((x) => (x.id === lancId ? novo : x)) }, titId)
+}
+
+/** Altera quanto de um pagamento vai para uma nota (0 tira a nota). Não passa do valor do pagamento. */
+export function definirParte(dados: Dados, lancId: string, titId: string, valor: number): Dados {
+  const l = dados.lancs.find((x) => x.id === lancId)
+  if (!l) return dados
+  const outras = partesDe(l).filter((p) => p.tit !== titId)
+  const max = r2(l.d - outras.reduce((t, p) => t + p.valor, 0))
+  const v = r2(Math.max(0, Math.min(valor, max)))
+  const partes = partesDe(l).some((p) => p.tit === titId) ? partesDe(l).map((p) => (p.tit === titId ? { ...p, valor: v } : p)) : [...outras, { tit: titId, valor: v }]
+  return { ...dados, lancs: dados.lancs.map((x) => (x.id === lancId ? comPartes(l, partes) : x)) }
+}
+
+/** Pagamento lançado à mão (não veio do razão), já vinculado à nota quando informada. */
+export function adicionarPagamentoManual(dados: Dados, p: { data: string; valor: number; hist: string; contra: string; obs: string; tit?: string }): Dados {
+  const t = p.tit ? dados.titulos.find((x) => x.id === p.tit) : undefined
+  const l: Lanc = { id: novoId(), data: p.data, hist: p.hist, d: r2(p.valor), c: 0, nf: t?.nf ?? '', forn: t?.forn ?? '', manual: true, contra: p.contra, obs: p.obs, tit: p.tit }
+  const d = { ...dados, lancs: [...dados.lancs, l].sort((a, b) => a.data.localeCompare(b.data)) }
+  return p.tit ? marcarParcelado(d, p.tit) : d
+}
+
+/** Edita um pagamento manual (data, valor, histórico, conta); as partes rateadas são ajustadas ao novo valor. */
+export function editarPagamentoManual(dados: Dados, id: string, p: { data: string; valor: number; hist: string; contra: string; obs: string }): Dados {
+  return {
+    ...dados,
+    lancs: dados.lancs
+      .map((l) => {
+        if (l.id !== id || !l.manual) return l
+        const novo = { ...l, data: p.data, d: r2(p.valor), hist: p.hist, contra: p.contra, obs: p.obs }
+        if (l.tit) return novo
+        // rateio: corta as partes que passarem do novo valor
+        let sobra = novo.d
+        return comPartes(novo, partesDe(l).map((x) => {
+          const v = Math.min(x.valor, sobra)
+          sobra = r2(sobra - v)
+          return { ...x, valor: v }
+        }))
+      })
+      .sort((a, b) => a.data.localeCompare(b.data)),
+  }
 }
 
 export function desvincular(dados: Dados, lancId: string): Dados {
@@ -651,6 +769,8 @@ export function desvincular(dados: Dados, lancId: string): Dados {
     const t: Titulo = { id: novoId(), forn: l.forn, nf: l.nf, data: l.data, forma: 'avista', ajustes: [], obs: '' }
     return { ...dados, lancs: dados.lancs.map((x) => (x.id === lancId ? { ...x, tit: t.id } : x)), titulos: [...dados.titulos, t] }
   }
+  // pagamento manual sem nota não tem razão de existir
+  if (l.manual) return { ...dados, lancs: dados.lancs.filter((x) => x.id !== lancId) }
   return { ...dados, lancs: dados.lancs.map((x) => (x.id === lancId ? { ...x, tit: undefined, rateio: undefined } : x)) }
 }
 
@@ -661,16 +781,13 @@ export function ratear(dados: Dados, lancId: string, partes: { tit: string; valo
   return { ...dados, lancs: dados.lancs.map((l) => (l.id === lancId ? { ...l, tit: undefined, ajuste: undefined, rateio: ps } : l)) }
 }
 
-/** Tira um título de um pagamento rateado (o pagamento continua nas outras notas; com uma só, vira vínculo simples). */
+/** Tira uma nota de um pagamento: a parte dela volta a ficar sem nota (pagamento manual sem nota é excluído). */
 export function tirarDoRateio(dados: Dados, lancId: string, titId: string): Dados {
   const l = dados.lancs.find((x) => x.id === lancId)
-  if (!l?.rateio) return desvincular(dados, lancId)
-  const resto = l.rateio.filter((r) => r.tit !== titId)
-  if (resto.length === 1) return { ...dados, lancs: dados.lancs.map((x) => (x.id === lancId ? { ...x, rateio: undefined, tit: resto[0].tit } : x)) }
-  // a parte retirada vai para a última nota que sobrou (o pagamento continua inteiro)
-  const tirado = l.rateio.find((r) => r.tit === titId)?.valor ?? 0
-  const novo = resto.map((r, i) => (i === resto.length - 1 ? { ...r, valor: r2(r.valor + tirado) } : r))
-  return { ...dados, lancs: dados.lancs.map((x) => (x.id === lancId ? { ...x, rateio: novo } : x)) }
+  if (!l) return dados
+  const resto = partesDe(l).filter((p) => p.tit !== titId)
+  if (!resto.length) return desvincular(dados, lancId)
+  return { ...dados, lancs: dados.lancs.map((x) => (x.id === lancId ? comPartes(l, resto) : x)) }
 }
 
 /** Junta dois títulos (ex.: a mesma NF lida com fornecedor escrito de dois jeitos). */
@@ -747,8 +864,8 @@ export function resumoConciliacao(dados: Dados, ini: string, fim: string): Resum
   const conciliadas = sits.filter((s) => s.status === 'quitado' && mexeu(s))
   const naoConciliadas = sits.filter((s) => !zero(s.aberto))
   const doPer = sits.filter((s) => noPer(s.t.data) && s.t.id !== SALDO_ANTERIOR)
-  const pags = dados.lancs.filter((l) => l.d > 0 && noPer(l.data))
-  const vinc = pags.filter((l) => l.tit || l.rateio?.length)
+  const pags = dados.lancs.filter((l) => l.d > 0 && noPer(l.data) && !l.manual)
+  const vinc = pags.filter((l) => !livre(l) && !l.ajuste)
   const clas = pags.filter((l) => l.ajuste && !l.tit && !l.rateio?.length)
   const sem = pags.filter(livre)
   const soma = (ls: Lanc[]) => r2(ls.reduce((t, l) => t + l.d, 0))
@@ -761,6 +878,6 @@ export function resumoConciliacao(dados: Dados, ini: string, fim: string): Resum
       valor: r2(doPer.reduce((t, s) => t + s.valor, 0)),
       valorConciliado: r2(doPer.filter((s) => s.status === 'quitado').reduce((t, s) => t + s.valor, 0)),
     },
-    pagamentosPeriodo: { total: pags.length, valor: soma(pags), vinculados: vinc.length, valorVinculado: soma(vinc), classificados: clas.length, valorClassificado: soma(clas), semNota: sem, valorSemNota: soma(sem) },
+    pagamentosPeriodo: { total: pags.length, valor: soma(pags), vinculados: vinc.length, valorVinculado: soma(vinc), classificados: clas.length, valorClassificado: soma(clas), semNota: sem, valorSemNota: r2(sem.reduce((t, l) => t + restante(l), 0)) },
   }
 }

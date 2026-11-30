@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, Link2, MessageSquareText, Plus, Search, Sparkles, Tag, Trash2, Unlink, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, Link2, MessageSquareText, Pencil, Plus, Search, Sparkles, Tag, Trash2, Unlink, X } from 'lucide-react'
 import { Modal } from '../../components/ui'
 import { lerNumeroBR } from '../../lib/format'
 import {
@@ -12,9 +12,15 @@ import {
   desvincular,
   diasEntre,
   juntarTitulos,
+  partesDe,
+  CONTRA_MANUAL,
+  adicionarPagamentoManual,
+  definirParte,
+  editarPagamentoManual,
+  removerLancamentos,
+  restante,
   livre,
   partesPorTitulo,
-  ratear,
   tirarDoRateio,
   mesmoFornecedor,
   nfNum,
@@ -459,6 +465,7 @@ function DetalheTitulo({ dados, s, per, mudar }: { dados: Dados; s: SituacaoTitu
   const t = s.t
   const sa = t.id === SALDO_ANTERIOR
   const [vinculando, setVinculando] = useState(false)
+  const [manual, setManual] = useState<Lanc | 'novo' | null>(null)
   const [ajuste, setAjuste] = useState<Ajuste | 'novo' | null>(null)
   const [juntando, setJuntando] = useState(false)
   const todos = partesPorTitulo(dados).get(t.id) ?? []
@@ -558,7 +565,10 @@ function DetalheTitulo({ dados, s, per, mudar }: { dados: Dados; s: SituacaoTitu
           <div className="mb-1 flex items-center gap-2 text-xs font-bold text-slate-600 uppercase">
             {t.forma === 'parcelado' ? 'Parcelas pagas' : 'Pagamento(s)'}
             <button className="btn-primary btn-sm ml-auto normal-case" onClick={() => setVinculando(true)}>
-              <Plus className="h-3.5 w-3.5" /> Adicionar pagamento(s)
+              <Link2 className="h-3.5 w-3.5" /> Adicionar pagamento(s) do razão
+            </button>
+            <button className="btn-secondary btn-sm normal-case" onClick={() => setManual('novo')}>
+              <Plus className="h-3.5 w-3.5" /> Pagamento manual
             </button>
           </div>
           {pagamentos.map((l, i) => (
@@ -567,11 +577,31 @@ function DetalheTitulo({ dados, s, per, mudar }: { dados: Dados; s: SituacaoTitu
               <span className="w-20 shrink-0 text-slate-500">{br(l.data)}</span>
               <span className="flex-1 truncate" title={l.hist}>
                 {l.hist}
+                {l.manual && <span className="ml-1 rounded bg-amber-50 px-1 text-[0.625rem] font-semibold text-amber-700">manual · não está no razão</span>}
                 {l.parteDe && <span className="ml-1 rounded bg-violet-50 px-1 text-[0.625rem] font-semibold text-violet-700">parte de um pagamento de {fmtMoeda(l.parteDe)}</span>}
               </span>
-              <span className="tabular-nums">{fmtMoeda(l.d)}</span>
-              <button className="icon-btn h-6 w-6" title="Desvincular" onClick={() => mudar((d) => (l.parteDe ? tirarDoRateio(d, l.id, t.id) : desvincular(d, l.id)))}>
-                <Unlink className="h-3.5 w-3.5" />
+              {l.manual ? (
+                <>
+                  <span className="tabular-nums">{fmtMoeda(l.d)}</span>
+                  <button className="icon-btn h-6 w-6" title="Editar pagamento manual" onClick={() => setManual(dados.lancs.find((x) => x.id === l.id) ?? null)}>
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              ) : (
+                <input
+                  key={`${l.id}-${l.d}`}
+                  className="w-28 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-right text-xs tabular-nums hover:border-slate-300 focus:border-brand-400"
+                  title="Valor deste pagamento que vai para esta nota (pode ser só uma parte)"
+                  defaultValue={l.d.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                  onBlur={(e) => {
+                    const v = lerNumeroBR(e.target.value)
+                    if (v !== null && !zero(v - l.d)) mudar((d) => definirParte(d, l.id, t.id, v))
+                  }}
+                  onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                />
+              )}
+              <button className="icon-btn h-6 w-6" title={l.manual ? 'Excluir pagamento manual' : 'Desvincular'} onClick={() => mudar((d) => tirarDoRateio(d, l.id, t.id))}>
+                {l.manual ? <Trash2 className="h-3.5 w-3.5" /> : <Unlink className="h-3.5 w-3.5" />}
               </button>
             </div>
           ))}
@@ -583,7 +613,10 @@ function DetalheTitulo({ dados, s, per, mudar }: { dados: Dados; s: SituacaoTitu
               <span className="w-6" />
             </div>
           ))}
-          {!pagamentos.length && !restantes && <p className="py-1 text-xs text-slate-400">Nenhum pagamento vinculado. Você pode adicionar vários pagamentos — cada um vira uma parcela.</p>}
+          {!pagamentos.length && !restantes && (
+            <p className="py-1 text-xs text-slate-400">Nenhum pagamento. Adicione um ou mais pagamentos do razão (cada um vira uma parcela) ou lance um pagamento manual se ele não estiver no razão.</p>
+          )}
+          {pagamentos.length > 0 && <p className="mt-1 text-[0.6875rem] text-slate-400">O valor de cada pagamento pode ser alterado no campo (ex.: o boleto pagou esta e outra nota).</p>}
           {pagamentos.some((l) => l.data > per.fim) && <p className="mt-1 text-[0.6875rem] text-slate-400">Em cinza: pagamentos depois do fim do período (não entram no saldo de {br(per.fim)}).</p>}
         </div>
       </div>
@@ -670,9 +703,31 @@ function DetalheTitulo({ dados, s, per, mudar }: { dados: Dados; s: SituacaoTitu
           dados={dados}
           s={s}
           onClose={() => setVinculando(false)}
-          onVincular={(ids) => {
-            mudar((d) => ids.reduce((acc, id) => vincular(acc, id, t.id), d))
+          onVincular={(partes) => {
+            mudar((d) => partes.reduce((acc, p) => vincular(acc, p.id, t.id, p.valor), d))
             setVinculando(false)
+          }}
+          onManual={() => {
+            setVinculando(false)
+            setManual('novo')
+          }}
+        />
+      )}
+      {manual && (
+        <ModalPagamentoManual
+          dados={dados}
+          inicial={manual === 'novo' ? null : manual}
+          titulo={s}
+          valorPadrao={s.parcelaPrevista ?? Math.max(0, totalAberto)}
+          dataPadrao={per.fim < new Date().toISOString().slice(0, 10) ? per.fim : new Date().toISOString().slice(0, 10)}
+          onClose={() => setManual(null)}
+          onExcluir={manual === 'novo' ? undefined : () => {
+            mudar((d) => removerLancamentos(d, [manual.id]))
+            setManual(null)
+          }}
+          onSalvar={(p) => {
+            mudar((d) => (manual === 'novo' ? adicionarPagamentoManual(d, { ...p, tit: t.id }) : editarPagamentoManual(d, manual.id, p)))
+            setManual(null)
           }}
         />
       )}
@@ -734,33 +789,61 @@ function pontuar(l: Lanc, s: SituacaoTitulo) {
   return { p, motivos }
 }
 
-function ModalVincularPagamento({ dados, s, onClose, onVincular }: { dados: Dados; s: SituacaoTitulo; onClose: () => void; onVincular: (ids: string[]) => void }) {
+function ModalVincularPagamento({
+  dados,
+  s,
+  onClose,
+  onVincular,
+  onManual,
+}: {
+  dados: Dados
+  s: SituacaoTitulo
+  onClose: () => void
+  onVincular: (partes: { id: string; valor: number }[]) => void
+  onManual: () => void
+}) {
   const [busca, setBusca] = useState('')
   const [todos, setTodos] = useState(false)
-  const [marcados, setMarcados] = useState<string[]>([])
+  const [marcados, setMarcados] = useState<{ id: string; valor: string }[]>([])
   const atual = situacoes(dados).find((x) => x.t.id === s.t.id) ?? s
+  const porId = new Map(dados.lancs.map((l) => [l.id, l]))
   const lista = dados.lancs
     .filter(livre)
-    .map((l) => ({ l, ...pontuar(l, atual) }))
-    .filter((x) => casa(busca, x.l.hist, x.l.forn, x.l.nf, x.l.d.toFixed(2), br(x.l.data)))
-    .filter((x) => todos || busca || x.p > 0)
+    .map((l) => ({ l, ...pontuar({ ...l, d: restante(l) }, atual) }))
+    .filter((x) => casa(busca, x.l.hist, x.l.forn, x.l.nf, x.l.d.toFixed(2), restante(x.l).toFixed(2), br(x.l.data)))
+    .filter((x) => todos || busca || x.p > 0 || marcados.some((m) => m.id === x.l.id))
     .sort((a, b) => b.p - a.p || a.l.data.localeCompare(b.l.data))
-  const soma = r2(dados.lancs.filter((l) => marcados.includes(l.id)).reduce((t, l) => t + l.d, 0))
+  const valores = marcados.map((m) => lerNumeroBR(m.valor) ?? 0)
+  const soma = r2(valores.reduce((t, v) => t + v, 0))
+  const fmtV = (v: number) => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const invalido = marcados.some((m, i) => valores[i] <= 0 || valores[i] > restante(porId.get(m.id)!) + 0.005)
+
+  function marcar(l: Lanc) {
+    setMarcados((ms) => {
+      if (ms.some((m) => m.id === l.id)) return ms.filter((m) => m.id !== l.id)
+      const usado = ms.reduce((t, m) => t + (lerNumeroBR(m.valor) ?? 0), 0)
+      const falta = r2(atual.aberto - usado)
+      const livreV = restante(l)
+      // sugere o que falta da nota, sem passar do que está livre no pagamento
+      return [...ms, { id: l.id, valor: fmtV(falta > 0 ? Math.min(falta, livreV) : livreV) }]
+    })
+  }
+
   return (
     <Modal
       title="Adicionar pagamento(s) à nota"
       subtitulo={`${atual.t.nf ? `NF ${atual.t.nf} — ` : ''}${atual.t.forn} · valor ${fmtMoeda(atual.valor)} · em aberto ${fmtMoeda(atual.aberto)}`}
       onClose={onClose}
-      largura="max-w-4xl"
+      largura="max-w-5xl"
       footer={
         <>
           <span className="mr-auto self-center text-sm text-slate-600">
-            {marcados.length} selecionado(s): <b>{fmtMoeda(soma)}</b> · saldo depois: <b>{fmtMoeda(r2(atual.aberto - soma))}</b>
+            {marcados.length} pagamento(s): <b>{fmtMoeda(soma)}</b> · saldo da nota depois: <b>{fmtMoeda(r2(atual.aberto - soma))}</b>
           </span>
           <button className="btn-secondary" onClick={onClose}>
             Cancelar
           </button>
-          <button className="btn-primary" disabled={!marcados.length} onClick={() => onVincular(marcados)}>
+          <button className="btn-primary" disabled={!marcados.length || invalido} onClick={() => onVincular(marcados.map((m, i) => ({ id: m.id, valor: valores[i] })))}>
             <Link2 className="h-4 w-4" /> Vincular
           </button>
         </>
@@ -771,8 +854,35 @@ function ModalVincularPagamento({ dados, s, onClose, onVincular }: { dados: Dado
         <label className="flex items-center gap-1.5 text-xs text-slate-600">
           <input type="checkbox" checked={todos} onChange={(e) => setTodos(e.target.checked)} /> Mostrar todos os pagamentos sem nota
         </label>
+        <button className="btn-secondary btn-sm ml-auto" onClick={onManual}>
+          <Plus className="h-3.5 w-3.5" /> O pagamento não está no razão: lançar manual
+        </button>
       </div>
-      <div className="max-h-[55vh] overflow-y-auto rounded-xl bg-white ring-1 ring-slate-200">
+      {marcados.length > 0 && (
+        <div className="rounded-xl bg-white p-3 ring-1 ring-brand-200">
+          <div className="mb-1 text-xs font-bold text-slate-600 uppercase">Quanto de cada pagamento vai para esta nota</div>
+          {marcados.map((m, i) => {
+            const l = porId.get(m.id)!
+            return (
+              <div key={m.id} className="flex items-center gap-2 border-b border-slate-100 py-1 text-sm">
+                <span className="w-20 shrink-0 text-xs text-slate-500">{br(l.data)}</span>
+                <span className="flex-1 truncate">{l.hist}</span>
+                <span className="text-xs text-slate-500">disponível {fmtMoeda(restante(l))}</span>
+                <input
+                  className={`input w-32 py-1 text-right ${valores[i] > restante(l) + 0.005 ? 'border-rose-400' : ''}`}
+                  value={m.valor}
+                  onChange={(e) => setMarcados((ms) => ms.map((x, k) => (k === i ? { ...x, valor: e.target.value } : x)))}
+                />
+                <button className="icon-btn h-7 w-7" onClick={() => marcar(l)} title="Tirar">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )
+          })}
+          <p className="mt-1 text-xs text-slate-500">Se o pagamento também pagou outra nota, deixe aqui só a parte desta nota — o resto continua disponível para as outras.</p>
+        </div>
+      )}
+      <div className="max-h-[45vh] overflow-y-auto rounded-xl bg-white ring-1 ring-slate-200">
         <table className="w-full text-sm">
           <thead className="sticky top-0 border-b border-slate-200 bg-white">
             <tr>
@@ -780,30 +890,131 @@ function ModalVincularPagamento({ dados, s, onClose, onVincular }: { dados: Dado
               <th className={th}>Data</th>
               <th className={th}>Histórico</th>
               <th className={`${th} text-right`}>Valor</th>
+              <th className={`${th} text-right`}>Disponível</th>
               <th className={th}>Por quê</th>
             </tr>
           </thead>
           <tbody>
             {lista.map(({ l, motivos }) => (
-              <tr key={l.id} className="cursor-pointer border-b border-slate-100 hover:bg-slate-50" onClick={() => setMarcados((m) => (m.includes(l.id) ? m.filter((x) => x !== l.id) : [...m, l.id]))}>
+              <tr key={l.id} className={`cursor-pointer border-b border-slate-100 hover:bg-slate-50 ${marcados.some((m) => m.id === l.id) ? 'bg-brand-50' : ''}`} onClick={() => marcar(l)}>
                 <td className="pl-2">
-                  <input type="checkbox" readOnly checked={marcados.includes(l.id)} />
+                  <input type="checkbox" readOnly checked={marcados.some((m) => m.id === l.id)} />
                 </td>
                 <td className={`${td} whitespace-nowrap`}>{br(l.data)}</td>
-                <td className={td}>{l.hist}</td>
+                <td className={td}>
+                  {l.hist}
+                  {l.manual && <span className="ml-1 rounded bg-violet-50 px-1 text-[0.625rem] font-semibold text-violet-700">manual</span>}
+                </td>
                 <td className={num}>{fmtMoeda(l.d)}</td>
+                <td className={num}>{fmtMoeda(restante(l))}</td>
                 <td className={`${td} text-xs text-emerald-700`}>{motivos.join(', ')}</td>
               </tr>
             ))}
             {!lista.length && (
               <tr>
-                <td colSpan={5} className="py-6 text-center text-sm text-slate-400">
-                  Nenhum pagamento sem nota parecido. Marque "Mostrar todos" ou busque pelo valor.
+                <td colSpan={6} className="py-6 text-center text-sm text-slate-400">
+                  Nenhum pagamento sem nota parecido. Marque "Mostrar todos", busque pelo valor, ou lance o pagamento manual.
                 </td>
               </tr>
             )}
           </tbody>
         </table>
+      </div>
+    </Modal>
+  )
+}
+
+export function ModalPagamentoManual({
+  dados,
+  inicial,
+  titulo,
+  valorPadrao,
+  dataPadrao,
+  onClose,
+  onSalvar,
+  onExcluir,
+}: {
+  dados: Dados
+  inicial?: Lanc | null
+  /** Nota já escolhida (aberto pela nota). Sem ela, o usuário escolhe a nota. */
+  titulo?: SituacaoTitulo
+  valorPadrao: number
+  dataPadrao: string
+  onClose: () => void
+  onSalvar: (p: { data: string; valor: number; hist: string; contra: string; obs: string; tit?: string }) => void
+  onExcluir?: () => void
+}) {
+  const ref = titulo ? refNota(titulo) : ''
+  const [data, setData] = useState(inicial?.data ?? dataPadrao)
+  const [valor, setValor] = useState((inicial?.d ?? valorPadrao).toLocaleString('pt-BR', { minimumFractionDigits: 2 }))
+  const [hist, setHist] = useState(inicial?.hist ?? (titulo ? `Pagamento ${ref}` : 'Pagamento manual'))
+  const [contra, setContra] = useState(inicial?.contra ?? CONTRA_MANUAL)
+  const [obs, setObs] = useState(inicial?.obs ?? '')
+  const [tit, setTit] = useState(titulo?.t.id ?? '')
+  const abertas = useMemo(() => (titulo ? [] : situacoes(dados).filter((x) => x.existe && x.aberto > 0.005)), [dados, titulo])
+  const v = lerNumeroBR(valor)
+  return (
+    <Modal
+      title={inicial ? 'Editar pagamento manual' : 'Lançar pagamento manual'}
+      subtitulo={ref || 'Pagamento que não está no razão (ex.: parcela paga e ainda não contabilizada, pago no cartão)'}
+      onClose={onClose}
+      largura="max-w-2xl"
+      footer={
+        <>
+          {onExcluir && (
+            <button className="btn-danger mr-auto" onClick={onExcluir}>
+              <Trash2 className="h-4 w-4" /> Excluir pagamento
+            </button>
+          )}
+          <button className="btn-secondary" onClick={onClose}>
+            Cancelar
+          </button>
+          <button className="btn-primary" disabled={!v || v <= 0 || !data || !hist.trim()} onClick={() => onSalvar({ data, valor: r2(v!), hist: hist.trim(), contra: contra.trim() || CONTRA_MANUAL, obs: obs.trim(), tit: tit || undefined })}>
+            Salvar pagamento
+          </button>
+        </>
+      }
+    >
+      <div className="grid gap-3 rounded-2xl bg-white p-4 ring-1 ring-slate-200">
+        {!titulo && !inicial && (
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-slate-600">Nota paga</span>
+            <select className="input cursor-pointer" value={tit} onChange={(e) => setTit(e.target.value)}>
+              <option value="">— escolha a nota —</option>
+              {abertas.map((x) => (
+                <option key={x.t.id} value={x.t.id}>
+                  {br(x.t.data)} · {refNota(x)} · saldo {fmtMoeda(x.aberto)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-slate-600">Data do pagamento</span>
+            <input type="date" className="input" value={data} onChange={(e) => setData(e.target.value)} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-slate-600">Valor pago</span>
+            <input className="input text-right" value={valor} onChange={(e) => setValor(e.target.value)} />
+          </label>
+        </div>
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold text-slate-600">Histórico</span>
+          <input className="input" value={hist} onChange={(e) => setHist(e.target.value)} />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold text-slate-600">Pago por (conta da contrapartida)</span>
+          <input className="input" value={contra} onChange={(e) => setContra(e.target.value)} placeholder="Ex.: Banco do Brasil, Caixa, Cartão da empresa, Conta corrente sócio" />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold text-slate-600">Informações</span>
+          <textarea className="input min-h-[3.5rem]" value={obs} onChange={(e) => setObs(e.target.value)} />
+        </label>
+        <div className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          Como este pagamento não está no razão, ele entra em <b>Ajustes a lançar</b>: <b>D</b> Fornecedores a pagar · <b>C</b> {contra || CONTRA_MANUAL} · <b>{v ? fmtMoeda(v) : '—'}</b>. Quando o
+          lançamento aparecer no razão, vincule a linha do razão à nota e exclua este pagamento manual.
+        </div>
       </div>
     </Modal>
   )
@@ -1036,6 +1247,8 @@ export function AbaPagamentos({
   const [busca, setBusca] = useState('')
   const [vincular_, setVincular] = useState<Lanc | null>(null)
   const [classificar, setClassificar] = useState<Lanc | null>(null)
+  const [manualNovo, setManualNovo] = useState(false)
+  const [manualEdit, setManualEdit] = useState<Lanc | null>(null)
   const [obsAberta, setObsAberta] = useState<string | null>(null)
   const sits = useMemo(() => situacoes(dados), [dados])
   const titPorId = useMemo(() => new Map(sits.map((s) => [s.t.id, s])), [sits])
@@ -1077,6 +1290,9 @@ export function AbaPagamentos({
             Aceitar as {comSug.length} sugestões da lista
           </button>
         )}
+        <button className="btn-secondary btn-sm ml-auto" onClick={() => setManualNovo(true)}>
+          <Plus className="h-3.5 w-3.5" /> Pagamento manual
+        </button>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
@@ -1106,7 +1322,14 @@ export function AbaPagamentos({
                         </div>
                       )}
                     </td>
-                    <td className={num}>{fmtMoeda(l.d)}</td>
+                    <td className={num}>
+                      {fmtMoeda(l.d)}
+                      {l.manual && (
+                        <button className="block w-full text-right text-[0.625rem] font-semibold text-amber-700 hover:underline" onClick={() => setManualEdit(l)}>
+                          manual · editar
+                        </button>
+                      )}
+                    </td>
                     <td className={td}>
                       {t && (
                         <span className="text-xs">
@@ -1143,7 +1366,9 @@ export function AbaPagamentos({
                           </button>
                         </div>
                       )}
-                      {livre(l) && !sug && <span className="text-xs font-semibold text-rose-600">Sem nota</span>}
+                      {livre(l) && !sug && (
+                        <span className="text-xs font-semibold text-rose-600">{restante(l) < l.d - 0.005 ? `${fmtMoeda(restante(l))} ainda sem nota` : 'Sem nota'}</span>
+                      )}
                     </td>
                     <td className={`${td} text-right whitespace-nowrap`}>
                       {livre(l) && (
@@ -1206,8 +1431,33 @@ export function AbaPagamentos({
           lanc={vincular_}
           onClose={() => setVincular(null)}
           onVincular={(partes) => {
-            mudar((d) => ratear(d, vincular_.id, partes))
+            mudar((d) => partes.reduce((acc, p) => vincular(acc, vincular_.id, p.tit, p.valor), d))
             setVincular(null)
+          }}
+        />
+      )}
+      {(manualNovo || manualEdit) && (
+        <ModalPagamentoManual
+          dados={dados}
+          inicial={manualEdit}
+          valorPadrao={0}
+          dataPadrao={per.fim < new Date().toISOString().slice(0, 10) ? per.fim : new Date().toISOString().slice(0, 10)}
+          onClose={() => {
+            setManualNovo(false)
+            setManualEdit(null)
+          }}
+          onExcluir={
+            manualEdit
+              ? () => {
+                  mudar((d) => removerLancamentos(d, [manualEdit.id]))
+                  setManualEdit(null)
+                }
+              : undefined
+          }
+          onSalvar={(p) => {
+            mudar((d) => (manualEdit ? editarPagamentoManual(d, manualEdit.id, p) : adicionarPagamentoManual(d, p)))
+            setManualNovo(false)
+            setManualEdit(null)
           }}
         />
       )}
@@ -1246,14 +1496,15 @@ function ModalVincularNota({ dados, lanc, onClose, onVincular }: { dados: Dados;
     .slice(0, 200)
   const valores = marcadas.map((m) => lerNumeroBR(m.valor) ?? 0)
   const soma = r2(valores.reduce((t, v) => t + v, 0))
-  const falta = r2(lanc.d - soma)
+  const disponivel = restante(lanc)
+  const falta = r2(disponivel - soma)
   const fmtV = (v: number) => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
   function marcar(id: string) {
     setMarcadas((ms) => {
       if (ms.some((m) => m.tit === id)) return ms.filter((m) => m.tit !== id)
       const usado = r2(ms.reduce((t, m) => t + (lerNumeroBR(m.valor) ?? 0), 0))
-      const resto = r2(lanc.d - usado)
+      const resto = r2(restante(lanc) - usado)
       const aberto = porId.get(id)?.aberto ?? 0
       // sugere o saldo da nota, limitado ao que sobra do pagamento
       const v = resto > 0 ? Math.min(resto, aberto > 0 ? aberto : resto) : 0
@@ -1264,21 +1515,21 @@ function ModalVincularNota({ dados, lanc, onClose, onVincular }: { dados: Dados;
   return (
     <Modal
       title="Vincular pagamento a nota(s)"
-      subtitulo={`${br(lanc.data)} · ${lanc.hist} · ${fmtMoeda(lanc.d)} — marque uma ou mais notas (ex.: um boleto que pagou várias notas)`}
+      subtitulo={`${br(lanc.data)} · ${lanc.hist} · ${fmtMoeda(lanc.d)}${disponivel < lanc.d - 0.005 ? ` (disponível ${fmtMoeda(disponivel)})` : ''} — marque uma ou mais notas e informe o valor de cada uma`}
       onClose={onClose}
       largura="max-w-5xl"
       footer={
         <>
           <span className={`mr-auto self-center text-sm ${zero(falta) ? 'text-emerald-700' : 'text-rose-600'}`}>
-            {marcadas.length} nota(s) · distribuído <b>{fmtMoeda(soma)}</b> de {fmtMoeda(lanc.d)}
-            {!zero(falta) && marcadas.length > 0 && <> · {falta > 0 ? `faltam ${fmtMoeda(falta)}` : `passou ${fmtMoeda(-falta)}`}</>}
+            {marcadas.length} nota(s) · distribuído <b>{fmtMoeda(soma)}</b> de {fmtMoeda(disponivel)}
+            {!zero(falta) && marcadas.length > 0 && <> · {falta > 0 ? `${fmtMoeda(falta)} continuam sem nota` : `passou ${fmtMoeda(-falta)}`}</>}
           </span>
           <button className="btn-secondary" onClick={onClose}>
             Cancelar
           </button>
           <button
             className="btn-primary"
-            disabled={!marcadas.length || !zero(falta) || valores.some((v) => v <= 0)}
+            disabled={!marcadas.length || falta < -0.005 || valores.some((v) => v <= 0)}
             onClick={() => onVincular(marcadas.map((m, i) => ({ tit: m.tit, valor: valores[i] })))}
           >
             <Link2 className="h-4 w-4" /> Vincular
@@ -1352,6 +1603,79 @@ function ModalVincularNota({ dados, lanc, onClose, onVincular }: { dados: Dados;
           </tbody>
         </table>
       </div>
+    </Modal>
+  )
+}
+
+// ================================================================ LANÇAMENTOS QUE SAÍRAM DO RAZÃO
+
+export function ModalAusentes({ dados, ids, onClose, onExcluir }: { dados: Dados; ids: string[]; onClose: () => void; onExcluir: (ids: string[]) => void }) {
+  const [marcados, setMarcados] = useState<string[]>([])
+  const sits = useMemo(() => new Map(situacoes(dados).map((s) => [s.t.id, s])), [dados])
+  const lancs = dados.lancs.filter((l) => ids.includes(l.id))
+  const situacao = (l: Lanc) => {
+    if (l.c > 0) {
+      const st = l.tit ? sits.get(l.tit) : undefined
+      const pagos = st?.pagamentos.length ?? 0
+      return pagos ? `Nota com ${pagos} pagamento(s) vinculado(s) — os pagamentos voltam para "sem nota"` : 'Nota sem pagamento'
+    }
+    const ps = partesDe(l)
+    if (ps.length) return `Pagamento vinculado a ${ps.map((p) => (sits.get(p.tit) ? refNota(sits.get(p.tit)!) : 'nota')).join(', ')}`
+    if (l.ajuste) return `Classificado: ${TIPOS_AJUSTE[l.ajuste.tipo].nome}`
+    return 'Pagamento sem nota'
+  }
+  return (
+    <Modal
+      title="Lançamentos que saíram do razão"
+      subtitulo="Estavam salvos na conciliação, mas não aparecem no razão importado para o mesmo período (excluídos ou alterados na contabilidade)."
+      onClose={onClose}
+      largura="max-w-4xl"
+      footer={
+        <>
+          <button className="btn-ghost mr-auto" onClick={() => setMarcados(marcados.length === lancs.length ? [] : lancs.map((l) => l.id))}>
+            {marcados.length === lancs.length ? 'Desmarcar todos' : 'Marcar todos'}
+          </button>
+          <button className="btn-secondary" onClick={onClose}>
+            Manter todos
+          </button>
+          <button className="btn-danger" disabled={!marcados.length} onClick={() => onExcluir(marcados)}>
+            <Trash2 className="h-4 w-4" /> Excluir selecionados ({marcados.length})
+          </button>
+        </>
+      }
+    >
+      <div className="rounded-xl bg-white ring-1 ring-slate-200">
+        <table className="w-full text-sm">
+          <thead className="border-b border-slate-200">
+            <tr>
+              <th className="w-8" />
+              <th className={th}>Data</th>
+              <th className={th}>Histórico</th>
+              <th className={`${th} text-right`}>Débito</th>
+              <th className={`${th} text-right`}>Crédito</th>
+              <th className={th}>Na conciliação</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lancs.map((l) => (
+              <tr key={l.id} className="cursor-pointer border-b border-slate-100 hover:bg-slate-50" onClick={() => setMarcados((m) => (m.includes(l.id) ? m.filter((x) => x !== l.id) : [...m, l.id]))}>
+                <td className="pl-2">
+                  <input type="checkbox" readOnly checked={marcados.includes(l.id)} />
+                </td>
+                <td className={`${td} whitespace-nowrap`}>{br(l.data)}</td>
+                <td className={td}>{l.hist}</td>
+                <td className={num}>{l.d ? fmtMoeda(l.d) : ''}</td>
+                <td className={num}>{l.c ? fmtMoeda(l.c) : ''}</td>
+                <td className={`${td} text-xs text-slate-600`}>{situacao(l)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-slate-500">
+        Se o lançamento só mudou de valor ou histórico na contabilidade, a versão nova já entrou como lançamento novo: exclua a antiga e refaça o vínculo. Se o razão enviado era de só uma parte das
+        contas, mantenha todos.
+      </p>
     </Modal>
   )
 }
@@ -1554,7 +1878,7 @@ export function AbaEvolucao({ dados, per, conta, onPeriodo }: { dados: Dados; pe
 export function AbaRazao({ dados, per, mudar }: { dados: Dados; per: Periodo; mudar: Mudar }) {
   const [busca, setBusca] = useState('')
   const [todos, setTodos] = useState(false)
-  const lista = dados.lancs.filter((l) => (todos || (l.data >= per.ini && l.data <= per.fim)) && casa(busca, l.hist, l.forn, l.nf, (l.d || l.c).toFixed(2), br(l.data), l.obs))
+  const lista = dados.lancs.filter((l) => !l.manual && (todos || (l.data >= per.ini && l.data <= per.fim)) && casa(busca, l.hist, l.forn, l.nf, (l.d || l.c).toFixed(2), br(l.data), l.obs))
   const editar = (l: Lanc, p: Partial<Lanc>) =>
     mudar((d) => {
       let novo: Dados = { ...d, lancs: d.lancs.map((x) => (x.id === l.id ? { ...x, ...p } : x)) }
@@ -1564,7 +1888,7 @@ export function AbaRazao({ dados, per, mudar }: { dados: Dados; per: Periodo; mu
       return novo
     })
   const si = dados.saldoInicial && (todos || dados.saldoInicial.data < per.ini) ? dados.saldoInicial.valor : 0
-  let saldo = todos ? si : r2(si + dados.lancs.filter((l) => l.data < per.ini).reduce((s, l) => s + l.c - l.d, 0))
+  let saldo = todos ? si : r2(si + dados.lancs.filter((l) => l.data < per.ini && !l.manual).reduce((s, l) => s + l.c - l.d, 0))
   const linhas = busca ? lista.map((l) => ({ l, saldo: null as number | null })) : lista.map((l) => ({ l, saldo: (saldo = r2(saldo + l.c - l.d)) }))
   return (
     <div className="space-y-4">

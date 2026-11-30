@@ -18,6 +18,7 @@ import {
   periodo,
   periodoDaData,
   periodosDoAno,
+  removerLancamentos,
   resumir,
   resumoConciliacao,
   situacoes,
@@ -31,7 +32,7 @@ import {
   type Periodo,
   type TipoPeriodo,
 } from './conciliacao'
-import { AbaAjustes, AbaBase, AbaComposicao, AbaEvolucao, AbaNotas, AbaResumo, AbaPagamentos, AbaRazao, ModalTituloManual, type FiltroNotas, type FiltroPag } from './abas'
+import { AbaAjustes, AbaBase, AbaComposicao, AbaEvolucao, AbaNotas, AbaResumo, ModalAusentes, AbaPagamentos, AbaRazao, ModalTituloManual, type FiltroNotas, type FiltroPag } from './abas'
 import { planilhaConciliacao } from './exportar'
 import { fmtCnpj, fmtMoeda } from '../cmv/util'
 
@@ -73,6 +74,7 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
   const [aviso, setAviso] = useState<string | null>(null)
   const [salvar, setSalvar] = useState<EstadoSalvar>({ s: 'ok', quando: '' })
   const [novoTitulo, setNovoTitulo] = useState(false)
+  const [ausentes, setAusentes] = useState<string[] | null>(null)
   const arquivoRef = useRef<HTMLInputElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const regRef = useRef(registro)
@@ -213,11 +215,15 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
     setErro(null)
     let d = dados
     const msgs: string[] = []
+    // um lançamento só "saiu do razão" se nenhum dos arquivos enviados juntos (que cobrem a data dele) o tiver
+    const marcados: { ids: Set<string>; inicio: string; fim: string }[] = []
     for (const f of [...files]) {
       try {
         const lido = lerRazao(await lerArquivoRazao(f))
         if (!lido.lancs.length) throw new Error('nenhum lançamento encontrado.')
         const res = importar(d, lido.lancs, { nome: f.name, saldoAnterior: lido.saldoAnterior })
+        const datas = lido.lancs.map((l) => l.data).sort()
+        marcados.push({ ids: new Set(res.ausentes), inicio: datas[0], fim: datas[datas.length - 1] })
         d = res.dados
         msgs.push(
           `${f.name}: ${res.novos} lançamento(s) novo(s)${res.repetidos ? `, ${res.repetidos} já existente(s) ignorado(s)` : ''}, ${res.titulosNovos} nota(s) nova(s)` +
@@ -229,14 +235,19 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
         msgs.push(`${f.name}: ${e instanceof Error ? e.message : String(e)}`)
       }
     }
+    const candidatos = new Set(marcados.flatMap((m) => [...m.ids]))
+    const sairam = d.lancs.filter((l) => candidatos.has(l.id) && marcados.every((m) => l.data < m.inicio || l.data > m.fim || m.ids.has(l.id)))
+    if (sairam.length) msgs.push(`${sairam.length} lançamento(s) que estavam salvos não aparecem mais no razão deste período — escolha se exclui ou mantém.`)
     setDados(d)
     agendar()
     setAviso(msgs.join('\n'))
+    if (sairam.length) setAusentes(sairam.map((l) => l.id))
     const ultima = d.lancs[d.lancs.length - 1]?.data
     if (ultima) setPer(periodoDaData(per.tipo, ultima))
   }
 
   const empresa = empresas.find((e) => e.id === clienteId) ?? null
+  const doRazao = useMemo(() => dados?.lancs.filter((l) => !l.manual) ?? [], [dados])
   const contaNome = conta || CONTA_FORNECEDORES
   const res = useMemo(() => (dados ? resumir(dados, per.ini, per.fim, contaNome) : null), [dados, per, contaNome])
   const sugestoes = useMemo(() => (dados ? sugerirVinculos(dados) : []), [dados])
@@ -377,7 +388,8 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
               </span>
               {dados && (
                 <span>
-                  Razão importado: <b className="text-slate-700">{dados.lancs.length ? `${dados.lancs.length} lançamentos, de ${br(dados.lancs[0].data)} a ${br(dados.lancs[dados.lancs.length - 1].data)}` : 'nenhum'}</b>
+                  Razão importado: <b className="text-slate-700">{doRazao.length ? `${doRazao.length} lançamentos, de ${br(doRazao[0].data)} a ${br(doRazao[doRazao.length - 1].data)}` : 'nenhum'}
+                  {doRazao.length < dados.lancs.length && ` · ${dados.lancs.length - doRazao.length} pagamento(s) manual(is)`}</b>
                 </span>
               )}
               <span className="ml-auto">{indicador}</span>
@@ -606,6 +618,18 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
           </>
         )}
       </main>
+      {ausentes && dados && (
+        <ModalAusentes
+          dados={dados}
+          ids={ausentes}
+          onClose={() => setAusentes(null)}
+          onExcluir={(ids) => {
+            mudar((d) => removerLancamentos(d, ids))
+            setAviso(`${ids.length} lançamento(s) excluído(s) porque saíram do razão.`)
+            setAusentes(null)
+          }}
+        />
+      )}
       {novoTitulo && dados && (
         <ModalTituloManual
           per={per}
