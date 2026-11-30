@@ -14,6 +14,7 @@ import { Honorarios } from '../administrativo/honorarios/Honorarios'
 import { ControleCadastros, FechamentoContabil, FechamentoFiscal, FechamentoPessoal, FechamentoSocietario } from '../fechamento/Fechamento'
 import { Tributario } from '../tributario/components/Tributario'
 import { Cmv } from '../contabil/cmv/Cmv'
+import { ConciliacaoFornecedores } from '../contabil/fornecedores/ConciliacaoFornecedores'
 import { Admin } from './Admin'
 import { DepartamentoForm, ModuloForm } from './Formularios'
 import { corDe, iconeDe } from './icones'
@@ -36,6 +37,7 @@ const FERRAMENTAS_INTERNAS: Record<string, ComponentType<{ session: Session }>> 
   '/administrativo/cadastros': ControleCadastros,
   '/contabil/fechamento': FechamentoContabil,
   '/contabil/cmv': Cmv,
+  '/contabil/conciliacao-fornecedores': ConciliacaoFornecedores,
   '/fiscal/fechamento': FechamentoFiscal,
   '/pessoal/fechamento': FechamentoPessoal,
   '/societario/tarefas': FechamentoSocietario,

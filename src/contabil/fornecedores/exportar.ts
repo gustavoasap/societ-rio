@@ -1,0 +1,128 @@
+// Planilha Excel da conciliação: resumo do período, composição do saldo, notas, pagamentos, ajustes e evolução.
+import { gerarXlsxAbas, type AbaPlanilha } from '../../lib/planilha'
+import { SALDO_ANTERIOR, TIPOS_AJUSTE, composicao, periodosDoAno, resumir, situacoes, type Dados, type Periodo } from './conciliacao'
+
+const STATUS = { aberto: 'Em aberto', parcial: 'Parcial', quitado: 'Quitada', pago_maior: 'Pago a maior' }
+
+export function planilhaConciliacao(dados: Dados, per: Periodo, conta: string, empresa: { codigo: number; razao_social: string; cnpj: string | null }) {
+  const r = resumir(dados, per.ini, per.fim, conta)
+  const sits = situacoes(dados, per.fim).filter((s) => s.existe || s.pago || s.ajustes)
+  const titPorId = new Map(sits.map((s) => [s.t.id, s]))
+
+  const resumo: AbaPlanilha = {
+    aba: 'Resumo',
+    colunas: [
+      { titulo: 'Item', largura: 60 },
+      { titulo: 'Valor', tipo: 'moeda', largura: 18 },
+    ],
+    linhas: [
+      [`${String(empresa.codigo).padStart(3, '0')} - ${empresa.razao_social}`, null],
+      [`Conta: ${conta} · ${per.rotulo}`, null],
+      ['Saldo anterior (contábil)', r.saldoAnterior],
+      ['(+) Notas registradas (créditos)', r.creditos],
+      ['(−) Pagamentos (débitos)', r.debitos],
+      [{ valor: '(=) Saldo contábil no fim do período', destaque: 'negrito' }, { valor: r.saldoContabil, destaque: 'negrito' }],
+      ['(±) Ajustes a lançar (acumulados até o fim)', r.ajustesAcum],
+      [{ valor: '(=) Saldo ajustado', destaque: 'negrito' }, { valor: r.saldoAjustado, destaque: 'negrito' }],
+      [{ valor: 'Saldo que deve ficar na conta (notas em aberto)', destaque: 'negrito' }, { valor: r.deveFicar, destaque: 'negrito' }],
+      ['Diferença (pagamentos sem nota identificada)', { valor: r.diferenca, destaque: Math.abs(r.diferenca) < 0.005 ? 'positivo' : 'negativo' }],
+    ],
+  }
+
+  const comp: AbaPlanilha = {
+    aba: 'Composição do saldo',
+    colunas: [
+      { titulo: 'Fornecedor', largura: 45 },
+      { titulo: 'Data', tipo: 'data' },
+      { titulo: 'NF' },
+      { titulo: 'Valor da nota', tipo: 'moeda', largura: 16 },
+      { titulo: 'Pago', tipo: 'moeda', largura: 16 },
+      { titulo: 'Ajustes', tipo: 'moeda', largura: 16 },
+      { titulo: 'Em aberto', tipo: 'moeda', largura: 16 },
+      { titulo: 'Informações', largura: 50 },
+    ],
+    linhas: composicao(dados, per.fim).flatMap((g) => g.titulos.map((s) => [g.forn, s.t.data, s.t.nf, s.valor, s.pago, s.ajustes, s.aberto, s.t.obs])),
+    total: ['Total', null, null, null, null, null, r.deveFicar, null],
+  }
+
+  const notas: AbaPlanilha = {
+    aba: 'Notas',
+    colunas: [
+      { titulo: 'Data', tipo: 'data' },
+      { titulo: 'Fornecedor', largura: 45 },
+      { titulo: 'NF' },
+      { titulo: 'Forma', largura: 14 },
+      { titulo: 'Parcelas pagas', tipo: 'numero' },
+      { titulo: 'Valor', tipo: 'moeda', largura: 16 },
+      { titulo: 'Pago', tipo: 'moeda', largura: 16 },
+      { titulo: 'Ajustes', tipo: 'moeda', largura: 16 },
+      { titulo: 'Em aberto', tipo: 'moeda', largura: 16 },
+      { titulo: 'Situação', largura: 14 },
+      { titulo: 'Ajustes / informações', largura: 60 },
+    ],
+    linhas: sits.map((s) => [
+      s.t.data,
+      s.t.forn,
+      s.t.nf,
+      s.t.id === SALDO_ANTERIOR ? 'Saldo anterior' : s.t.forma === 'avista' ? 'À vista' : 'Parcelado',
+      s.pagamentos.length,
+      s.valor,
+      s.pago,
+      s.ajustes,
+      s.aberto,
+      STATUS[s.status],
+      [...s.t.ajustes.map((a) => `${TIPOS_AJUSTE[a.tipo].nome} ${a.valor.toFixed(2)}${a.obs ? ` (${a.obs})` : ''}`), s.t.obs].filter(Boolean).join(' | '),
+    ]),
+  }
+
+  const pagamentos: AbaPlanilha = {
+    aba: 'Pagamentos',
+    colunas: [
+      { titulo: 'Data', tipo: 'data' },
+      { titulo: 'Histórico', largura: 60 },
+      { titulo: 'Valor', tipo: 'moeda', largura: 16 },
+      { titulo: 'Nota vinculada / classificação', largura: 50 },
+      { titulo: 'Informações', largura: 40 },
+    ],
+    linhas: dados.lancs
+      .filter((l) => l.d > 0 && l.data >= per.ini && l.data <= per.fim)
+      .map((l) => {
+        const t = l.tit ? titPorId.get(l.tit) : undefined
+        const v = t ? (t.t.id === SALDO_ANTERIOR ? 'Saldo anterior' : `${t.t.nf ? `NF ${t.t.nf} - ` : ''}${t.t.forn}`) : l.ajuste ? TIPOS_AJUSTE[l.ajuste.tipo].nome : 'SEM NOTA'
+        return [l.data, l.hist, l.d, v, l.obs ?? '']
+      }),
+  }
+
+  const ajustes: AbaPlanilha = {
+    aba: 'Ajustes a lançar',
+    colunas: [
+      { titulo: 'Data', tipo: 'data' },
+      { titulo: 'Débito', largura: 40 },
+      { titulo: 'Crédito', largura: 40 },
+      { titulo: 'Valor', tipo: 'moeda', largura: 16 },
+      { titulo: 'Histórico', largura: 60 },
+      { titulo: 'Informações', largura: 40 },
+    ],
+    linhas: r.ajustesPeriodo.map((a) => [a.data, a.debito, a.credito, a.valor, a.descricao, a.obs]),
+  }
+
+  const evolucao: AbaPlanilha = {
+    aba: `Evolução ${per.ano}`,
+    colunas: [
+      { titulo: 'Período' },
+      { titulo: 'Saldo anterior', tipo: 'moeda', largura: 16 },
+      { titulo: '(+) Notas', tipo: 'moeda', largura: 16 },
+      { titulo: '(−) Pagamentos', tipo: 'moeda', largura: 16 },
+      { titulo: 'Saldo contábil', tipo: 'moeda', largura: 16 },
+      { titulo: 'Ajustes acumulados', tipo: 'moeda', largura: 18 },
+      { titulo: 'Deve ficar', tipo: 'moeda', largura: 16 },
+      { titulo: 'Diferença', tipo: 'moeda', largura: 16 },
+    ],
+    linhas: periodosDoAno(per.tipo, per.ano).map((p) => {
+      const x = resumir(dados, p.ini, p.fim, conta)
+      return [p.curto, x.saldoAnterior, x.creditos, x.debitos, x.saldoContabil, x.ajustesAcum, x.deveFicar, x.diferenca]
+    }),
+  }
+
+  return gerarXlsxAbas([resumo, comp, notas, pagamentos, ajustes, evolucao])
+}
