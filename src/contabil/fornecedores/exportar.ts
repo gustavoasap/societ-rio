@@ -2,7 +2,7 @@
 import { gerarXlsxAbas, type AbaPlanilha } from '../../lib/planilha'
 import { SALDO_ANTERIOR, TIPOS_AJUSTE, composicao, periodosDoAno, resumir, situacoes, type Dados, type Periodo } from './conciliacao'
 
-const STATUS = { aberto: 'Em aberto', parcial: 'Parcial', quitado: 'Quitada', pago_maior: 'Pago a maior' }
+const STATUS = { aberto: 'Sem pagamento', parcial: 'Pago em parte', quitado: 'Conciliada', pago_maior: 'Pago a maior' }
 
 export function planilhaConciliacao(dados: Dados, per: Periodo, conta: string, empresa: { codigo: number; razao_social: string; cnpj: string | null }) {
   const r = resumir(dados, per.ini, per.fim, conta)
@@ -88,7 +88,17 @@ export function planilhaConciliacao(dados: Dados, per: Periodo, conta: string, e
       .filter((l) => l.d > 0 && l.data >= per.ini && l.data <= per.fim)
       .map((l) => {
         const t = l.tit ? titPorId.get(l.tit) : undefined
-        const v = t ? (t.t.id === SALDO_ANTERIOR ? 'Saldo anterior' : `${t.t.nf ? `NF ${t.t.nf} - ` : ''}${t.t.forn}`) : l.ajuste ? TIPOS_AJUSTE[l.ajuste.tipo].nome : 'SEM NOTA'
+        const nome = (id: string) => {
+          const x = titPorId.get(id)
+          return !x ? '' : x.t.id === SALDO_ANTERIOR ? 'Saldo anterior' : `${x.t.nf ? `NF ${x.t.nf} - ` : ''}${x.t.forn}`
+        }
+        const v = t
+          ? nome(t.t.id)
+          : l.rateio?.length
+            ? l.rateio.map((r) => `${nome(r.tit)} (${r.valor.toFixed(2)})`).join('; ')
+            : l.ajuste
+              ? TIPOS_AJUSTE[l.ajuste.tipo].nome
+              : 'SEM NOTA'
         return [l.data, l.hist, l.d, v, l.obs ?? '']
       }),
   }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { AlertTriangle, CheckCircle2, CloudOff, FileSpreadsheet, FileUp, House, Info, Lightbulb, Loader2, LogOut, Plus, Scale, Sparkles, Wallet } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
@@ -19,7 +19,9 @@ import {
   periodoDaData,
   periodosDoAno,
   resumir,
+  resumoConciliacao,
   situacoes,
+  zero,
   sugerirVinculos,
   vincular,
   NOME_TIPO,
@@ -29,7 +31,7 @@ import {
   type Periodo,
   type TipoPeriodo,
 } from './conciliacao'
-import { AbaAjustes, AbaBase, AbaComposicao, AbaEvolucao, AbaNotas, AbaPagamentos, AbaRazao, ModalTituloManual, type FiltroNotas, type FiltroPag } from './abas'
+import { AbaAjustes, AbaBase, AbaComposicao, AbaEvolucao, AbaNotas, AbaResumo, AbaPagamentos, AbaRazao, ModalTituloManual, type FiltroNotas, type FiltroPag } from './abas'
 import { planilhaConciliacao } from './exportar'
 import { fmtCnpj, fmtMoeda } from '../cmv/util'
 
@@ -41,14 +43,14 @@ interface Empresa {
   regime_tributario: string | null
 }
 
-type Aba = 'notas' | 'pagamentos' | 'composicao' | 'ajustes' | 'evolucao' | 'razao' | 'base'
-const ABAS: Aba[] = ['notas', 'pagamentos', 'composicao', 'ajustes', 'evolucao', 'razao', 'base']
+export type Aba = 'resumo' | 'abertas' | 'conciliadas' | 'pagamentos' | 'composicao' | 'ajustes' | 'evolucao' | 'razao' | 'base'
+const ABAS: Aba[] = ['resumo', 'abertas', 'conciliadas', 'pagamentos', 'composicao', 'ajustes', 'evolucao', 'razao', 'base']
 const TIPOS: TipoPeriodo[] = ['mes', 'bimestre', 'trimestre', 'semestre', 'ano']
 
 /** Empresa, conta, período e aba ficam no endereço: o F5 volta para a mesma tela. */
 function lerEndereco() {
   const q = new URLSearchParams(window.location.search)
-  const aba = q.get('aba') as Aba | null
+  const aba = (q.get('aba') === 'notas' ? 'abertas' : q.get('aba')) as Aba | null
   return { empresa: q.get('empresa') ?? '', conta: q.get('conta') ?? '', periodo: lerChavePeriodo(q.get('periodo')), aba: aba && ABAS.includes(aba) ? aba : null }
 }
 
@@ -63,7 +65,7 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
   const [registro, setRegistro] = useState<{ id: string | null; versao: string | null } | null>(null)
   const [dados, setDados] = useState<Dados | null>(null)
   const [per, setPer] = useState<Periodo>(() => inicial.current.periodo ?? periodoDaData('mes', new Date().toISOString().slice(0, 10)))
-  const [aba, setAba] = useState<Aba>(inicial.current.aba ?? 'notas')
+  const [aba, setAba] = useState<Aba>(inicial.current.aba ?? 'resumo')
   const [filtroNotas, setFiltroNotas] = useState<FiltroNotas>('aberto')
   const [filtroPag, setFiltroPag] = useState<FiltroPag>('pendentes')
   const [carregando, setCarregando] = useState(false)
@@ -239,6 +241,7 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
   const res = useMemo(() => (dados ? resumir(dados, per.ini, per.fim, contaNome) : null), [dados, per, contaNome])
   const sugestoes = useMemo(() => (dados ? sugerirVinculos(dados) : []), [dados])
   const sits = useMemo(() => (dados ? situacoes(dados, per.fim) : []), [dados, per.fim])
+  const rc = useMemo(() => (dados ? resumoConciliacao(dados, per.ini, per.fim) : null), [dados, per])
   const listaDicas = useMemo(() => (dados && res ? gerarDicas(dados, per.fim, sugestoes, res) : []), [dados, per.fim, sugestoes, res])
   const anos = useMemo(() => {
     const s = new Set<number>([new Date().getFullYear(), per.ano])
@@ -250,7 +253,7 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
     const fortes = sugestoes.filter((s) => s.forte)
     if (!fortes.length) return
     mudar((d) => fortes.reduce((acc, s) => vincular(acc, s.lanc, s.tit), d))
-    setAviso(`${fortes.length} pagamento(s) vinculado(s) automaticamente. Confira na aba Notas; para desfazer um vínculo, abra a nota e clique em desvincular.`)
+    setAviso(`${fortes.length} pagamento(s) vinculado(s) automaticamente. Veja na aba Conciliadas; para desfazer, abra a nota e clique no ícone de desvincular.`)
   }
 
   function acaoDica(d: Dica) {
@@ -263,7 +266,7 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
     const mapa: Record<string, FiltroNotas> = { antigos: 'antigos', pago_maior: 'pago_maior', duplicidade: 'duplicidade', sem_forn: 'sem_forn' }
     if (d.acao && mapa[d.acao]) {
       setFiltroNotas(mapa[d.acao])
-      setAba('notas')
+      setAba('abertas')
     }
   }
 
@@ -401,7 +404,7 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
         )}
         {clienteId && carregando && <p className="text-sm text-slate-400">Carregando conciliação...</p>}
 
-        {clienteId && !carregando && dados && res && (
+        {clienteId && !carregando && dados && res && rc && (
           <>
             {!dados.lancs.length && !dados.titulos.length ? (
               <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-sm text-slate-600">
@@ -456,42 +459,76 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-7">
-                    <Cartao titulo="Saldo anterior" valor={res.saldoAnterior} sub={`contábil em ${br(diaAnterior(per.ini))}`} />
-                    <Cartao titulo="(+) Notas (créditos)" valor={res.creditos} />
-                    <Cartao titulo="(−) Pagamentos (débitos)" valor={res.debitos} />
-                    <Cartao titulo="(=) Saldo contábil" valor={res.saldoContabil} sub={`razão em ${br(per.fim)}`} />
-                    <Cartao titulo="Ajustes a lançar" valor={res.ajustesAcum} sub={`${res.ajustesAte.length} ajuste(s) até o fim`} onClick={() => setAba('ajustes')} />
-                    <Cartao titulo="Saldo que deve ficar" valor={res.deveFicar} destaque sub="notas em aberto (composição)" onClick={() => setAba('composicao')} />
-                    <Cartao
-                      titulo="Diferença a explicar"
-                      valor={Math.abs(res.diferenca)}
-                      alerta={!!res.pendentes.length}
-                      sub={res.pendentes.length ? `${res.pendentes.length} pagamento(s) sem nota` : 'conciliado'}
-                      onClick={() => {
-                        setFiltroPag('pendentes')
-                        setAba('pagamentos')
-                      }}
-                    />
+                  <div className="grid gap-3 lg:grid-cols-3">
+                    <div className="rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200">
+                      <div className="text-xs font-bold tracking-wide text-slate-500 uppercase">1. Saldo no razão</div>
+                      <div className="mt-1 text-2xl font-extrabold text-slate-900 tabular-nums">{fmtMoeda(res.saldoContabil)}</div>
+                      <div className="text-xs text-slate-500">como está na contabilidade em {br(per.fim)}</div>
+                      <div className="mt-3 space-y-1 border-t border-slate-200 pt-2 text-sm">
+                        <Linha rotulo={`Saldo em ${br(diaAnterior(per.ini))}`} valor={res.saldoAnterior} />
+                        <Linha rotulo="(+) Notas lançadas no período" valor={res.creditos} />
+                        <Linha rotulo="(−) Pagamentos no período" valor={-res.debitos} />
+                      </div>
+                    </div>
+                    <div className="rounded-2xl bg-gradient-to-br from-brand-600 to-brand-500 p-4 text-white shadow-md shadow-brand-500/20">
+                      <div className="text-xs font-bold tracking-wide text-white/80 uppercase">2. Saldo que deve ficar na conta</div>
+                      <div className="mt-1 text-2xl font-extrabold tabular-nums">{fmtMoeda(res.deveFicar)}</div>
+                      <div className="text-xs text-white/75">soma das notas ainda não pagas em {br(per.fim)}</div>
+                      <div className="mt-3 space-y-1 border-t border-white/20 pt-2 text-sm">
+                        <button className="flex w-full cursor-pointer justify-between hover:underline" onClick={() => setAba('abertas')}>
+                          <span>Notas não conciliadas</span>
+                          <b>{rc.naoConciliadas.length}</b>
+                        </button>
+                        <button className="flex w-full cursor-pointer justify-between hover:underline" onClick={() => setAba('ajustes')}>
+                          <span>Ajustes a lançar (até o fim)</span>
+                          <b className="tabular-nums">{fmtMoeda(res.ajustesAcum)}</b>
+                        </button>
+                        <button className="flex w-full cursor-pointer justify-between hover:underline" onClick={() => setAba('composicao')}>
+                          <span>Ver por fornecedor</span>
+                          <span>→</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div className={`rounded-2xl p-4 ring-1 ${zero(res.diferenca) ? 'bg-emerald-50 ring-emerald-200' : 'bg-rose-50 ring-rose-200'}`}>
+                      <div className={`text-xs font-bold tracking-wide uppercase ${zero(res.diferenca) ? 'text-emerald-700' : 'text-rose-700'}`}>3. Situação da conciliação</div>
+                      {zero(res.diferenca) ? (
+                        <>
+                          <div className="mt-1 flex items-center gap-2 text-2xl font-extrabold text-emerald-700">
+                            <CheckCircle2 className="h-6 w-6" /> Conciliado
+                          </div>
+                          <div className="text-xs text-emerald-800">
+                            {zero(res.ajustesAcum) ? `O razão fecha com as notas em aberto.` : `Lance os ajustes (${fmtMoeda(res.ajustesAcum)}) e o razão fica com ${fmtMoeda(res.deveFicar)}.`}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="mt-1 text-2xl font-extrabold text-rose-700 tabular-nums">Falta {fmtMoeda(Math.abs(res.diferenca))}</div>
+                          <button
+                            className="text-left text-xs text-rose-800 hover:underline"
+                            onClick={() => {
+                              setFiltroPag('pendentes')
+                              setAba('pagamentos')
+                            }}
+                          >
+                            {res.pendentes.length} pagamento(s) sem nota até {br(per.fim)} — clique para vincular ou classificar
+                          </button>
+                        </>
+                      )}
+                      <div className="mt-3 space-y-2 border-t border-black/5 pt-2">
+                        <Progresso rotulo="Notas do período conciliadas" feito={rc.notasPeriodo.conciliadas} total={rc.notasPeriodo.total} />
+                        <Progresso
+                          rotulo="Pagamentos do período com nota"
+                          feito={rc.pagamentosPeriodo.vinculados + rc.pagamentosPeriodo.classificados}
+                          total={rc.pagamentosPeriodo.total}
+                        />
+                      </div>
+                    </div>
                   </div>
 
-                  <div className="mt-3 rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-700">
-                    <b>Ponte:</b> saldo contábil {fmtMoeda(res.saldoContabil)} {res.ajustesAcum >= 0 ? '+' : '−'} ajustes {fmtMoeda(Math.abs(res.ajustesAcum))} = saldo ajustado{' '}
-                    <b>{fmtMoeda(res.saldoAjustado)}</b>. Notas em aberto (o que deve ficar na conta): <b>{fmtMoeda(res.deveFicar)}</b>.
-                    {res.pendentes.length > 0 ? (
-                      <span className="text-rose-600">
-                        {' '}
-                        Diferença de {fmtMoeda(res.diferenca)} = pagamentos ainda sem nota ({fmtMoeda(res.pendenteValor)}): vincule a uma nota ou classifique.
-                      </span>
-                    ) : (
-                      <span className="text-emerald-700"> Depois de lançar os ajustes, o saldo da conta deve ser {fmtMoeda(res.deveFicar)}.</span>
-                    )}
-                  </div>
-
-                  {listaDicas.length > 0 && (
+                  {listaDicas.some((d) => d.nivel !== 'ok') && (
                     <div className="mt-3 rounded-xl border border-brand-100 bg-brand-50/50 px-4 py-3">
                       <div className="mb-1.5 flex items-center gap-2 text-sm font-bold text-brand-800">
-                        <Lightbulb className="h-4 w-4" /> Assistente
+                        <Lightbulb className="h-4 w-4" /> O que falta fazer
                         {sugestoes.some((s) => s.forte) && (
                           <button className="btn-primary btn-sm ml-auto" onClick={autoConciliar}>
                             <Sparkles className="h-4 w-4" /> Conciliar automaticamente ({sugestoes.filter((s) => s.forte).length})
@@ -499,18 +536,20 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
                         )}
                       </div>
                       <ul className="space-y-1 text-sm">
-                        {listaDicas.map((d) => (
-                          <li key={d.id} className="flex items-start gap-2">
-                            <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${{ alerta: 'bg-rose-500', atencao: 'bg-amber-500', info: 'bg-brand-500', ok: 'bg-emerald-500' }[d.nivel]}`} />
-                            {d.acao ? (
-                              <button className="cursor-pointer text-left text-slate-700 hover:text-brand-700 hover:underline" onClick={() => acaoDica(d)}>
-                                {d.texto}
-                              </button>
-                            ) : (
-                              <span className="text-slate-700">{d.texto}</span>
-                            )}
-                          </li>
-                        ))}
+                        {listaDicas
+                          .filter((d) => d.nivel !== 'ok')
+                          .map((d) => (
+                            <li key={d.id} className="flex items-start gap-2">
+                              <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${{ alerta: 'bg-rose-500', atencao: 'bg-amber-500', info: 'bg-brand-500', ok: 'bg-emerald-500' }[d.nivel]}`} />
+                              {d.acao ? (
+                                <button className="cursor-pointer text-left text-slate-700 hover:text-brand-700 hover:underline" onClick={() => acaoDica(d)}>
+                                  {d.texto}
+                                </button>
+                              ) : (
+                                <span className="text-slate-700">{d.texto}</span>
+                              )}
+                            </li>
+                          ))}
                       </ul>
                     </div>
                   )}
@@ -520,31 +559,41 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
                   <div className="mb-4 flex items-center gap-1 overflow-x-auto border-b border-slate-200">
                     {(
                       [
-                        ['notas', `Notas (${sits.filter((s) => s.existe && s.aberto > 0.005).length} em aberto)`],
-                        ['pagamentos', `Pagamentos${res.pendentes.length ? ` (${res.pendentes.length} sem nota)` : ''}`],
-                        ['composicao', 'Composição do saldo'],
-                        ['ajustes', `Ajustes a lançar (${res.ajustesPeriodo.length})`],
-                        ['evolucao', `Evolução ${per.ano}`],
-                        ['razao', 'Razão importado'],
-                        ['base', 'Base normativa'],
-                      ] as [Aba, string][]
-                    ).map(([k, t]) => (
-                      <button
-                        key={k}
-                        className={`-mb-px cursor-pointer border-b-2 px-3 py-2 text-sm font-semibold whitespace-nowrap transition ${aba === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
-                        onClick={() => setAba(k)}
-                      >
-                        {k === 'base' && <Scale className="mr-1 inline h-3.5 w-3.5" />}
-                        {t}
-                      </button>
+                        ['resumo', `Resumo do ${NOME_TIPO[per.tipo].toLowerCase()}`, null],
+                        ['abertas', 'Não conciliadas', rc.naoConciliadas.length],
+                        ['conciliadas', 'Conciliadas', rc.conciliadas.length],
+                        ['pagamentos', 'Pagamentos sem nota', res.pendentes.length],
+                        ['ajustes', 'Ajustes a lançar', res.ajustesPeriodo.length],
+                        ['composicao', 'Por fornecedor', null],
+                        ['evolucao', `Evolução ${per.ano}`, null],
+                        ['razao', 'Razão', null],
+                        ['base', 'Base normativa', null],
+                      ] as [Aba, string, number | null][]
+                    ).map(([k, t, n], i) => (
+                      <Fragment key={k}>
+                        {i === 5 && <span className="mx-2 h-5 w-px shrink-0 bg-slate-200" />}
+                        <button
+                          className={`-mb-px flex cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-semibold whitespace-nowrap transition ${aba === k ? 'border-brand-600 text-brand-700' : `border-transparent ${i >= 5 ? 'text-slate-400' : 'text-slate-600'} hover:text-slate-900`}`}
+                          onClick={() => setAba(k)}
+                        >
+                          {k === 'abertas' && <span className="h-2 w-2 rounded-full bg-amber-500" />}
+                          {k === 'conciliadas' && <span className="h-2 w-2 rounded-full bg-emerald-500" />}
+                          {k === 'pagamentos' && <span className={`h-2 w-2 rounded-full ${n ? 'bg-rose-500' : 'bg-emerald-500'}`} />}
+                          {k === 'base' && <Scale className="h-3.5 w-3.5" />}
+                          {t}
+                          {n !== null && <span className={`rounded-full px-1.5 text-xs ${aba === k ? 'bg-brand-100' : 'bg-slate-100'}`}>{n}</span>}
+                        </button>
+                      </Fragment>
                     ))}
-                    {aba === 'notas' && (
+                    {aba === 'abertas' && (
                       <button className="btn-secondary btn-sm mb-1 ml-auto shrink-0" onClick={() => setNovoTitulo(true)}>
                         <Plus className="h-4 w-4" /> Nota manual
                       </button>
                     )}
                   </div>
-                  {aba === 'notas' && <AbaNotas dados={dados} sits={sits} per={per} filtro={filtroNotas} onFiltro={setFiltroNotas} mudar={mudar} />}
+                  {aba === 'resumo' && <AbaResumo rc={rc} res={res} per={per} onAba={setAba} onAuto={autoConciliar} fortes={sugestoes.filter((s) => s.forte).length} />}
+                  {aba === 'abertas' && <AbaNotas modo="abertas" dados={dados} sits={sits} rc={rc} per={per} filtro={filtroNotas} onFiltro={setFiltroNotas} mudar={mudar} />}
+                  {aba === 'conciliadas' && <AbaNotas modo="conciliadas" dados={dados} sits={sits} rc={rc} per={per} filtro={filtroNotas} onFiltro={setFiltroNotas} mudar={mudar} />}
                   {aba === 'pagamentos' && <AbaPagamentos dados={dados} per={per} sugestoes={sugestoes} filtro={filtroPag} onFiltro={setFiltroPag} mudar={mudar} onAuto={autoConciliar} />}
                   {aba === 'composicao' && <AbaComposicao dados={dados} per={per} />}
                   {aba === 'ajustes' && <AbaAjustes dados={dados} res={res} per={per} conta={contaNome} mudar={mudar} />}
@@ -578,15 +627,28 @@ const diaAnterior = (iso: string) => {
   return d.toISOString().slice(0, 10)
 }
 
-function Cartao({ titulo, valor, sub, destaque, alerta, onClick }: { titulo: string; valor: number; sub?: ReactNode; destaque?: boolean; alerta?: boolean; onClick?: () => void }) {
+function Linha({ rotulo, valor }: { rotulo: string; valor: number }) {
   return (
-    <div
-      onClick={onClick}
-      className={`${onClick ? 'cursor-pointer hover:ring-brand-300' : ''} rounded-xl p-3 ring-1 ${destaque ? 'bg-gradient-to-br from-brand-600 to-brand-500 text-white ring-brand-500' : alerta ? 'bg-rose-50 ring-rose-200' : 'bg-white ring-slate-200'}`}
-    >
-      <div className={`text-[0.6875rem] font-semibold tracking-wide uppercase ${destaque ? 'text-white/80' : alerta ? 'text-rose-500' : 'text-slate-400'}`}>{titulo}</div>
-      <div className={`mt-1 text-lg font-extrabold tabular-nums ${destaque ? '' : alerta ? 'text-rose-700' : 'text-slate-900'}`}>{fmtMoeda(valor)}</div>
-      {sub && <div className={`mt-0.5 truncate text-xs ${destaque ? 'text-white/70' : alerta ? 'text-rose-600' : 'text-slate-500'}`}>{sub}</div>}
+    <div className="flex justify-between gap-2">
+      <span className="text-slate-600">{rotulo}</span>
+      <span className="font-semibold text-slate-800 tabular-nums">{fmtMoeda(valor)}</span>
+    </div>
+  )
+}
+
+function Progresso({ rotulo, feito, total }: { rotulo: string; feito: number; total: number }) {
+  const pct = total ? Math.round((feito / total) * 100) : 100
+  return (
+    <div>
+      <div className="flex justify-between text-xs text-slate-600">
+        <span>{rotulo}</span>
+        <b>
+          {feito} de {total}
+        </b>
+      </div>
+      <div className="mt-1 h-2 overflow-hidden rounded-full bg-white ring-1 ring-black/5">
+        <div className={`h-full rounded-full ${pct === 100 ? 'bg-emerald-500' : 'bg-amber-500'}`} style={{ width: `${pct}%` }} />
+      </div>
     </div>
   )
 }

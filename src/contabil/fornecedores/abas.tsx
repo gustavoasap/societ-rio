@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, Link2, MessageSquareText, Plus, Search, Sparkles, Tag, Trash2, Unlink, X } from 'lucide-react'
 import { Modal } from '../../components/ui'
 import { lerNumeroBR } from '../../lib/format'
@@ -12,6 +12,10 @@ import {
   desvincular,
   diasEntre,
   juntarTitulos,
+  livre,
+  partesPorTitulo,
+  ratear,
+  tirarDoRateio,
   mesmoFornecedor,
   nfNum,
   novoId,
@@ -28,6 +32,7 @@ import {
   type Lanc,
   type Periodo,
   type Resumo,
+  type ResumoConciliacao,
   type SituacaoTitulo,
   type Sugestao,
   type TipoAjuste,
@@ -58,79 +63,298 @@ function CampoBusca({ value, onChange, placeholder = 'Buscar fornecedor, NF, his
   )
 }
 
-const STATUS: Record<SituacaoTitulo['status'], { nome: string; cor: string }> = {
-  aberto: { nome: 'Em aberto', cor: 'bg-amber-50 text-amber-700 ring-amber-200' },
-  parcial: { nome: 'Parcial', cor: 'bg-sky-50 text-sky-700 ring-sky-200' },
-  quitado: { nome: 'Quitada', cor: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
-  pago_maior: { nome: 'Pago a maior', cor: 'bg-rose-50 text-rose-700 ring-rose-200' },
+const STATUS: Record<SituacaoTitulo['status'], { nome: string; cor: string; barra: string }> = {
+  aberto: { nome: 'Sem pagamento', cor: 'bg-amber-50 text-amber-700 ring-amber-200', barra: 'border-l-amber-400' },
+  parcial: { nome: 'Pago em parte', cor: 'bg-sky-50 text-sky-700 ring-sky-200', barra: 'border-l-sky-400' },
+  quitado: { nome: 'Conciliada', cor: 'bg-emerald-50 text-emerald-700 ring-emerald-200', barra: 'border-l-emerald-500' },
+  pago_maior: { nome: 'Pago a maior', cor: 'bg-rose-50 text-rose-700 ring-rose-200', barra: 'border-l-rose-500' },
 }
 
 function Selo({ status }: { status: SituacaoTitulo['status'] }) {
   return <span className={`rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold whitespace-nowrap ring-1 ring-inset ${STATUS[status].cor}`}>{STATUS[status].nome}</span>
 }
 
-// ================================================================ NOTAS
+const refNota = (s: SituacaoTitulo) => (s.t.id === SALDO_ANTERIOR ? 'Saldo anterior (não detalhado)' : `${s.t.forn || 'Sem fornecedor'}${s.t.nf ? ` · NF ${s.t.nf}` : ''}`)
 
-export type FiltroNotas = 'aberto' | 'todas' | 'periodo' | 'quitadas' | 'pago_maior' | 'antigos' | 'duplicidade' | 'sem_forn' | 'com_obs'
+/** Como a nota foi conciliada (à vista, parcelas, ajuste...). */
+function comoFoi(s: SituacaoTitulo) {
+  const rateio = s.pagamentos.some((p) => p.parteDe) ? ' (pagamento rateado)' : ''
+  const aj = s.t.ajustes.map((a) => TIPOS_AJUSTE[a.tipo].nome)
+  const pg = s.pagamentos.length
+  const partes: string[] = []
+  if (pg === 1) partes.push(`Pago à vista em ${br(s.pagamentos[0].data)}${rateio}`)
+  else if (pg > 1) partes.push(`${pg} parcelas, última em ${br(s.pagamentos[pg - 1].data)}${rateio}`)
+  if (aj.length) partes.push(aj.join(', '))
+  return partes.join(' + ') || 'Sem movimento'
+}
 
-const FILTROS_NOTAS: [FiltroNotas, string][] = [
-  ['aberto', 'Em aberto no fim do período'],
-  ['periodo', 'Registradas no período'],
-  ['todas', 'Todas até o fim do período'],
-  ['quitadas', 'Quitadas'],
+/** Por que a nota não está conciliada. */
+function motivo(s: SituacaoTitulo) {
+  if (s.t.id === SALDO_ANTERIOR) return s.pago ? `Saldo anterior: pagos ${fmtMoeda(s.pago)}` : 'Saldo anterior a detalhar'
+  if (s.status === 'pago_maior') return `Pago ${fmtMoeda(-s.aberto)} a mais que a nota`
+  if (s.status === 'parcial') return `Pago ${fmtMoeda(s.pago)} de ${fmtMoeda(s.valor)}${s.t.qtdParcelas ? ` (${s.pagamentos.length}/${s.t.qtdParcelas} parcelas)` : ''}`
+  return 'Nenhum pagamento vinculado'
+}
+
+// ================================================================ RESUMO DO PERÍODO
+
+export function AbaResumo({
+  rc,
+  res,
+  per,
+  onAba,
+  onAuto,
+  fortes,
+}: {
+  rc: ResumoConciliacao
+  res: Resumo
+  per: Periodo
+  onAba: (a: 'abertas' | 'conciliadas' | 'pagamentos' | 'ajustes') => void
+  onAuto: () => void
+  fortes: number
+}) {
+  const totConc = r2(rc.conciliadas.reduce((t, s) => t + s.valor, 0))
+  const totAberto = r2(rc.naoConciliadas.reduce((t, s) => t + s.aberto, 0))
+  const MAX = 8
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-700">
+        <b className="text-slate-800">Como conciliar:</b>
+        <span>
+          <b className="text-brand-700">1.</b> {fortes ? (
+            <button className="font-semibold text-brand-700 hover:underline" onClick={onAuto}>
+              Conciliar automaticamente ({fortes})
+            </button>
+          ) : (
+            'Conciliação automática feita'
+          )}
+        </span>
+        <span>
+          <b className="text-brand-700">2.</b> Em <b>Não conciliadas</b>, abra a nota e adicione o(s) pagamento(s)
+        </span>
+        <span>
+          <b className="text-brand-700">3.</b> Em <b>Pagamentos sem nota</b>, vincule a uma ou mais notas, ou classifique
+        </span>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Painel
+          cor="emerald"
+          titulo="Conciliadas no período"
+          sub={`${rc.conciliadas.length} nota(s) · ${fmtMoeda(totConc)}`}
+          vazio="Nenhuma nota conciliada no período ainda."
+          mais={rc.conciliadas.length > MAX ? () => onAba('conciliadas') : undefined}
+        >
+          {rc.conciliadas.slice(0, MAX).map((s) => (
+            <LinhaPainel key={s.t.id} data={s.t.data} titulo={refNota(s)} detalhe={comoFoi(s)} valor={s.valor} />
+          ))}
+        </Painel>
+        <Painel
+          cor="amber"
+          titulo="Não conciliadas (em aberto no fim do período)"
+          sub={`${rc.naoConciliadas.length} nota(s) · saldo ${fmtMoeda(totAberto)}`}
+          vazio="Todas as notas estão conciliadas."
+          mais={rc.naoConciliadas.length ? () => onAba('abertas') : undefined}
+          maisTexto="Abrir para conciliar →"
+        >
+          {rc.naoConciliadas.slice(0, MAX).map((s) => (
+            <LinhaPainel key={s.t.id} data={s.t.data} titulo={refNota(s)} detalhe={motivo(s)} valor={s.aberto} alerta={s.status === 'pago_maior'} />
+          ))}
+        </Painel>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Painel
+          cor="rose"
+          titulo="Pagamentos do período sem nota"
+          sub={`${rc.pagamentosPeriodo.semNota.length} de ${rc.pagamentosPeriodo.total} pagamento(s) · ${fmtMoeda(rc.pagamentosPeriodo.valorSemNota)}`}
+          vazio="Todos os pagamentos do período têm nota ou classificação."
+          mais={rc.pagamentosPeriodo.semNota.length ? () => onAba('pagamentos') : undefined}
+          maisTexto="Vincular ou classificar →"
+        >
+          {rc.pagamentosPeriodo.semNota.slice(0, MAX).map((l) => (
+            <LinhaPainel key={l.id} data={l.data} titulo={l.hist} detalhe={l.forn || ''} valor={l.d} />
+          ))}
+        </Painel>
+        <Painel
+          cor="violet"
+          titulo="Ajustes a lançar no período"
+          sub={`${res.ajustesPeriodo.length} ajuste(s) · efeito ${fmtMoeda(r2(res.ajustesPeriodo.reduce((t, a) => t + a.efeito * a.valor, 0)))}`}
+          vazio="Nenhum ajuste no período."
+          mais={res.ajustesPeriodo.length ? () => onAba('ajustes') : undefined}
+          maisTexto="Ver lançamentos →"
+        >
+          {res.ajustesPeriodo.slice(0, MAX).map((a) => (
+            <LinhaPainel key={a.id} data={a.data} titulo={a.descricao} detalhe={`D ${a.debito} · C ${a.credito}${a.obs ? ` — ${a.obs}` : ''}`} valor={a.valor} />
+          ))}
+        </Painel>
+      </div>
+      <p className="text-xs text-slate-400">
+        {per.rotulo}: "conciliadas no período" são as notas pagas (ou baixadas) que tiveram lançamento, pagamento ou ajuste no período. "Não conciliadas" é tudo o que está em aberto em {br(per.fim)} —
+        inclusive notas de meses anteriores.
+      </p>
+    </div>
+  )
+}
+
+const CORES_PAINEL = {
+  emerald: { borda: 'border-t-emerald-500', icone: 'bg-emerald-500', titulo: 'text-emerald-800' },
+  amber: { borda: 'border-t-amber-500', icone: 'bg-amber-500', titulo: 'text-amber-800' },
+  rose: { borda: 'border-t-rose-500', icone: 'bg-rose-500', titulo: 'text-rose-800' },
+  violet: { borda: 'border-t-violet-500', icone: 'bg-violet-500', titulo: 'text-violet-800' },
+}
+
+function Painel({
+  cor,
+  titulo,
+  sub,
+  vazio,
+  mais,
+  maisTexto = 'Ver todas →',
+  children,
+}: {
+  cor: keyof typeof CORES_PAINEL
+  titulo: string
+  sub: string
+  vazio: string
+  mais?: () => void
+  maisTexto?: string
+  children: ReactNode
+}) {
+  const c = CORES_PAINEL[cor]
+  const itens = Array.isArray(children) ? children.length : children ? 1 : 0
+  return (
+    <div className={`rounded-xl border border-t-4 border-slate-200 bg-white ${c.borda}`}>
+      <div className="flex items-start gap-2 px-4 pt-3 pb-2">
+        <span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${c.icone}`} />
+        <div className="min-w-0 flex-1">
+          <div className={`text-sm font-bold ${c.titulo}`}>{titulo}</div>
+          <div className="text-xs text-slate-500">{sub}</div>
+        </div>
+        {mais && (
+          <button className="shrink-0 text-xs font-semibold text-brand-700 hover:underline" onClick={mais}>
+            {maisTexto}
+          </button>
+        )}
+      </div>
+      <div className="divide-y divide-slate-100 px-4 pb-2">{itens ? children : <p className="py-3 text-sm text-slate-400">{vazio}</p>}</div>
+    </div>
+  )
+}
+
+function LinhaPainel({ data, titulo, detalhe, valor, alerta }: { data: string; titulo: string; detalhe: string; valor: number; alerta?: boolean }) {
+  return (
+    <div className="flex items-start gap-3 py-1.5 text-sm">
+      <span className="w-20 shrink-0 text-xs text-slate-400 tabular-nums">{br(data)}</span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-medium text-slate-800" title={titulo}>
+          {titulo}
+        </div>
+        {detalhe && (
+          <div className="truncate text-xs text-slate-500" title={detalhe}>
+            {detalhe}
+          </div>
+        )}
+      </div>
+      <span className={`shrink-0 font-semibold tabular-nums ${alerta ? 'text-rose-600' : 'text-slate-800'}`}>{fmtMoeda(valor)}</span>
+    </div>
+  )
+}
+
+// ================================================================ NOTAS (não conciliadas / conciliadas)
+
+export type FiltroNotas = 'aberto' | 'periodo' | 'pago_maior' | 'antigos' | 'duplicidade' | 'sem_forn' | 'com_obs' | 'sem_pagamento' | 'parcial'
+
+const FILTROS_ABERTAS: [FiltroNotas, string][] = [
+  ['aberto', 'Todas as não conciliadas'],
+  ['periodo', 'Lançadas no período'],
+  ['sem_pagamento', 'Sem nenhum pagamento'],
+  ['parcial', 'Pagas em parte (parcelas faltando)'],
   ['pago_maior', 'Pago a maior'],
   ['antigos', 'Em aberto há mais de 90 dias'],
-  ['duplicidade', 'Creditadas mais de uma vez'],
+  ['duplicidade', 'Lançadas mais de uma vez'],
   ['sem_forn', 'Sem fornecedor'],
   ['com_obs', 'Com anotação ou ajuste'],
 ]
 
-export function AbaNotas({ dados, sits, per, filtro, onFiltro, mudar }: { dados: Dados; sits: SituacaoTitulo[]; per: Periodo; filtro: FiltroNotas; onFiltro: (f: FiltroNotas) => void; mudar: Mudar }) {
+export function AbaNotas({
+  modo,
+  dados,
+  sits,
+  rc,
+  per,
+  filtro,
+  onFiltro,
+  mudar,
+}: {
+  modo: 'abertas' | 'conciliadas'
+  dados: Dados
+  sits: SituacaoTitulo[]
+  rc: ResumoConciliacao
+  per: Periodo
+  filtro: FiltroNotas
+  onFiltro: (f: FiltroNotas) => void
+  mudar: Mudar
+}) {
   const [busca, setBusca] = useState('')
   const [aberto, setAberto] = useState<string | null>(null)
+  const [todasConc, setTodasConc] = useState(false)
   const lista = useMemo(() => {
-    const f = sits.filter((s) => {
-      if (!s.existe && !s.pago) return false
-      switch (filtro) {
-        case 'aberto':
-          return !zero(s.aberto)
-        case 'periodo':
-          return s.t.data >= per.ini && s.t.data <= per.fim
-        case 'quitadas':
-          return s.status === 'quitado'
-        case 'pago_maior':
-          return s.status === 'pago_maior'
-        case 'antigos':
-          return s.aberto > 0.005 && s.t.id !== SALDO_ANTERIOR && diasEntre(s.t.data, per.fim) > 90
-        case 'duplicidade':
-          return s.creditos.length >= 2
-        case 'sem_forn':
-          return !s.t.forn
-        case 'com_obs':
-          return !!s.t.obs || s.t.ajustes.length > 0
-        default:
-          return true
-      }
-    })
+    let f: SituacaoTitulo[]
+    if (modo === 'conciliadas') f = todasConc ? sits.filter((s) => (s.existe || s.pago) && s.status === 'quitado') : rc.conciliadas
+    else
+      f = rc.naoConciliadas.filter((s) => {
+        switch (filtro) {
+          case 'periodo':
+            return s.t.data >= per.ini && s.t.data <= per.fim
+          case 'sem_pagamento':
+            return s.status === 'aberto'
+          case 'parcial':
+            return s.status === 'parcial'
+          case 'pago_maior':
+            return s.status === 'pago_maior'
+          case 'antigos':
+            return s.aberto > 0.005 && s.t.id !== SALDO_ANTERIOR && diasEntre(s.t.data, per.fim) > 90
+          case 'duplicidade':
+            return s.creditos.length >= 2
+          case 'sem_forn':
+            return !s.t.forn
+          case 'com_obs':
+            return !!s.t.obs || s.t.ajustes.length > 0
+          default:
+            return true
+        }
+      })
     return f
       .filter((s) => casa(busca, s.t.forn, s.t.nf, s.valor.toFixed(2), s.aberto.toFixed(2), s.t.obs, ...s.creditos.map((c) => c.hist)))
       .sort((a, b) => (a.t.id === SALDO_ANTERIOR ? -1 : b.t.id === SALDO_ANTERIOR ? 1 : a.t.data.localeCompare(b.t.data) || a.t.forn.localeCompare(b.t.forn)))
-  }, [sits, filtro, busca, per])
+  }, [modo, sits, rc, filtro, busca, per, todasConc])
   const tot = lista.reduce((a, s) => ({ valor: a.valor + s.valor, pago: a.pago + s.pago, aj: a.aj + s.ajustes, ab: a.ab + s.aberto }), { valor: 0, pago: 0, aj: 0, ab: 0 })
 
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <select className="input w-auto cursor-pointer py-1.5" value={filtro} onChange={(e) => onFiltro(e.target.value as FiltroNotas)}>
-          {FILTROS_NOTAS.map(([k, t]) => (
-            <option key={k} value={k}>
-              {t}
-            </option>
-          ))}
-        </select>
+        {modo === 'abertas' ? (
+          <select className="input w-auto cursor-pointer py-1.5" value={FILTROS_ABERTAS.some(([k]) => k === filtro) ? filtro : 'aberto'} onChange={(e) => onFiltro(e.target.value as FiltroNotas)}>
+            {FILTROS_ABERTAS.map(([k, t]) => (
+              <option key={k} value={k}>
+                {t}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <div className="flex rounded-lg bg-slate-100 p-0.5">
+            <button className={`cursor-pointer rounded-md px-3 py-1 text-xs font-semibold ${!todasConc ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-500'}`} onClick={() => setTodasConc(false)}>
+              Conciliadas no período
+            </button>
+            <button className={`cursor-pointer rounded-md px-3 py-1 text-xs font-semibold ${todasConc ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-500'}`} onClick={() => setTodasConc(true)}>
+              Todas até {br(per.fim)}
+            </button>
+          </div>
+        )}
         <CampoBusca value={busca} onChange={setBusca} />
         <span className="text-xs text-slate-400">
-          Situação em {br(per.fim)} · {lista.length} nota(s). Clique na nota para vincular parcelas, registrar ajustes e anotações.
+          {lista.length} nota(s) · {modo === 'abertas' ? 'clique na nota para adicionar pagamento(s), parcelas, ajustes ou anotações' : 'clique para ver como foi paga ou desfazer'}
         </span>
       </div>
       <div className="overflow-x-auto">
@@ -141,11 +365,11 @@ export function AbaNotas({ dados, sits, per, filtro, onFiltro, mudar }: { dados:
               <th className={th}>Data</th>
               <th className={th}>Fornecedor</th>
               <th className={th}>NF</th>
-              <th className={th}>Forma</th>
+              <th className={th}>{modo === 'conciliadas' ? 'Como foi conciliada' : 'O que falta'}</th>
               <th className={`${th} text-right`}>Valor</th>
               <th className={`${th} text-right`}>Pago</th>
               <th className={`${th} text-right`}>Ajustes</th>
-              <th className={`${th} text-right`}>Em aberto</th>
+              <th className={`${th} text-right`}>Saldo</th>
               <th className={th}>Situação</th>
             </tr>
           </thead>
@@ -155,7 +379,7 @@ export function AbaNotas({ dados, sits, per, filtro, onFiltro, mudar }: { dados:
               return (
                 <Fragment key={s.t.id}>
                   <tr className={`cursor-pointer border-b border-slate-100 hover:bg-slate-50 ${ab ? 'bg-brand-50/40' : ''}`} onClick={() => setAberto(ab ? null : s.t.id)}>
-                    <td className="pl-1 text-slate-400">{ab ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</td>
+                    <td className={`border-l-4 pl-1 text-slate-400 ${STATUS[s.status].barra}`}>{ab ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</td>
                     <td className={`${td} whitespace-nowrap`}>{br(s.t.data)}</td>
                     <td className={td}>
                       <span className="font-medium text-slate-800">{s.t.forn || <i className="text-slate-400">sem fornecedor</i>}</span>
@@ -174,9 +398,7 @@ export function AbaNotas({ dados, sits, per, filtro, onFiltro, mudar }: { dados:
                       ))}
                     </td>
                     <td className={td}>{s.t.nf}</td>
-                    <td className={`${td} whitespace-nowrap text-xs`}>
-                      {s.t.id === SALDO_ANTERIOR ? `${s.pagamentos.length} pagamento(s)` : s.t.forma === 'avista' ? 'À vista' : `Parcelado ${s.pagamentos.length}${s.t.qtdParcelas ? `/${s.t.qtdParcelas}` : ''}`}
-                    </td>
+                    <td className={`${td} text-xs text-slate-600`}>{modo === 'conciliadas' ? comoFoi(s) : motivo(s)}</td>
                     <td className={num}>{fmtMoeda(s.valor)}</td>
                     <td className={num}>{s.pago ? fmtMoeda(s.pago) : '—'}</td>
                     <td className={num}>{s.ajustes ? fmtMoeda(s.ajustes) : '—'}</td>
@@ -239,7 +461,7 @@ function DetalheTitulo({ dados, s, per, mudar }: { dados: Dados; s: SituacaoTitu
   const [vinculando, setVinculando] = useState(false)
   const [ajuste, setAjuste] = useState<Ajuste | 'novo' | null>(null)
   const [juntando, setJuntando] = useState(false)
-  const todos = dados.lancs.filter((l) => l.tit === t.id).sort((a, b) => a.data.localeCompare(b.data))
+  const todos = partesPorTitulo(dados).get(t.id) ?? []
   const pagamentos = todos.filter((l) => l.d > 0)
   const creditos = todos.filter((l) => l.c > 0)
   const qtd = t.qtdParcelas ?? 0
@@ -334,9 +556,9 @@ function DetalheTitulo({ dados, s, per, mudar }: { dados: Dados; s: SituacaoTitu
 
         <div>
           <div className="mb-1 flex items-center gap-2 text-xs font-bold text-slate-600 uppercase">
-            {t.forma === 'parcelado' ? 'Parcelas pagas' : 'Pagamento'}
-            <button className="btn-secondary btn-sm ml-auto normal-case" onClick={() => setVinculando(true)}>
-              <Link2 className="h-3.5 w-3.5" /> {t.forma === 'parcelado' ? 'Colocar parcela' : 'Vincular pagamento'}
+            {t.forma === 'parcelado' ? 'Parcelas pagas' : 'Pagamento(s)'}
+            <button className="btn-primary btn-sm ml-auto normal-case" onClick={() => setVinculando(true)}>
+              <Plus className="h-3.5 w-3.5" /> Adicionar pagamento(s)
             </button>
           </div>
           {pagamentos.map((l, i) => (
@@ -345,9 +567,10 @@ function DetalheTitulo({ dados, s, per, mudar }: { dados: Dados; s: SituacaoTitu
               <span className="w-20 shrink-0 text-slate-500">{br(l.data)}</span>
               <span className="flex-1 truncate" title={l.hist}>
                 {l.hist}
+                {l.parteDe && <span className="ml-1 rounded bg-violet-50 px-1 text-[0.625rem] font-semibold text-violet-700">parte de um pagamento de {fmtMoeda(l.parteDe)}</span>}
               </span>
               <span className="tabular-nums">{fmtMoeda(l.d)}</span>
-              <button className="icon-btn h-6 w-6" title="Desvincular" onClick={() => mudar((d) => desvincular(d, l.id))}>
+              <button className="icon-btn h-6 w-6" title="Desvincular" onClick={() => mudar((d) => (l.parteDe ? tirarDoRateio(d, l.id, t.id) : desvincular(d, l.id)))}>
                 <Unlink className="h-3.5 w-3.5" />
               </button>
             </div>
@@ -360,7 +583,7 @@ function DetalheTitulo({ dados, s, per, mudar }: { dados: Dados; s: SituacaoTitu
               <span className="w-6" />
             </div>
           ))}
-          {!pagamentos.length && !restantes && <p className="py-1 text-xs text-slate-400">Nenhum pagamento vinculado.</p>}
+          {!pagamentos.length && !restantes && <p className="py-1 text-xs text-slate-400">Nenhum pagamento vinculado. Você pode adicionar vários pagamentos — cada um vira uma parcela.</p>}
           {pagamentos.some((l) => l.data > per.fim) && <p className="mt-1 text-[0.6875rem] text-slate-400">Em cinza: pagamentos depois do fim do período (não entram no saldo de {br(per.fim)}).</p>}
         </div>
       </div>
@@ -428,7 +651,11 @@ function DetalheTitulo({ dados, s, per, mudar }: { dados: Dados; s: SituacaoTitu
                 className="btn-danger btn-sm"
                 onClick={() => {
                   if (!confirm('Excluir esta nota? Os pagamentos vinculados voltam para "sem nota".')) return
-                  mudar((d) => ({ ...d, lancs: d.lancs.map((l) => (l.tit === t.id ? { ...l, tit: undefined } : l)), titulos: d.titulos.filter((x) => x.id !== t.id) }))
+                  mudar((d) => {
+                    let n = d
+                    for (const l of d.lancs) if (l.rateio?.some((r) => r.tit === t.id)) n = tirarDoRateio(n, l.id, t.id)
+                    return { ...n, lancs: n.lancs.map((l) => (l.tit === t.id ? { ...l, tit: undefined } : l)), titulos: n.titulos.filter((x) => x.id !== t.id) }
+                  })
                 }}
               >
                 <Trash2 className="h-3.5 w-3.5" /> Excluir nota
@@ -513,7 +740,7 @@ function ModalVincularPagamento({ dados, s, onClose, onVincular }: { dados: Dado
   const [marcados, setMarcados] = useState<string[]>([])
   const atual = situacoes(dados).find((x) => x.t.id === s.t.id) ?? s
   const lista = dados.lancs
-    .filter((l) => l.d > 0 && !l.tit && !l.ajuste)
+    .filter(livre)
     .map((l) => ({ l, ...pontuar(l, atual) }))
     .filter((x) => casa(busca, x.l.hist, x.l.forn, x.l.nf, x.l.d.toFixed(2), br(x.l.data)))
     .filter((x) => todos || busca || x.p > 0)
@@ -521,7 +748,7 @@ function ModalVincularPagamento({ dados, s, onClose, onVincular }: { dados: Dado
   const soma = r2(dados.lancs.filter((l) => marcados.includes(l.id)).reduce((t, l) => t + l.d, 0))
   return (
     <Modal
-      title={atual.t.forma === 'parcelado' ? 'Colocar parcela' : 'Vincular pagamento'}
+      title="Adicionar pagamento(s) à nota"
       subtitulo={`${atual.t.nf ? `NF ${atual.t.nf} — ` : ''}${atual.t.forn} · valor ${fmtMoeda(atual.valor)} · em aberto ${fmtMoeda(atual.aberto)}`}
       onClose={onClose}
       largura="max-w-4xl"
@@ -816,9 +1043,9 @@ export function AbaPagamentos({
   const lista = dados.lancs
     .filter((l) => l.d > 0)
     .filter((l) => {
-      if (filtro === 'pendentes') return !l.tit && !l.ajuste && l.data <= per.fim
+      if (filtro === 'pendentes') return livre(l) && l.data <= per.fim
       if (filtro === 'periodo') return l.data >= per.ini && l.data <= per.fim
-      if (filtro === 'vinculados') return !!l.tit && l.data >= per.ini && l.data <= per.fim
+      if (filtro === 'vinculados') return (!!l.tit || !!l.rateio?.length) && l.data >= per.ini && l.data <= per.fim
       if (filtro === 'classificados') return !!l.ajuste && l.data <= per.fim
       return l.data <= per.fim
     })
@@ -865,7 +1092,7 @@ export function AbaPagamentos({
           <tbody>
             {lista.map((l) => {
               const t = l.tit ? titPorId.get(l.tit) : undefined
-              const sug = !l.tit && !l.ajuste ? sugPorLanc.get(l.id) : undefined
+              const sug = livre(l) ? sugPorLanc.get(l.id) : undefined
               const ts = sug ? titPorId.get(sug.tit) : undefined
               return (
                 <Fragment key={l.id}>
@@ -887,6 +1114,14 @@ export function AbaPagamentos({
                           {t.t.forma === 'parcelado' && <span className="text-slate-500"> · parcela {t.pagamentos.findIndex((p) => p.id === l.id) + 1}</span>}
                         </span>
                       )}
+                      {l.rateio?.map((r) => {
+                        const rt = titPorId.get(r.tit)
+                        return (
+                          <div key={r.tit} className="text-xs">
+                            <span className="font-semibold text-emerald-700">{rt ? refNota(rt) : 'nota excluída'}</span> <span className="text-slate-500">· {fmtMoeda(r.valor)}</span>
+                          </div>
+                        )
+                      })}
                       {l.ajuste && (
                         <span className="text-xs font-semibold text-violet-700">
                           <Tag className="mr-1 inline h-3 w-3" />
@@ -908,23 +1143,23 @@ export function AbaPagamentos({
                           </button>
                         </div>
                       )}
-                      {!t && !l.ajuste && !sug && <span className="text-xs font-semibold text-rose-600">Sem nota</span>}
+                      {livre(l) && !sug && <span className="text-xs font-semibold text-rose-600">Sem nota</span>}
                     </td>
                     <td className={`${td} text-right whitespace-nowrap`}>
-                      {!l.tit && !l.ajuste && (
+                      {livre(l) && (
                         <>
-                          <button className="btn-ghost btn-sm" onClick={() => setVincular(l)} title="Vincular a uma nota">
-                            <Link2 className="h-3.5 w-3.5" /> Nota
+                          <button className="btn-ghost btn-sm" onClick={() => setVincular(l)} title="Vincular a uma ou mais notas">
+                            <Link2 className="h-3.5 w-3.5" /> Nota(s)
                           </button>
                           <button className="btn-ghost btn-sm" onClick={() => setClassificar(l)} title="Adiantamento, juros, outra natureza...">
                             <Tag className="h-3.5 w-3.5" /> Classificar
                           </button>
                         </>
                       )}
-                      {(l.tit || l.ajuste) && (
+                      {!livre(l) && (
                         <button
                           className="btn-ghost btn-sm"
-                          onClick={() => mudar((d) => (l.tit ? desvincular(d, l.id) : { ...d, lancs: d.lancs.map((x) => (x.id === l.id ? { ...x, ajuste: undefined } : x)) }))}
+                          onClick={() => mudar((d) => (l.tit || l.rateio ? desvincular(d, l.id) : { ...d, lancs: d.lancs.map((x) => (x.id === l.id ? { ...x, ajuste: undefined } : x)) }))}
                         >
                           <Unlink className="h-3.5 w-3.5" /> Desfazer
                         </button>
@@ -970,8 +1205,8 @@ export function AbaPagamentos({
           dados={dados}
           lanc={vincular_}
           onClose={() => setVincular(null)}
-          onVincular={(tit) => {
-            mudar((d) => vincular(d, vincular_.id, tit))
+          onVincular={(partes) => {
+            mudar((d) => ratear(d, vincular_.id, partes))
             setVincular(null)
           }}
         />
@@ -996,40 +1231,118 @@ export function AbaPagamentos({
   )
 }
 
-function ModalVincularNota({ dados, lanc, onClose, onVincular }: { dados: Dados; lanc: Lanc; onClose: () => void; onVincular: (tit: string) => void }) {
+function ModalVincularNota({ dados, lanc, onClose, onVincular }: { dados: Dados; lanc: Lanc; onClose: () => void; onVincular: (partes: { tit: string; valor: number }[]) => void }) {
   const [busca, setBusca] = useState('')
   const [quitadas, setQuitadas] = useState(false)
-  const lista = situacoes(dados)
-    .filter((s) => s.existe && (quitadas || s.aberto > 0.005))
+  // notas marcadas, na ordem em que foram marcadas, com o valor de cada uma
+  const [marcadas, setMarcadas] = useState<{ tit: string; valor: string }[]>([])
+  const sits = useMemo(() => situacoes(dados), [dados])
+  const porId = new Map(sits.map((s) => [s.t.id, s]))
+  const lista = sits
+    .filter((s) => s.existe && (quitadas || s.aberto > 0.005 || marcadas.some((m) => m.tit === s.t.id)))
     .map((s) => ({ s, ...pontuar(lanc, s) }))
     .filter((x) => casa(busca, x.s.t.forn, x.s.t.nf, x.s.valor.toFixed(2), x.s.aberto.toFixed(2)))
     .sort((a, b) => b.p - a.p || a.s.t.data.localeCompare(b.s.t.data))
     .slice(0, 200)
+  const valores = marcadas.map((m) => lerNumeroBR(m.valor) ?? 0)
+  const soma = r2(valores.reduce((t, v) => t + v, 0))
+  const falta = r2(lanc.d - soma)
+  const fmtV = (v: number) => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+  function marcar(id: string) {
+    setMarcadas((ms) => {
+      if (ms.some((m) => m.tit === id)) return ms.filter((m) => m.tit !== id)
+      const usado = r2(ms.reduce((t, m) => t + (lerNumeroBR(m.valor) ?? 0), 0))
+      const resto = r2(lanc.d - usado)
+      const aberto = porId.get(id)?.aberto ?? 0
+      // sugere o saldo da nota, limitado ao que sobra do pagamento
+      const v = resto > 0 ? Math.min(resto, aberto > 0 ? aberto : resto) : 0
+      return [...ms, { tit: id, valor: fmtV(v) }]
+    })
+  }
+
   return (
-    <Modal title="Vincular pagamento a uma nota" subtitulo={`${br(lanc.data)} · ${lanc.hist} · ${fmtMoeda(lanc.d)}`} onClose={onClose} largura="max-w-4xl">
+    <Modal
+      title="Vincular pagamento a nota(s)"
+      subtitulo={`${br(lanc.data)} · ${lanc.hist} · ${fmtMoeda(lanc.d)} — marque uma ou mais notas (ex.: um boleto que pagou várias notas)`}
+      onClose={onClose}
+      largura="max-w-5xl"
+      footer={
+        <>
+          <span className={`mr-auto self-center text-sm ${zero(falta) ? 'text-emerald-700' : 'text-rose-600'}`}>
+            {marcadas.length} nota(s) · distribuído <b>{fmtMoeda(soma)}</b> de {fmtMoeda(lanc.d)}
+            {!zero(falta) && marcadas.length > 0 && <> · {falta > 0 ? `faltam ${fmtMoeda(falta)}` : `passou ${fmtMoeda(-falta)}`}</>}
+          </span>
+          <button className="btn-secondary" onClick={onClose}>
+            Cancelar
+          </button>
+          <button
+            className="btn-primary"
+            disabled={!marcadas.length || !zero(falta) || valores.some((v) => v <= 0)}
+            onClick={() => onVincular(marcadas.map((m, i) => ({ tit: m.tit, valor: valores[i] })))}
+          >
+            <Link2 className="h-4 w-4" /> Vincular
+          </button>
+        </>
+      }
+    >
       <div className="flex flex-wrap items-center gap-3">
         <CampoBusca value={busca} onChange={setBusca} placeholder="Buscar nota por fornecedor, NF ou valor" />
         <label className="flex items-center gap-1.5 text-xs text-slate-600">
-          <input type="checkbox" checked={quitadas} onChange={(e) => setQuitadas(e.target.checked)} /> Incluir notas quitadas
+          <input type="checkbox" checked={quitadas} onChange={(e) => setQuitadas(e.target.checked)} /> Incluir notas já conciliadas
         </label>
       </div>
-      <div className="max-h-[55vh] overflow-y-auto rounded-xl bg-white ring-1 ring-slate-200">
+      {marcadas.length > 0 && (
+        <div className="rounded-xl bg-white p-3 ring-1 ring-brand-200">
+          <div className="mb-1 text-xs font-bold text-slate-600 uppercase">Quanto deste pagamento vai para cada nota</div>
+          {marcadas.map((m, i) => {
+            const st = porId.get(m.tit)
+            return (
+              <div key={m.tit} className="flex items-center gap-2 border-b border-slate-100 py-1 text-sm">
+                <span className="flex-1 truncate">{st ? refNota(st) : ''}</span>
+                <span className="text-xs text-slate-500">saldo {fmtMoeda(st?.aberto ?? 0)}</span>
+                <input
+                  className="input w-32 py-1 text-right"
+                  value={m.valor}
+                  onChange={(e) => setMarcadas((ms) => ms.map((x, k) => (k === i ? { ...x, valor: e.target.value } : x)))}
+                />
+                <button className="icon-btn h-7 w-7" onClick={() => marcar(m.tit)} title="Tirar">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )
+          })}
+          {!zero(falta) && falta > 0 && (
+            <button
+              className="mt-1 text-xs font-semibold text-brand-700 hover:underline"
+              onClick={() => setMarcadas((ms) => ms.map((x, k) => (k === ms.length - 1 ? { ...x, valor: fmtV(r2((lerNumeroBR(x.valor) ?? 0) + falta)) } : x)))}
+            >
+              Colocar a diferença ({fmtMoeda(falta)}) na última nota
+            </button>
+          )}
+        </div>
+      )}
+      <div className="max-h-[45vh] overflow-y-auto rounded-xl bg-white ring-1 ring-slate-200">
         <table className="w-full text-sm">
           <thead className="sticky top-0 border-b border-slate-200 bg-white">
             <tr>
+              <th className="w-8" />
               <th className={th}>Data</th>
               <th className={th}>Fornecedor</th>
               <th className={th}>NF</th>
               <th className={`${th} text-right`}>Valor</th>
-              <th className={`${th} text-right`}>Em aberto</th>
+              <th className={`${th} text-right`}>Saldo</th>
               <th className={th}>Por quê</th>
             </tr>
           </thead>
           <tbody>
             {lista.map(({ s, motivos }) => (
-              <tr key={s.t.id} className="cursor-pointer border-b border-slate-100 hover:bg-brand-50" onClick={() => onVincular(s.t.id)}>
+              <tr key={s.t.id} className={`cursor-pointer border-b border-slate-100 hover:bg-brand-50 ${marcadas.some((m) => m.tit === s.t.id) ? 'bg-brand-50' : ''}`} onClick={() => marcar(s.t.id)}>
+                <td className="pl-2">
+                  <input type="checkbox" readOnly checked={marcadas.some((m) => m.tit === s.t.id)} />
+                </td>
                 <td className={`${td} whitespace-nowrap`}>{br(s.t.data)}</td>
-                <td className={td}>{s.t.forn || <i className="text-slate-400">sem fornecedor</i>}</td>
+                <td className={td}>{s.t.id === SALDO_ANTERIOR ? 'Saldo anterior' : s.t.forn || <i className="text-slate-400">sem fornecedor</i>}</td>
                 <td className={td}>{s.t.nf}</td>
                 <td className={num}>{fmtMoeda(s.valor)}</td>
                 <td className={num}>{fmtMoeda(s.aberto)}</td>
