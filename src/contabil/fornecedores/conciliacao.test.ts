@@ -8,8 +8,11 @@ import {
   lerChavePeriodo,
   periodo,
   periodoDaData,
+  ratear,
   removerArquivo,
   resumir,
+  resumoConciliacao,
+  tirarDoRateio,
   situacoes,
   sugerirVinculos,
   vincular,
@@ -189,5 +192,36 @@ describe('conciliação', () => {
     expect(r.pendentes).toHaveLength(2) // os dois pagamentos da Beta e Alfa ainda não vinculados
     expect(r.ajustesAcum).toBe(200)
     expect(r.ajustesPeriodo[0]).toMatchObject({ debito: 'Adiantamento a fornecedores (ativo)', credito: 'Fornecedores a pagar' })
+  })
+})
+
+describe('um pagamento para várias notas (rateio) e resumo do período', () => {
+  it('rateia um pagamento entre duas notas e desfaz uma delas', () => {
+    let d = carregar()
+    const [alfa, beta] = situacoes(d).filter((s) => s.t.nf).map((s) => s.t.id)
+    const generico = d.lancs.find((l) => l.hist.startsWith('PAGAMENTO FORNECEDOR'))! // 200
+    d = ratear(d, generico.id, [
+      { tit: alfa, valor: 150 },
+      { tit: beta, valor: 50 },
+    ])
+    const sA = situacoes(d).find((s) => s.t.id === alfa)!
+    expect(sA.pago).toBe(150)
+    expect(sA.pagamentos[0].parteDe).toBe(200)
+    expect(situacoes(d).find((s) => s.t.id === beta)!.pago).toBe(50)
+    expect(resumir(d, '2026-01-01', '2026-01-31').pendentes.map((l) => l.id)).not.toContain(generico.id)
+    d = tirarDoRateio(d, generico.id, beta)
+    const l = d.lancs.find((x) => x.id === generico.id)!
+    expect(l.rateio).toBeUndefined()
+    expect(l.tit).toBe(alfa)
+  })
+
+  it('separa conciliadas e não conciliadas no período', () => {
+    let d = carregar()
+    for (const s of sugerirVinculos(d)) d = vincular(d, s.lanc, s.tit)
+    const r = resumoConciliacao(d, '2026-01-01', '2026-01-31')
+    expect(r.conciliadas.map((s) => s.t.nf)).toEqual(['1234'])
+    expect(r.naoConciliadas.map((s) => s.t.nf)).toEqual(['', '777']) // saldo anterior e Beta parcial
+    expect(r.notasPeriodo).toMatchObject({ total: 2, conciliadas: 1 })
+    expect(r.pagamentosPeriodo).toMatchObject({ total: 3, vinculados: 2, valorSemNota: 200 })
   })
 })
