@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, Link2, MessageSquareText, Pencil, Plus, Search, Sparkles, Tag, Trash2, Unlink, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, FileSpreadsheet, FileText, Link2, MessageSquareText, Pencil, Plus, Search, Sparkles, Tag, Trash2, Unlink, X } from 'lucide-react'
 import { Modal } from '../../components/ui'
 import { lerNumeroBR } from '../../lib/format'
 import {
@@ -25,6 +25,8 @@ import {
   mesmoFornecedor,
   nfNum,
   novoId,
+  periodo,
+  periodoLivre,
   periodosDoAno,
   r2,
   removerArquivo,
@@ -45,6 +47,7 @@ import {
   type Titulo,
 } from './conciliacao'
 import { fmtMoeda } from '../cmv/util'
+import { comoFoi, motivo, refNota } from './textos'
 
 type Mudar = (fn: (d: Dados) => Dados) => void
 
@@ -78,28 +81,6 @@ const STATUS: Record<SituacaoTitulo['status'], { nome: string; cor: string; barr
 
 function Selo({ status }: { status: SituacaoTitulo['status'] }) {
   return <span className={`rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold whitespace-nowrap ring-1 ring-inset ${STATUS[status].cor}`}>{STATUS[status].nome}</span>
-}
-
-const refNota = (s: SituacaoTitulo) => (s.t.id === SALDO_ANTERIOR ? 'Saldo anterior (não detalhado)' : `${s.t.forn || 'Sem fornecedor'}${s.t.nf ? ` · NF ${s.t.nf}` : ''}`)
-
-/** Como a nota foi conciliada (à vista, parcelas, ajuste...). */
-function comoFoi(s: SituacaoTitulo) {
-  const rateio = s.pagamentos.some((p) => p.parteDe) ? ' (pagamento rateado)' : ''
-  const aj = s.t.ajustes.map((a) => TIPOS_AJUSTE[a.tipo].nome)
-  const pg = s.pagamentos.length
-  const partes: string[] = []
-  if (pg === 1) partes.push(`Pago à vista em ${br(s.pagamentos[0].data)}${rateio}`)
-  else if (pg > 1) partes.push(`${pg} parcelas, última em ${br(s.pagamentos[pg - 1].data)}${rateio}`)
-  if (aj.length) partes.push(aj.join(', '))
-  return partes.join(' + ') || 'Sem movimento'
-}
-
-/** Por que a nota não está conciliada. */
-function motivo(s: SituacaoTitulo) {
-  if (s.t.id === SALDO_ANTERIOR) return s.pago ? `Saldo anterior: pagos ${fmtMoeda(s.pago)}` : 'Saldo anterior a detalhar'
-  if (s.status === 'pago_maior') return `Pago ${fmtMoeda(-s.aberto)} a mais que a nota`
-  if (s.status === 'parcial') return `Pago ${fmtMoeda(s.pago)} de ${fmtMoeda(s.valor)}${s.t.qtdParcelas ? ` (${s.pagamentos.length}/${s.t.qtdParcelas} parcelas)` : ''}`
-  return 'Nenhum pagamento vinculado'
 }
 
 // ================================================================ RESUMO DO PERÍODO
@@ -1602,6 +1583,98 @@ function ModalVincularNota({ dados, lanc, onClose, onVincular }: { dados: Dados;
             ))}
           </tbody>
         </table>
+      </div>
+    </Modal>
+  )
+}
+
+// ================================================================ ESCOLHA DO RELATÓRIO
+
+const MESES_NOME = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
+
+export function ModalRelatorios({ per, anos, onClose, onPdf, onExcel }: { per: Periodo; anos: number[]; onClose: () => void; onPdf: (p: Periodo) => void; onExcel: (p: Periodo) => void }) {
+  const [modo, setModo] = useState<'tela' | 'mes' | 'ano' | 'livre'>('tela')
+  const [mes, setMes] = useState(Number(per.fim.slice(5, 7)))
+  const [ano, setAno] = useState(per.ano)
+  const [ini, setIni] = useState(per.ini)
+  const [fim, setFim] = useState(per.fim)
+  const escolhido: Periodo | null =
+    modo === 'tela' ? per : modo === 'mes' ? periodo('mes', ano, mes) : modo === 'ano' ? periodo('ano', ano, 1) : ini && fim && ini <= fim ? periodoLivre(ini, fim) : null
+  const opcao = (m: typeof modo, titulo: string, sub: ReactNode) => (
+    <label className={`flex cursor-pointer items-start gap-3 rounded-xl p-3 ring-1 ${modo === m ? 'bg-brand-50 ring-brand-300' : 'bg-white ring-slate-200 hover:ring-slate-300'}`}>
+      <input type="radio" className="mt-1" checked={modo === m} onChange={() => setModo(m)} />
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold text-slate-800">{titulo}</span>
+        <span className="block text-xs text-slate-500">{sub}</span>
+      </span>
+    </label>
+  )
+  return (
+    <Modal
+      title="Relatórios da conciliação"
+      subtitulo="Escolha o período e o formato. O PDF é o relatório completo (você escolhe as seções antes de gerar); o Excel traz todas as abas."
+      onClose={onClose}
+      largura="max-w-2xl"
+      footer={
+        <>
+          <span className="mr-auto self-center text-sm text-slate-600">{escolhido ? escolhido.rotulo : 'Informe as datas'}</span>
+          <button className="btn-secondary" disabled={!escolhido} onClick={() => escolhido && onExcel(escolhido)}>
+            <FileSpreadsheet className="h-4 w-4" /> Planilha Excel
+          </button>
+          <button className="btn-primary" disabled={!escolhido} onClick={() => escolhido && onPdf(escolhido)}>
+            <FileText className="h-4 w-4" /> Relatório em PDF
+          </button>
+        </>
+      }
+    >
+      <div className="grid gap-2">
+        {opcao('tela', 'Período aberto na tela', per.rotulo)}
+        {opcao(
+          'mes',
+          'Mês',
+          <span className="mt-1 flex gap-2" onClick={() => setModo('mes')}>
+            <select className="input w-auto cursor-pointer py-1" value={mes} onChange={(e) => setMes(Number(e.target.value))}>
+              {MESES_NOME.map((m, i) => (
+                <option key={m} value={i + 1}>
+                  {m}
+                </option>
+              ))}
+            </select>
+            <select className="input w-auto cursor-pointer py-1" value={ano} onChange={(e) => setAno(Number(e.target.value))}>
+              {anos.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
+          </span>,
+        )}
+        {opcao(
+          'ano',
+          'Ano inteiro (com a evolução mês a mês)',
+          <span className="mt-1 flex gap-2" onClick={() => setModo('ano')}>
+            <select className="input w-auto cursor-pointer py-1" value={ano} onChange={(e) => setAno(Number(e.target.value))}>
+              {anos.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
+          </span>,
+        )}
+        {opcao(
+          'livre',
+          'Outro período (datas)',
+          <span className="mt-1 flex flex-wrap items-center gap-2" onClick={() => setModo('livre')}>
+            <input type="date" className="input w-auto py-1" value={ini} onChange={(e) => setIni(e.target.value)} />
+            até
+            <input type="date" className="input w-auto py-1" value={fim} onChange={(e) => setFim(e.target.value)} />
+          </span>,
+        )}
+      </div>
+      <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
+        <b>O relatório traz:</b> resumo e ponte de saldos, indicadores, evolução mês a mês, composição do saldo por fornecedor, notas conciliadas e não conciliadas, pagamentos (com as notas de cada
+        um), pagamentos sem nota, ajustes a lançar com débito e crédito, pagamentos manuais, anotações, movimento do razão e base normativa, com espaço para assinatura.
       </div>
     </Modal>
   )

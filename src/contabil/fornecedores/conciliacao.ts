@@ -211,6 +211,30 @@ export function periodo(tipo: TipoPeriodo, ano: number, n: number): Periodo {
   return { tipo, ano, n, ini, fim, rotulo, curto }
 }
 
+/** Meses (como períodos) entre duas datas, inclusive. */
+export function mesesEntre(ini: string, fim: string): Periodo[] {
+  const r: Periodo[] = []
+  let a = Number(ini.slice(0, 4))
+  let m = Number(ini.slice(5, 7))
+  const fa = Number(fim.slice(0, 4))
+  const fm = Number(fim.slice(5, 7))
+  while ((a < fa || (a === fa && m <= fm)) && r.length < 240) {
+    r.push(periodo('mes', a, m))
+    m++
+    if (m > 12) {
+      m = 1
+      a++
+    }
+  }
+  return r
+}
+
+/** Período livre (datas informadas pelo usuário), no mesmo formato dos períodos fixos. */
+export function periodoLivre(ini: string, fim: string): Periodo {
+  const b = (d: string) => d.split('-').reverse().join('/')
+  return { tipo: 'mes', ano: Number(fim.slice(0, 4)), n: Number(fim.slice(5, 7)), ini, fim, rotulo: `${b(ini)} a ${b(fim)}`, curto: `${b(ini)}-${b(fim)}`.replace(/\//g, '.') }
+}
+
 export const periodosDoAno = (tipo: TipoPeriodo, ano: number) => Array.from({ length: 12 / MESES_POR[tipo] }, (_, i) => periodo(tipo, ano, i + 1))
 
 /** Período que contém a data. */

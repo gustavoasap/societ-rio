@@ -1,6 +1,8 @@
-// Planilha Excel da conciliação: resumo do período, composição do saldo, notas, pagamentos, ajustes e evolução.
+// Planilha Excel da conciliação (mês, ano ou período livre): resumo, composição do saldo, notas conciliadas e não conciliadas,
+// todas as notas, pagamentos, pagamentos sem nota, ajustes, pagamentos manuais, evolução mês a mês e movimento do razão.
 import { gerarXlsxAbas, type AbaPlanilha } from '../../lib/planilha'
-import { SALDO_ANTERIOR, TIPOS_AJUSTE, composicao, periodosDoAno, resumir, situacoes, type Dados, type Periodo } from './conciliacao'
+import { SALDO_ANTERIOR, TIPOS_AJUSTE, composicao, diasEntre, mesesEntre, restante, resumir, resumoConciliacao, situacoes, type Dados, type Periodo } from './conciliacao'
+import { comoFoi, motivo } from './textos'
 
 const STATUS = { aberto: 'Sem pagamento', parcial: 'Pago em parte', quitado: 'Conciliada', pago_maior: 'Pago a maior' }
 
@@ -8,6 +10,8 @@ export function planilhaConciliacao(dados: Dados, per: Periodo, conta: string, e
   const r = resumir(dados, per.ini, per.fim, conta)
   const sits = situacoes(dados, per.fim).filter((s) => s.existe || s.pago || s.ajustes)
   const titPorId = new Map(sits.map((s) => [s.t.id, s]))
+  const rc = resumoConciliacao(dados, per.ini, per.fim)
+  const ref = per.fim < new Date().toISOString().slice(0, 10) ? per.fim : new Date().toISOString().slice(0, 10)
 
   const resumo: AbaPlanilha = {
     aba: 'Resumo',
@@ -26,6 +30,91 @@ export function planilhaConciliacao(dados: Dados, per: Periodo, conta: string, e
       [{ valor: '(=) Saldo ajustado', destaque: 'negrito' }, { valor: r.saldoAjustado, destaque: 'negrito' }],
       [{ valor: 'Saldo que deve ficar na conta (notas em aberto)', destaque: 'negrito' }, { valor: r.deveFicar, destaque: 'negrito' }],
       ['Diferença (pagamentos sem nota identificada)', { valor: r.diferenca, destaque: Math.abs(r.diferenca) < 0.005 ? 'positivo' : 'negativo' }],
+      [null, null],
+      [`Notas lançadas no período: ${rc.notasPeriodo.total} · conciliadas: ${rc.notasPeriodo.conciliadas}`, rc.notasPeriodo.valor],
+      [`Notas conciliadas no período (inclui anteriores): ${rc.conciliadas.length}`, rc.conciliadas.reduce((t, s) => t + s.valor, 0)],
+      [`Notas em aberto no fim do período: ${rc.naoConciliadas.length}`, rc.naoConciliadas.reduce((t, s) => t + s.aberto, 0)],
+      [`Pagamentos do razão no período: ${rc.pagamentosPeriodo.total}`, rc.pagamentosPeriodo.valor],
+      [`Pagamentos sem nota no período: ${rc.pagamentosPeriodo.semNota.length}`, rc.pagamentosPeriodo.valorSemNota],
+    ],
+  }
+
+  const conciliadas: AbaPlanilha = {
+    aba: 'Conciliadas',
+    colunas: [
+      { titulo: 'Data', tipo: 'data' },
+      { titulo: 'Fornecedor', largura: 45 },
+      { titulo: 'NF' },
+      { titulo: 'Valor', tipo: 'moeda', largura: 16 },
+      { titulo: 'Pago', tipo: 'moeda', largura: 16 },
+      { titulo: 'Ajustes', tipo: 'moeda', largura: 16 },
+      { titulo: 'Como foi conciliada', largura: 50 },
+    ],
+    linhas: rc.conciliadas.map((s) => [s.t.data, s.t.forn, s.t.nf, s.valor, s.pago, s.ajustes, comoFoi(s)]),
+  }
+
+  const abertas: AbaPlanilha = {
+    aba: 'Não conciliadas',
+    colunas: [
+      { titulo: 'Data', tipo: 'data' },
+      { titulo: 'Fornecedor', largura: 45 },
+      { titulo: 'NF' },
+      { titulo: 'Valor', tipo: 'moeda', largura: 16 },
+      { titulo: 'Pago', tipo: 'moeda', largura: 16 },
+      { titulo: 'Saldo', tipo: 'moeda', largura: 16 },
+      { titulo: 'Dias em aberto', tipo: 'numero' },
+      { titulo: 'O que falta', largura: 40 },
+      { titulo: 'Anotações', largura: 50 },
+    ],
+    linhas: rc.naoConciliadas.map((s) => [s.t.data, s.t.id === SALDO_ANTERIOR ? 'Saldo anterior (não detalhado)' : s.t.forn, s.t.nf, s.valor, s.pago, s.aberto, diasEntre(s.t.data, ref), motivo(s), s.t.obs]),
+    total: ['Total', null, null, null, null, rc.naoConciliadas.reduce((t, s) => t + s.aberto, 0), null, null, null],
+  }
+
+  const semNota: AbaPlanilha = {
+    aba: 'Pagamentos sem nota',
+    colunas: [
+      { titulo: 'Data', tipo: 'data' },
+      { titulo: 'Histórico', largura: 60 },
+      { titulo: 'Valor', tipo: 'moeda', largura: 16 },
+      { titulo: 'Sem nota', tipo: 'moeda', largura: 16 },
+      { titulo: 'Anotação', largura: 40 },
+    ],
+    linhas: r.pendentes.map((l) => [l.data, l.hist, l.d, restante(l), l.obs ?? '']),
+    total: ['Total', null, null, r.pendenteValor, null],
+  }
+
+  const manuais: AbaPlanilha = {
+    aba: 'Pagamentos manuais',
+    colunas: [
+      { titulo: 'Data', tipo: 'data' },
+      { titulo: 'Histórico', largura: 50 },
+      { titulo: 'Valor', tipo: 'moeda', largura: 16 },
+      { titulo: 'Pago por', largura: 30 },
+      { titulo: 'Anotação', largura: 40 },
+    ],
+    linhas: dados.lancs.filter((l) => l.manual && l.data >= per.ini && l.data <= per.fim).map((l) => [l.data, l.hist, l.d, l.contra ?? '', l.obs ?? '']),
+  }
+
+  let saldoMov = r.saldoAnterior
+  const movimento: AbaPlanilha = {
+    aba: 'Movimento do razão',
+    colunas: [
+      { titulo: 'Data', tipo: 'data' },
+      { titulo: 'Histórico', largura: 60 },
+      { titulo: 'Fornecedor', largura: 35 },
+      { titulo: 'NF' },
+      { titulo: 'Débito', tipo: 'moeda', largura: 16 },
+      { titulo: 'Crédito', tipo: 'moeda', largura: 16 },
+      { titulo: 'Saldo', tipo: 'moeda', largura: 16 },
+    ],
+    linhas: [
+      [null, 'Saldo anterior', null, null, null, null, r.saldoAnterior],
+      ...dados.lancs
+        .filter((l) => !l.manual && l.data >= per.ini && l.data <= per.fim)
+        .map((l) => {
+          saldoMov = Math.round((saldoMov + l.c - l.d) * 100) / 100
+          return [l.data, l.hist, l.forn, l.nf, l.d || null, l.c || null, saldoMov]
+        }),
     ],
   }
 
@@ -117,7 +206,7 @@ export function planilhaConciliacao(dados: Dados, per: Periodo, conta: string, e
   }
 
   const evolucao: AbaPlanilha = {
-    aba: `Evolução ${per.ano}`,
+    aba: 'Evolução mês a mês',
     colunas: [
       { titulo: 'Período' },
       { titulo: 'Saldo anterior', tipo: 'moeda', largura: 16 },
@@ -128,11 +217,11 @@ export function planilhaConciliacao(dados: Dados, per: Periodo, conta: string, e
       { titulo: 'Deve ficar', tipo: 'moeda', largura: 16 },
       { titulo: 'Diferença', tipo: 'moeda', largura: 16 },
     ],
-    linhas: periodosDoAno(per.tipo, per.ano).map((p) => {
+    linhas: mesesEntre(per.ini, per.fim).map((p) => {
       const x = resumir(dados, p.ini, p.fim, conta)
       return [p.curto, x.saldoAnterior, x.creditos, x.debitos, x.saldoContabil, x.ajustesAcum, x.deveFicar, x.diferenca]
     }),
   }
 
-  return gerarXlsxAbas([resumo, comp, notas, pagamentos, ajustes, evolucao])
+  return gerarXlsxAbas([resumo, comp, conciliadas, abertas, notas, pagamentos, semNota, ajustes, manuais, evolucao, movimento])
 }

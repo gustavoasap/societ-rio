@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { AlertTriangle, CheckCircle2, CloudOff, FileSpreadsheet, FileUp, House, Info, Lightbulb, Loader2, LogOut, Plus, Scale, Sparkles, Wallet } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CloudOff, FileText, FileUp, House, Info, Lightbulb, Loader2, LogOut, Plus, Scale, Sparkles, Wallet } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { Link } from '../../lib/rotas'
 import { comRetentativa } from '../../lib/retentar'
@@ -32,8 +32,9 @@ import {
   type Periodo,
   type TipoPeriodo,
 } from './conciliacao'
-import { AbaAjustes, AbaBase, AbaComposicao, AbaEvolucao, AbaNotas, AbaResumo, ModalAusentes, AbaPagamentos, AbaRazao, ModalTituloManual, type FiltroNotas, type FiltroPag } from './abas'
+import { AbaAjustes, AbaBase, AbaComposicao, AbaEvolucao, AbaNotas, AbaResumo, ModalAusentes, ModalRelatorios, AbaPagamentos, AbaRazao, ModalTituloManual, type FiltroNotas, type FiltroPag } from './abas'
 import { planilhaConciliacao } from './exportar'
+import { RelatorioConciliacao } from './Relatorio'
 import { fmtCnpj, fmtMoeda } from '../cmv/util'
 
 interface Empresa {
@@ -75,6 +76,8 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
   const [salvar, setSalvar] = useState<EstadoSalvar>({ s: 'ok', quando: '' })
   const [novoTitulo, setNovoTitulo] = useState(false)
   const [ausentes, setAusentes] = useState<string[] | null>(null)
+  const [escolhendo, setEscolhendo] = useState(false)
+  const [relatorio, setRelatorio] = useState<Periodo | null>(null)
   const arquivoRef = useRef<HTMLInputElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const regRef = useRef(registro)
@@ -281,10 +284,10 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
     }
   }
 
-  function exportar() {
-    if (!dados || !res || !empresa) return
-    const arq = planilhaConciliacao(dados, per, contaNome, empresa)
-    baixarArquivo(`Conciliacao fornecedores - ${String(empresa.codigo).padStart(3, '0')} - ${per.curto.replace('/', '-')}.xlsx`, arq, TIPO_XLSX)
+  function exportar(p: Periodo) {
+    if (!dados || !empresa) return
+    const arq = planilhaConciliacao(dados, p, contaNome, empresa)
+    baixarArquivo(`Conciliacao fornecedores - ${String(empresa.codigo).padStart(3, '0')} - ${p.curto.replace(/\//g, '-')}.xlsx`, arq, TIPO_XLSX)
   }
 
   const indicador = (() => {
@@ -315,6 +318,9 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
   })()
 
   const periodosLista = periodosDoAno(per.tipo, per.ano)
+
+  if (relatorio && dados && empresa)
+    return <RelatorioConciliacao dados={dados} empresa={empresa} conta={contaNome} per={relatorio} onVoltar={() => setRelatorio(null)} />
 
   return (
     <div className="min-h-screen">
@@ -376,8 +382,8 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
               <button className="btn-primary btn-sm h-[2.6rem]" onClick={() => arquivoRef.current?.click()} disabled={!dados}>
                 <FileUp className="h-4 w-4" /> Importar razão
               </button>
-              <button className="btn-secondary btn-sm h-[2.6rem]" onClick={exportar} disabled={!dados?.lancs.length}>
-                <FileSpreadsheet className="h-4 w-4" /> Excel
+              <button className="btn-secondary btn-sm h-[2.6rem]" onClick={() => setEscolhendo(true)} disabled={!dados?.lancs.length}>
+                <FileText className="h-4 w-4" /> Relatórios
               </button>
             </div>
           </div>
@@ -618,6 +624,19 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
           </>
         )}
       </main>
+      {escolhendo && dados && (
+        <ModalRelatorios
+          per={per}
+          anos={anos}
+          onClose={() => setEscolhendo(false)}
+          onPdf={(p) => {
+            setEscolhendo(false)
+            setRelatorio(p)
+            window.scrollTo({ top: 0 })
+          }}
+          onExcel={(p) => exportar(p)}
+        />
+      )}
       {ausentes && dados && (
         <ModalAusentes
           dados={dados}
