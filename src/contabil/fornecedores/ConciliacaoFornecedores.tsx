@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { AlertTriangle, CheckCircle2, CloudOff, FileSpreadsheet, FileUp, House, Info, Lightbulb, Loader2, LogOut, Plus, Scale, Sparkles, Wallet } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CloudOff, FileText, FileUp, House, Info, Lightbulb, Loader2, LogOut, Plus, Scale, Sparkles, Wallet } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { Link } from '../../lib/rotas'
 import { comRetentativa } from '../../lib/retentar'
@@ -18,6 +18,7 @@ import {
   periodo,
   periodoDaData,
   periodosDoAno,
+  removerLancamentos,
   resumir,
   resumoConciliacao,
   situacoes,
@@ -31,8 +32,9 @@ import {
   type Periodo,
   type TipoPeriodo,
 } from './conciliacao'
-import { AbaAjustes, AbaBase, AbaComposicao, AbaEvolucao, AbaNotas, AbaResumo, AbaPagamentos, AbaRazao, ModalTituloManual, type FiltroNotas, type FiltroPag } from './abas'
+import { AbaAjustes, AbaBase, AbaComposicao, AbaEvolucao, AbaNotas, AbaResumo, ModalAusentes, ModalRelatorios, AbaPagamentos, AbaRazao, ModalTituloManual, type FiltroNotas, type FiltroPag } from './abas'
 import { planilhaConciliacao } from './exportar'
+import { RelatorioConciliacao } from './Relatorio'
 import { fmtCnpj, fmtMoeda } from '../cmv/util'
 
 interface Empresa {
@@ -73,6 +75,9 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
   const [aviso, setAviso] = useState<string | null>(null)
   const [salvar, setSalvar] = useState<EstadoSalvar>({ s: 'ok', quando: '' })
   const [novoTitulo, setNovoTitulo] = useState(false)
+  const [ausentes, setAusentes] = useState<string[] | null>(null)
+  const [escolhendo, setEscolhendo] = useState(false)
+  const [relatorio, setRelatorio] = useState<Periodo | null>(null)
   const arquivoRef = useRef<HTMLInputElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const regRef = useRef(registro)
@@ -213,11 +218,15 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
     setErro(null)
     let d = dados
     const msgs: string[] = []
+    // um lançamento só "saiu do razão" se nenhum dos arquivos enviados juntos (que cobrem a data dele) o tiver
+    const marcados: { ids: Set<string>; inicio: string; fim: string }[] = []
     for (const f of [...files]) {
       try {
         const lido = lerRazao(await lerArquivoRazao(f))
         if (!lido.lancs.length) throw new Error('nenhum lançamento encontrado.')
         const res = importar(d, lido.lancs, { nome: f.name, saldoAnterior: lido.saldoAnterior })
+        const datas = lido.lancs.map((l) => l.data).sort()
+        marcados.push({ ids: new Set(res.ausentes), inicio: datas[0], fim: datas[datas.length - 1] })
         d = res.dados
         msgs.push(
           `${f.name}: ${res.novos} lançamento(s) novo(s)${res.repetidos ? `, ${res.repetidos} já existente(s) ignorado(s)` : ''}, ${res.titulosNovos} nota(s) nova(s)` +
@@ -229,14 +238,19 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
         msgs.push(`${f.name}: ${e instanceof Error ? e.message : String(e)}`)
       }
     }
+    const candidatos = new Set(marcados.flatMap((m) => [...m.ids]))
+    const sairam = d.lancs.filter((l) => candidatos.has(l.id) && marcados.every((m) => l.data < m.inicio || l.data > m.fim || m.ids.has(l.id)))
+    if (sairam.length) msgs.push(`${sairam.length} lançamento(s) que estavam salvos não aparecem mais no razão deste período — escolha se exclui ou mantém.`)
     setDados(d)
     agendar()
     setAviso(msgs.join('\n'))
+    if (sairam.length) setAusentes(sairam.map((l) => l.id))
     const ultima = d.lancs[d.lancs.length - 1]?.data
     if (ultima) setPer(periodoDaData(per.tipo, ultima))
   }
 
   const empresa = empresas.find((e) => e.id === clienteId) ?? null
+  const doRazao = useMemo(() => dados?.lancs.filter((l) => !l.manual) ?? [], [dados])
   const contaNome = conta || CONTA_FORNECEDORES
   const res = useMemo(() => (dados ? resumir(dados, per.ini, per.fim, contaNome) : null), [dados, per, contaNome])
   const sugestoes = useMemo(() => (dados ? sugerirVinculos(dados) : []), [dados])
@@ -270,10 +284,10 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
     }
   }
 
-  function exportar() {
-    if (!dados || !res || !empresa) return
-    const arq = planilhaConciliacao(dados, per, contaNome, empresa)
-    baixarArquivo(`Conciliacao fornecedores - ${String(empresa.codigo).padStart(3, '0')} - ${per.curto.replace('/', '-')}.xlsx`, arq, TIPO_XLSX)
+  function exportar(p: Periodo) {
+    if (!dados || !empresa) return
+    const arq = planilhaConciliacao(dados, p, contaNome, empresa)
+    baixarArquivo(`Conciliacao fornecedores - ${String(empresa.codigo).padStart(3, '0')} - ${p.curto.replace(/\//g, '-')}.xlsx`, arq, TIPO_XLSX)
   }
 
   const indicador = (() => {
@@ -304,6 +318,9 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
   })()
 
   const periodosLista = periodosDoAno(per.tipo, per.ano)
+
+  if (relatorio && dados && empresa)
+    return <RelatorioConciliacao dados={dados} empresa={empresa} conta={contaNome} per={relatorio} onVoltar={() => setRelatorio(null)} />
 
   return (
     <div className="min-h-screen">
@@ -365,8 +382,8 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
               <button className="btn-primary btn-sm h-[2.6rem]" onClick={() => arquivoRef.current?.click()} disabled={!dados}>
                 <FileUp className="h-4 w-4" /> Importar razão
               </button>
-              <button className="btn-secondary btn-sm h-[2.6rem]" onClick={exportar} disabled={!dados?.lancs.length}>
-                <FileSpreadsheet className="h-4 w-4" /> Excel
+              <button className="btn-secondary btn-sm h-[2.6rem]" onClick={() => setEscolhendo(true)} disabled={!dados?.lancs.length}>
+                <FileText className="h-4 w-4" /> Relatórios
               </button>
             </div>
           </div>
@@ -377,7 +394,8 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
               </span>
               {dados && (
                 <span>
-                  Razão importado: <b className="text-slate-700">{dados.lancs.length ? `${dados.lancs.length} lançamentos, de ${br(dados.lancs[0].data)} a ${br(dados.lancs[dados.lancs.length - 1].data)}` : 'nenhum'}</b>
+                  Razão importado: <b className="text-slate-700">{doRazao.length ? `${doRazao.length} lançamentos, de ${br(doRazao[0].data)} a ${br(doRazao[doRazao.length - 1].data)}` : 'nenhum'}
+                  {doRazao.length < dados.lancs.length && ` · ${dados.lancs.length - doRazao.length} pagamento(s) manual(is)`}</b>
                 </span>
               )}
               <span className="ml-auto">{indicador}</span>
@@ -606,6 +624,31 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
           </>
         )}
       </main>
+      {escolhendo && dados && (
+        <ModalRelatorios
+          per={per}
+          anos={anos}
+          onClose={() => setEscolhendo(false)}
+          onPdf={(p) => {
+            setEscolhendo(false)
+            setRelatorio(p)
+            window.scrollTo({ top: 0 })
+          }}
+          onExcel={(p) => exportar(p)}
+        />
+      )}
+      {ausentes && dados && (
+        <ModalAusentes
+          dados={dados}
+          ids={ausentes}
+          onClose={() => setAusentes(null)}
+          onExcluir={(ids) => {
+            mudar((d) => removerLancamentos(d, ids))
+            setAviso(`${ids.length} lançamento(s) excluído(s) porque saíram do razão.`)
+            setAusentes(null)
+          }}
+        />
+      )}
       {novoTitulo && dados && (
         <ModalTituloManual
           per={per}
