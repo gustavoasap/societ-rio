@@ -1,4 +1,4 @@
-CRISTINA – VIABILIDADE REDESIM SP (ASAP) · versão 0.4
+CRISTINA – VIABILIDADE E DBE (ASAP) · versão 0.5
 
 O QUE ELA FAZ
 Preenche a viabilidade (consulta prévia) no VRE | REDESIM SP com os dados do processo
@@ -22,6 +22,15 @@ INSTALAR (igual à Cláudia)
    (Ela nunca clica em Transmitir/Enviar/Protocolar/Assinar/Pagar sozinha.)
 5. Clique em "Baixar aula" e mande o arquivo para o Claude: ele revisa os passos,
    corrige o que ficou frágil e devolve uma Cristina mais esperta.
+
+DBE (aprendendo – versão 0.5)
+1. No popup, aba "DBE": aparecem os processos com número da viabilidade e DBE pendente.
+2. Clique no nome do processo → "Aprender o DBE com o processo em destaque".
+3. Abra o coletor do DBE e preencha normalmente até o fim. Se o painel rosa NÃO aparecer
+   no site, clique em "Ligar a Cristina no site desta aba", aceite e atualize a página.
+4. "Terminei: salvar a aula" → "Baixar aula" → mande ao Claude com prints das telas.
+Ela já conhece todos os dados dos sócios do card (CPF, RG, nascimento, estado civil,
+regime de bens, filiação, endereço residencial...), capital social e o nº da viabilidade.
 
 VÁRIOS DE UMA VEZ (fila)
 1. No popup, filtre por Todos / Abertura / Alteração (e busque por nome ou CNPJ).

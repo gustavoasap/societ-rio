@@ -19,10 +19,10 @@ async function init() {
 }
 $("autoFin").onchange = () => chrome.storage.local.set({ autoFinalizar: $("autoFin").checked });
 
-let processos = [], filtro = "todos";
+let processos = [], filtro = "todos", etapa = "viabilidade";
 const marcados = new Set();
 async function carregarProcessos() {
-  const r = await send({ type: "pendentes" });
+  const r = await send({ type: "pendentes", etapa });
   if (!r.ok) { $("lista").innerHTML = `<small class="erro">Erro ao ler o portal</small>`; aviso(r.error, "erro"); return; }
   processos = r.data;
   const ids = new Set(processos.map((p) => p.id));
@@ -39,11 +39,12 @@ function visiveis() {
 }
 function desenharLista() {
   const lista = visiveis();
-  if (!lista.length) { $("lista").innerHTML = `<small style="display:block;padding:8px">${processos.length ? "Nada neste filtro." : "Nenhuma viabilidade pendente 🎉"}</small>`; }
+  if (!lista.length) { $("lista").innerHTML = `<small style="display:block;padding:8px">${processos.length ? "Nada neste filtro." : etapa === "dbe" ? "Nenhum DBE pendente com viabilidade lançada." : "Nenhuma viabilidade pendente 🎉"}</small>`; }
   else $("lista").innerHTML = lista.map((p) => `<div class="it${atual && atual.id === p.id ? " sel" : ""}">
       <input type="checkbox" data-id="${esc(p.id)}" ${marcados.has(p.id) ? "checked" : ""} ${pronto(p) ? "" : "disabled"}>
       <span class="nm" data-ver="${esc(p.id)}"><span class="tag${p.tipo === "alteracao" ? " alt" : ""}">${esc(TIPO[p.tipo] || p.tipo)}</span>${esc(p.razao_social || p.nome_fantasia || "(sem nome)")}
-      ${!p.sabeFazer ? `<span class="nao">Ainda não sei fazer alteração</span>` : p.faltando.length ? `<span class="falta">Falta no card: ${esc(p.faltando.join(", "))}</span>` : ""}</span></div>`).join("");
+      ${etapa === "dbe" ? `<span class="viab">Viabilidade ${esc(p.numero_viabilidade || "")}${p.status_viabilidade === "em_analise" ? " (ainda em análise)" : ""}</span><span class="nao">DBE: ainda aprendendo – clique no nome e grave a aula</span>`
+        : !p.sabeFazer ? `<span class="nao">Ainda não sei fazer alteração</span>` : p.faltando.length ? `<span class="falta">Falta no card: ${esc(p.faltando.join(", "))}</span>` : ""}</span></div>`).join("");
   $("lista").querySelectorAll("input[data-id]").forEach((cb) => (cb.onchange = () => { cb.checked ? marcados.add(cb.dataset.id) : marcados.delete(cb.dataset.id); contar(); }));
   $("lista").querySelectorAll("[data-ver]").forEach((s) => (s.onclick = () => preview(s.dataset.ver)));
   const prontos = lista.filter(pronto);
@@ -60,6 +61,22 @@ document.querySelectorAll(".filtro").forEach((b) => (b.onclick = () => {
   filtro = b.dataset.f; document.querySelectorAll(".filtro").forEach((x) => x.classList.toggle("on", x === b)); desenharLista();
 }));
 $("busca").oninput = desenharLista;
+document.querySelectorAll(".etapa").forEach((b) => (b.onclick = async () => {
+  etapa = b.dataset.e; document.querySelectorAll(".etapa").forEach((x) => x.classList.toggle("on", x === b));
+  $("tituloLista").textContent = etapa === "dbe" ? "DBEs pendentes (viabilidade já lançada)" : "Viabilidades pendentes";
+  $("btnGravar").textContent = etapa === "dbe" ? "Aprender o DBE com o processo em destaque (gravar aula)" : "Aprender com o processo em destaque (gravar aula)";
+  marcados.clear(); atual = null; $("preview").innerHTML = ""; $("lista").innerHTML = "<small>Carregando…</small>";
+  await carregarProcessos();
+}));
+$("btnLigar").onclick = async () => {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  let origem; try { origem = new URL(tab.url).origin; } catch (_) { return aviso("Abra o site (ex.: o coletor do DBE) nesta aba e tente de novo.", "erro"); }
+  if (!/^https:/.test(origem)) return aviso("Só funciona em sites https.", "erro");
+  const ok = await chrome.permissions.request({ origins: [origem + "/*"] });
+  if (!ok) return aviso("Sem a sua permissão eu não consigo trabalhar nesse site.", "erro");
+  const r = await send({ type: "ligarSite", origem, tabId: tab.id });
+  aviso(r.ok ? `Pronto: a partir de agora eu funciono em ${origem}.` : r.error, r.ok ? "ok" : "erro");
+};
 $("todosProntos").onchange = () => { visiveis().filter(pronto).forEach((p) => ($("todosProntos").checked ? marcados.add(p.id) : marcados.delete(p.id))); desenharLista(); };
 
 let atual = null;
@@ -94,7 +111,7 @@ async function mostrarAula() {
   $("btnBaixar").disabled = $("btnEsquecer").disabled = !a;
   if (!a) { $("aulaInfo").innerHTML = "<small>Abertura: já sei o roteiro da JUCESP (leio tudo do card do processo). Aulas novas servem para me ensinar outros casos, como alteração.</small>"; return; }
   const ligados = a.passos.filter((p) => p.fonte).length;
-  $("aulaInfo").innerHTML = `<small>Aula gravada em ${new Date(a.gravadaEm).toLocaleString("pt-BR")} com <b>${esc(a.processoExemplo && a.processoExemplo.razao)}</b>: ${a.passos.length} passos, ${ligados} ligados aos dados do portal.</small>`;
+  $("aulaInfo").innerHTML = `<small>${a.etapa === "dbe" ? "<b>Aula de DBE</b> " : ""}Aula gravada em ${new Date(a.gravadaEm).toLocaleString("pt-BR")} com <b>${esc(a.processoExemplo && a.processoExemplo.razao)}</b>: ${a.passos.length} passos, ${ligados} ligados aos dados do portal.</small>`;
   $("btnGravar").textContent = "Gravar uma aula nova (substitui a atual)";
 }
 
@@ -106,9 +123,11 @@ $("btnLogin").onclick = async () => {
 };
 $("btnGravar").onclick = async () => {
   if (!atual) return aviso("Escolha primeiro o processo que você vai usar de exemplo.", "erro");
-  const r = await send({ type: "gravar", id: atual.id });
+  const r = await send({ type: "gravar", id: atual.id, etapa });
   if (!r.ok) return aviso(r.error, "erro");
-  aviso("Pode começar! Faça login no Redesim e preencha a viabilidade normalmente. No fim, clique em “Terminei: salvar a aula” no painel rosa.", "ok");
+  aviso(etapa === "dbe"
+    ? "Pode começar! Abra o coletor do DBE e preencha normalmente. Se o painel rosa não aparecer no site, clique em “Ligar a Cristina no site desta aba” e atualize a página. No fim, “Terminei: salvar a aula”."
+    : "Pode começar! Faça login no Redesim e preencha a viabilidade normalmente. No fim, clique em “Terminei: salvar a aula” no painel rosa.", "ok");
 };
 $("btnFila").onclick = async () => {
   const ids = processos.filter((p) => marcados.has(p.id)).map((p) => p.id); // na ordem da lista

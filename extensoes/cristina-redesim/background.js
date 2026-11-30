@@ -59,10 +59,14 @@ const numBR = (n) => (n == null || n === "" ? "" : Number(n).toLocaleString("pt-
 const CAMPOS_PROC = "id,tipo,status,razao_social,nome_fantasia,cnpj,municipio,natureza_juridica,enquadramento,cnae_principal,cnaes_secundarios,tipo_unidade,cep,endereco,numero,complemento,iptu,area_imovel,area_estabelecimento,area_terreno,capital_social,objeto_social,email,telefone,socios,responsavel,numero_viabilidade,status_viabilidade,alteracao_descricao,orgao_registro,created_at";
 
 // Processos de abertura/alteração com a viabilidade ainda pendente
-async function pendentes() {
-  const lista = await rest(`soc_processos?select=id,tipo,razao_social,nome_fantasia,cnpj,municipio,status,status_viabilidade,created_at,enquadramento,natureza_juridica,objeto_social,cep,numero,cnae_principal,iptu,area_estabelecimento,area_imovel&tipo=in.(abertura,alteracao)&status_viabilidade=eq.pendente&order=created_at.desc&limit=200`);
+// etapa "viabilidade": viabilidade pendente. etapa "dbe": já tem número da viabilidade e o DBE está pendente.
+async function pendentes(etapa = "viabilidade") {
+  const filtro = etapa === "dbe" ? "status_dbe=eq.pendente&numero_viabilidade=not.is.null" : "status_viabilidade=eq.pendente";
+  const lista = await rest(`soc_processos?select=id,tipo,razao_social,nome_fantasia,cnpj,municipio,status,status_viabilidade,numero_viabilidade,created_at,enquadramento,natureza_juridica,objeto_social,cep,numero,cnae_principal,iptu,area_estabelecimento,area_imovel&tipo=in.(abertura,alteracao)&${filtro}&order=created_at.desc&limit=200`);
   return (lista || []).filter((p) => !/conclu|cancel|arquiv/i.test(p.status || ""))
-    .map((p) => ({ id: p.id, tipo: p.tipo, razao_social: p.razao_social, nome_fantasia: p.nome_fantasia, cnpj: p.cnpj, municipio: p.municipio, faltando: faltandoDe(p), sabeFazer: p.tipo === "abertura" }));
+    .map((p) => ({ id: p.id, tipo: p.tipo, razao_social: p.razao_social, nome_fantasia: p.nome_fantasia, cnpj: p.cnpj, municipio: p.municipio,
+      numero_viabilidade: p.numero_viabilidade, status_viabilidade: p.status_viabilidade,
+      faltando: etapa === "dbe" ? [] : faltandoDe(p), sabeFazer: etapa === "dbe" ? false : p.tipo === "abertura" }));
 }
 
 // O que falta no card para a Cristina conseguir fazer a viabilidade
@@ -138,10 +142,37 @@ function dicionario(p) {
     add("socio_resp_endereco", "Sócio responsável – endereço residencial", resp.endereco);
     add("socio_resp_numero", "Sócio responsável – número residencial", resp.numero);
   }
+  const dataBR = (v) => (v ? String(v).split("T")[0].split("-").reverse().join("/") : "");
   socios.forEach((s, i) => {
-    add(`socio_${i + 1}_nome`, `Sócio ${i + 1} – nome`, (s.nome || "").toUpperCase());
-    add(`socio_${i + 1}_cpf`, `Sócio ${i + 1} – CPF`, fmtCPF(s.cpf));
+    const n = i + 1, r = (campo) => `Sócio ${n} – ${campo}`;
+    add(`socio_${n}_nome`, r("nome"), (s.nome || "").toUpperCase());
+    add(`socio_${n}_cpf`, r("CPF"), fmtCPF(s.cpf));
+    add(`socio_${n}_cpf_num`, r("CPF (só números)"), soDigitos(s.cpf));
+    add(`socio_${n}_qualificacao`, r("qualificação"), s.qualificacao);
+    add(`socio_${n}_rg`, r("RG"), s.rg);
+    add(`socio_${n}_rg_orgao`, r("órgão emissor do RG"), s.rg_orgao_emissor);
+    add(`socio_${n}_rg_emissao`, r("emissão do RG"), dataBR(s.rg_data_emissao));
+    add(`socio_${n}_nascimento`, r("data de nascimento"), dataBR(s.data_nascimento));
+    add(`socio_${n}_sexo`, r("sexo"), s.sexo);
+    add(`socio_${n}_estado_civil`, r("estado civil"), s.estado_civil);
+    add(`socio_${n}_regime_bens`, r("regime de bens"), s.regime_bens);
+    add(`socio_${n}_profissao`, r("profissão"), s.profissao);
+    add(`socio_${n}_naturalidade`, r("naturalidade"), s.naturalidade);
+    add(`socio_${n}_nome_mae`, r("nome da mãe"), (s.nome_mae || "").toUpperCase());
+    add(`socio_${n}_nome_pai`, r("nome do pai"), (s.nome_pai || "").toUpperCase());
+    add(`socio_${n}_email`, r("e-mail"), s.email);
+    add(`socio_${n}_telefone`, r("telefone"), s.telefone);
+    add(`socio_${n}_telefone_num`, r("telefone (só números)"), soDigitos(s.telefone));
+    add(`socio_${n}_cep`, r("CEP residencial"), s.cep ? fmtCEP(s.cep) : "");
+    add(`socio_${n}_cep_num`, r("CEP residencial (só números)"), soDigitos(s.cep));
+    add(`socio_${n}_endereco`, r("endereço residencial"), s.endereco);
+    add(`socio_${n}_numero`, r("número residencial"), s.numero);
+    add(`socio_${n}_complemento`, r("complemento residencial"), s.complemento);
   });
+  add("qtd_socios", "Quantidade de sócios", socios.length || "");
+  add("numero_viabilidade", "Número da viabilidade (protocolo)", p.numero_viabilidade);
+  add("capital_social_num", "Capital social (só números)", p.capital_social != null ? String(Math.round(Number(p.capital_social) * 100)) : "");
+  add("capital_social_2c", "Capital social (com centavos)", p.capital_social != null ? Number(p.capital_social).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "");
   add("alteracao_descricao", "Descrição da alteração", p.alteracao_descricao);
   return d;
 }
@@ -186,12 +217,21 @@ async function abaRedesim(focar = true) {
   return tab;
 }
 
-async function comecarGravacao(processoId) {
+async function comecarGravacao(processoId, etapa = "viabilidade") {
   const proc = await dadosProcesso(processoId);
   await chrome.storage.local.set({ ultimoProcesso: { id: proc.id, razao: proc.razao },
-    gravando: { ativo: true, inicio: Date.now(), processo: { id: proc.id, razao: proc.razao, tipo: proc.tipo }, dic: proc.dic, passos: [], mapas: {} } });
-  await abaRedesim(true);
+    gravando: { ativo: true, etapa, inicio: Date.now(), processo: { id: proc.id, razao: proc.razao, tipo: proc.tipo }, dic: proc.dic, passos: [], mapas: {} } });
+  if (etapa === "viabilidade") await abaRedesim(true);
   return true;
+}
+
+// "Ligar a Cristina neste site": registra a Cristina num endereço novo (ex.: o coletor do DBE)
+async function ligarNoSite(origem, tabId) {
+  const id = "cristina-" + origem.replace(/[^a-z0-9]/gi, "_");
+  const ja = await chrome.scripting.getRegisteredContentScripts({ ids: [id] });
+  if (!ja.length) await chrome.scripting.registerContentScripts([{ id, matches: [origem + "/*"], js: ["content.js"], allFrames: true, runAt: "document_idle", persistAcrossSessions: true }]);
+  if (tabId) { try { await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ["content.js"] }); } catch (_) {} }
+  return origem;
 }
 
 async function pararGravacao() {
@@ -199,7 +239,7 @@ async function pararGravacao() {
   if (!gravando) return null;
   await chrome.storage.local.remove("gravando");
   if (!gravando.passos.length) return { passos: 0 };
-  const aula = { versao: 1, gravadaEm: new Date().toISOString(), processoExemplo: gravando.processo, dicExemplo: gravando.dic, mapas: gravando.mapas || {}, passos: gravando.passos };
+  const aula = { versao: 1, etapa: gravando.etapa || "viabilidade", gravadaEm: new Date().toISOString(), processoExemplo: gravando.processo, dicExemplo: gravando.dic, mapas: gravando.mapas || {}, passos: gravando.passos };
   await chrome.storage.local.set({ aula });
   return { passos: gravando.passos.length, ligados: gravando.passos.filter((p) => p.fonte).length };
 }
@@ -339,9 +379,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         case "login": return reply({ ok: true, data: await login(msg.email, msg.password) });
         case "logout": await chrome.storage.local.remove("session"); return reply({ ok: true });
         case "whoami": { const s = await getSession(); return reply({ ok: true, data: s ? s.user.email : null }); }
-        case "pendentes": return reply({ ok: true, data: await pendentes() });
+        case "pendentes": return reply({ ok: true, data: await pendentes(msg.etapa) });
         case "dados": return reply({ ok: true, data: await dadosProcesso(msg.id) });
-        case "gravar": return reply({ ok: true, data: await comecarGravacao(msg.id) });
+        case "gravar": return reply({ ok: true, data: await comecarGravacao(msg.id, msg.etapa) });
+        case "ligarSite": return reply({ ok: true, data: await ligarNoSite(msg.origem, msg.tabId) });
         case "pararGravacao": return reply({ ok: true, data: await pararGravacao() });
         case "aula": return reply({ ok: true, data: await getAula() });
         case "importarAula": {

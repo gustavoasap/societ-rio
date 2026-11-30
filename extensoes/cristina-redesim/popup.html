@@ -23,6 +23,9 @@
   .falta { color: #b3261e; }
   small { color: #7b6274; }
   .filtro.on { background: #ad1457; color: #fff; }
+  .etapa { background: #f6e9f0; color: #2a1830; }
+  .etapa.on { background: #ad1457; color: #fff; }
+  .it .viab { display: block; font-size: 11px; color: #7b6274; }
   .lista { margin-top: 6px; max-height: 230px; overflow: auto; border: 1px solid #efd9e5; border-radius: 6px; }
   .it { display: flex; gap: 6px; align-items: flex-start; padding: 5px 7px; border-bottom: 1px solid #f6e9f0; font-size: 12px; }
   .it input { width: auto; margin-top: 2px; }
@@ -36,7 +39,7 @@
 </style>
 </head>
 <body>
-<header>Cristina – Viabilidade Redesim SP · ASAP</header>
+<header>Cristina – Viabilidade e DBE · ASAP</header>
 <main>
   <section id="sLogin" class="hidden">
     <div class="who">Entre com o seu usuário do Portal ASAP (o mesmo da Cláudia).</div>
@@ -48,7 +51,11 @@
   <section id="sRun" class="hidden">
     <div class="who" id="who"></div>
     <div id="filaStatus" class="box hidden"></div>
-    <label>Viabilidades pendentes</label>
+    <div class="row" style="gap:4px;margin-bottom:6px">
+      <button class="etapa on" data-e="viabilidade" style="margin:0">Viabilidade</button>
+      <button class="etapa" data-e="dbe" style="margin:0">DBE</button>
+    </div>
+    <label id="tituloLista">Viabilidades pendentes</label>
     <div class="row" style="gap:4px">
       <button class="sec filtro on" data-f="todos" style="margin:0;padding:5px">Todos</button>
       <button class="sec filtro" data-f="abertura" style="margin:0;padding:5px">Abertura</button>
@@ -82,6 +89,7 @@
       <button id="btnLancar" class="sec">Lançar e marcar “Em análise”</button>
     </div>
 
+    <button id="btnLigar" class="sec">Ligar a Cristina no site desta aba</button>
     <button id="btnParar" class="sec">Parar o que estiver fazendo</button>
     <button id="btnSair" class="sec">Sair do portal</button>
   </section>

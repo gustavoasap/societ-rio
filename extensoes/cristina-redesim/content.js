@@ -560,6 +560,7 @@
   let numeroOferecido = "";
   async function procurarNumero() {
     if (!TOPO) return;
+    if (!/jucesp|vreredesim/i.test(location.host)) return; // o número da viabilidade só é lançado a partir da JUCESP/VRE
     const m = (document.body && document.body.innerText || "").match(REGEX_VIAB);
     if (!m || m[1] === numeroOferecido) return;
     const { ultimoProcesso, job, gravando: g } = await store.get(["ultimoProcesso", "job", "gravando"]);
