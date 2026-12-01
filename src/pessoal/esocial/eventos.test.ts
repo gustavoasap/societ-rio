@@ -140,6 +140,10 @@ describe('conteúdo dos eventos', () => {
     expect(xml).toContain('<classTrib>01</classTrib><indCoop>0</indCoop><indConstr>0</indConstr><indDesFolha>0</indDesFolha></infoCadastro>')
     expect(xml).not.toContain('indOptRegEletron')
   })
+  it('S-1005: FAP sempre enviado (1,0000 quando não informado), mesmo sem RAT', () => {
+    const { xml } = montarS1005({ ...empresa, aliq_rat: null, fap: null }, 2, 'ID1123456780000002026120110300000001')
+    expect(xml).toContain('<dadosEstab><cnaePrep>4751201</cnaePrep><aliqGilrat><fap>1.0000</fap></aliqGilrat></dadosEstab>')
+  })
   it('S-1005: matriz com CNPJ completo, CNAE e RAT/FAP', () => {
     const { xml } = montarS1005(empresa, 2, 'ID1123456780000002026120110300000001')
     expect(xml).toContain('<ideEstab><tpInsc>1</tpInsc><nrInsc>12345678000195</nrInsc><iniValid>2026-03</iniValid></ideEstab>')
