@@ -19,6 +19,7 @@ import { abrirPfx, assinarEvento, type Certificado } from '../../src/pessoal/eso
 import {
   GRUPO,
   MENSAGEM_PROCURACAO,
+  ehMatriz,
   empresaEfetiva,
   erroDeProcuracao,
   jaExisteNoEsocial,
@@ -405,6 +406,7 @@ export async function processarEmpresa(db: SupabaseClient, clienteId: string, ho
   if (!cfg) throw new ErroHttp(404, 'Empresa não cadastrada no eSocial sem movimento.')
   if (!cfg.ativo) return { cliente_id: clienteId, acao: 'inativa', mensagem: 'Envio automático desligado para esta empresa.', ok: true }
   if (cfg.com_movimento) return { cliente_id: clienteId, acao: 'inativa', mensagem: 'Empresa marcada como "com movimento": não entra no envio sem movimento.', ok: true }
+  if (!ehMatriz(cfg.cliente?.cnpj)) return { cliente_id: clienteId, acao: 'inativa', mensagem: 'Filial: por enquanto só as matrizes entram no envio.', ok: true }
   const { empresa, problemas } = empresaEfetiva(cfg, cfg.cliente)
   if (problemas.length) return { cliente_id: clienteId, acao: 'cadastro', mensagem: problemas.join(' '), ok: false }
   const emp: EmpresaPronta = { ...empresa, cliente_id: clienteId }

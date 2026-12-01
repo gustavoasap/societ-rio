@@ -378,3 +378,14 @@ describe('status da empresa', () => {
     expect(statusEmpresa({ ...base, procuracao: true, passo: { acao: 'corrigir', motivo: 'x' } }, '2025-11-01', hoje).codigo).toBe('procuracao')
   })
 })
+
+describe('só matriz', () => {
+  it('reconhece matriz (ordem 0001) e filial', async () => {
+    const { ehMatriz } = await import('./eventos')
+    expect(ehMatriz('63732365000120')).toBe(true)
+    expect(ehMatriz('63.732.365/0002-01')).toBe(false)
+    expect(ehMatriz('12ABC34501DE35')).toBe(false)
+    expect(ehMatriz('12ABC3450001DE')).toBe(true)
+    expect(ehMatriz(null)).toBe(false)
+  })
+})

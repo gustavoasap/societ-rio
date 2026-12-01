@@ -9,6 +9,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { assinarDocumento } from '../../src/pessoal/esocial/assinatura.js'
 import {
   consultaEsocialBloqueada,
+  ehMatriz,
   empresaEfetiva,
   mes,
   buscaDecrescente,
@@ -98,6 +99,7 @@ export async function verificarEmpresa(db: SupabaseClient, clienteId: string, am
     .maybeSingle<LinhaEmpresa>()
   if (error) throw error
   if (!cfg) throw new ErroHttp(404, 'Empresa não cadastrada no eSocial sem movimento.')
+  if (!ehMatriz(cfg.cliente?.cnpj)) throw new ErroHttp(400, 'Filial: por enquanto só as matrizes são verificadas.')
   const { empresa, problemas } = empresaEfetiva(cfg, cfg.cliente)
   const v: Verificacao = { s1000: null, s1005: null, fechados: [], abertos: [], naoVerificados: [], avisos: [], fonte: {} }
   if (problemas.length) {

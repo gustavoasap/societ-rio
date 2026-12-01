@@ -24,6 +24,7 @@ import {
   prazoS1299,
   proximoMes,
   proximoPasso,
+  ehMatriz,
   ROTULO_STATUS_EMPRESA,
   statusEmpresa,
   type CodigoStatus,
@@ -835,7 +836,8 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
     // Todas as empresas da Base de Clientes (com CNPJ e não encerradas) entram como "sem movimento"
     let cfgs = (e.data as Config[]) ?? []
     const comConfig = new Set(cfgs.map((x) => x.cliente_id))
-    const faltam = ((c.data as Cliente[]) ?? []).filter((x) => x.cnpj && x.status !== 'encerrado' && !comConfig.has(x.id))
+    // Só matrizes (filiais ficam de fora por enquanto)
+    const faltam = ((c.data as Cliente[]) ?? []).filter((x) => ehMatriz(x.cnpj) && x.status !== 'encerrado' && !comConfig.has(x.id))
     if (!e.error && faltam.length) {
       const { error: e2 } = await supabase.from('esoc_empresas').upsert(
         faltam.map((x) => ({ cliente_id: x.id })),
@@ -878,7 +880,10 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
 
   const todasLinhas = useMemo(() => {
     return configs
-      .filter((cfg) => clientePorId.get(cfg.cliente_id)?.status !== 'encerrado')
+      .filter((cfg) => {
+        const cli = clientePorId.get(cfg.cliente_id)
+        return cli?.status !== 'encerrado' && ehMatriz(cli?.cnpj)
+      })
       .map((cfg) => {
         const cli = clientePorId.get(cfg.cliente_id) ?? null
         const { empresa, problemas } = empresaEfetiva(cfg, cli)
