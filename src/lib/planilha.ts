@@ -3,7 +3,7 @@
 // cabeçalho congelado e destaque (verde/vermelho em negrito) por célula.
 import { strToU8, zipSync } from 'fflate'
 
-export type TipoColuna = 'texto' | 'moeda' | 'data' | 'numero'
+export type TipoColuna = 'texto' | 'moeda' | 'data' | 'numero' | 'percentual'
 export type Destaque = 'positivo' | 'negativo' | 'negrito'
 
 export interface ColunaPlanilha {
@@ -27,6 +27,8 @@ const XF = {
   moedaNegrito: 7,
   numero: 8,
   numeroNegrito: 9,
+  percentual: 10,
+  percentualNegrito: 11,
 }
 
 const esc = (s: string) =>
@@ -59,6 +61,8 @@ function celula(ref: string, tipo: TipoColuna, bruto: ValorCelula) {
     return d ? `<c r="${ref}" s="${d === 'negrito' ? XF.negrito : XF.padrao}"/>` : ''
   }
   if (tipo === 'data' && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v)) return `<c r="${ref}" s="${XF.data}"><v>${serialData(v)}</v></c>`
+  // percentual: guarda a fração (0,0548) e o Excel mostra 5,4822%
+  if (tipo === 'percentual' && typeof v === 'number' && Number.isFinite(v)) return `<c r="${ref}" s="${d === 'negrito' ? XF.percentualNegrito : XF.percentual}"><v>${v}</v></c>`
   if ((tipo === 'moeda' || tipo === 'numero') && typeof v === 'number' && Number.isFinite(v)) {
     const s =
       tipo === 'numero'
@@ -80,7 +84,7 @@ function celula(ref: string, tipo: TipoColuna, bruto: ValorCelula) {
 
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="2"><numFmt numFmtId="164" formatCode="&quot;R$&quot;\\ #,##0.00;[Red]\\-&quot;R$&quot;\\ #,##0.00"/><numFmt numFmtId="165" formatCode="dd/mm/yyyy"/></numFmts>
+<numFmts count="3"><numFmt numFmtId="164" formatCode="&quot;R$&quot;\\ #,##0.00;[Red]\\-&quot;R$&quot;\\ #,##0.00"/><numFmt numFmtId="165" formatCode="dd/mm/yyyy"/><numFmt numFmtId="166" formatCode="0.0000%"/></numFmts>
 <fonts count="5">
 <font><sz val="11"/><name val="Calibri"/></font>
 <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
@@ -91,7 +95,7 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1E2A5A"/><bgColor indexed="64"/></patternFill></fill></fills>
 <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="10">
+<cellXfs count="12">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
 <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
@@ -102,6 +106,8 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <xf numFmtId="164" fontId="4" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+<xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+<xf numFmtId="166" fontId="4" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`
