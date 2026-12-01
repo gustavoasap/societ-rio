@@ -404,3 +404,24 @@ describe('conferirMes', () => {
     expect(conferirMes(calcularCmv(ok, [], cfg), ok, cfg, { arquivos: [] })).toEqual([])
   })
 })
+
+describe('ajuste manual de itens (meia nota)', () => {
+  it('quantidade e valor unitário editados entram no custo médio; créditos acompanham', async () => {
+    const { calcularCmv, configPadrao, chaveItem, resumoNotas } = await import('./calculo')
+    const movs = [mov({ qtd: 100, custo: 1000, icms: 120, nota: '10' }), mov({ t: 'S', cfop: '5102', qtd: 10, valor: 300 })]
+    const k = chaveItem(movs[0])
+    // meia nota: 50 un. a 10,00
+    const cfg = { ...configPadrao('simples'), ajustesItens: { [k]: { qtd: 50, unit: 10 } } }
+    const l = calcularCmv(movs, [], cfg).linhas[0]
+    expect(l.compQ).toBe(50)
+    expect(l.compV).toBe(500)
+    expect(l.efQ).toBe(40)
+    expect(l.cmv).toBe(100)
+    expect(resumoNotas(movs, cfg)[0]).toMatchObject({ ajustada: true, qtd: 50, custo: 500 })
+    // valor unitário editado no Lucro Real: ICMS proporcional (120 × 0,8 = 96)
+    const real = { ...configPadrao('real'), ajustesItens: { [k]: { qtd: 100, unit: 8 } } }
+    expect(calcularCmv(movs, [], real).linhas[0].compV).toBe(704)
+    // sem ajuste, a nota inteira
+    expect(calcularCmv(movs, [], configPadrao('simples')).linhas[0].compV).toBe(1000)
+  })
+})

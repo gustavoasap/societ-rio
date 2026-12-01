@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
-import { AlertTriangle, ArrowRightLeft, Check, Eye, EyeOff, ClipboardPaste, Link2, Plus, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react'
+import { AlertTriangle, ArrowRightLeft, Check, Eye, EyeOff, Pencil, ClipboardPaste, Link2, Plus, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react'
 import { classificarCfop, labelNatureza } from '../../tributario/engine/cfop'
 import type { MovEstoque } from '../../tributario/engine/estoque'
 import {
@@ -12,6 +12,9 @@ import {
   devolucoesSemCompra,
   devolucaoMaiorQueCompra,
   chaveNota,
+  chaveItem,
+  ajustarItem,
+  type AjusteItem,
   custoLiquido,
   vinculoDe,
   sugestoesNcm,
@@ -347,6 +350,7 @@ export function AbaNotas({
   }
   const fora = notas.filter((n) => n.excluida || n.foraPorCfop)
   const orfas = useMemo(() => devolucoesSemCompra(movimento, config), [movimento, config])
+  const [editando, setEditando] = useState<ResumoNota | null>(null)
 
   return (
     <div className="space-y-3">
@@ -428,6 +432,11 @@ export function AbaNotas({
                   ) : (
                     <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[0.7rem] font-semibold text-emerald-700">Considerada</span>
                   )}
+                  {n.ajustada && !n.excluida && !n.foraPorCfop && !n.movidaPara && (
+                    <span className="ml-1 rounded-full bg-violet-50 px-2 py-0.5 text-[0.7rem] font-semibold text-violet-700" title="Quantidade ou valor unitário editado à mão">
+                      Ajustada
+                    </span>
+                  )}
                 </td>
                 <td className={tdL}>
                   {n.tratamento === 'compra' ? (
@@ -460,9 +469,14 @@ export function AbaNotas({
                           <Eye className="h-3.5 w-3.5" /> Considerar
                         </button>
                       ) : (
-                        <button className="btn-secondary btn-sm" onClick={() => marcar([n.chave], false)} title="Tirar a nota do CMV (ex.: compra devolvida)">
-                          <EyeOff className="h-3.5 w-3.5" /> Desconsiderar
-                        </button>
+                        <>
+                          <button className="btn-secondary btn-sm" onClick={() => marcar([n.chave], false)} title="Tirar a nota do CMV (ex.: compra devolvida)">
+                            <EyeOff className="h-3.5 w-3.5" /> Desconsiderar
+                          </button>
+                          <button className="btn-secondary btn-sm" onClick={() => setEditando(n)} title="Editar quantidade ou valor unitário dos itens (meia nota)">
+                            <Pencil className="h-3.5 w-3.5" /> Editar itens
+                          </button>
+                        </>
                       ))}
                   {n.movidaPara ? (
                     <span className="inline-flex items-center gap-1 text-xs text-amber-700">
@@ -505,7 +519,182 @@ export function AbaNotas({
           </tbody>
         </table>
       </Tabela>
+      {editando && (
+        <EditorItensNota
+          nota={editando}
+          itens={movimento.filter((m) => chaveNota(m) === editando.chave)}
+          config={config}
+          onClose={() => setEditando(null)}
+          onSalvar={(ajustes) => {
+            onConfig({ ...config, ajustesItens: ajustes })
+            setEditando(null)
+          }}
+        />
+      )}
     </div>
+  )
+}
+
+/** Edição manual dos itens de uma nota: quantidade e valor unitário considerados ("meia nota"). */
+function EditorItensNota({
+  nota,
+  itens,
+  config,
+  onClose,
+  onSalvar,
+}: {
+  nota: ResumoNota
+  itens: MovCmv[]
+  config: ConfigCmv
+  onClose: () => void
+  onSalvar: (ajustes: Record<string, AjusteItem>) => void
+}) {
+  const unitOriginal = (m: MovCmv) => (m.qtd ? m.custo / m.qtd : 0)
+  const [valores, setValores] = useState<Record<string, { qtd: string; unit: string }>>(() =>
+    Object.fromEntries(
+      itens.map((m) => {
+        const a = config.ajustesItens?.[chaveItem(m)]
+        return [chaveItem(m), { qtd: String(a?.qtd ?? m.qtd).replace('.', ','), unit: (a?.unit ?? unitOriginal(m)).toFixed(4).replace('.', ',') }]
+      }),
+    ),
+  )
+  const [pct, setPct] = useState('50')
+  const num = (t: string) => {
+    const x = Number(t.replace(/\./g, '').replace(',', '.'))
+    return Number.isFinite(x) ? x : NaN
+  }
+  const linhas = itens.map((m) => {
+    const v = valores[chaveItem(m)]
+    const qtd = num(v.qtd)
+    const unit = num(v.unit)
+    const total = Number.isFinite(qtd) && Number.isFinite(unit) ? Math.round(qtd * unit * 100) / 100 : NaN
+    const mudou = Math.abs(qtd - m.qtd) > 1e-9 || Math.abs(unit - unitOriginal(m)) > 0.00005
+    return { m, qtd, unit, total, mudou }
+  })
+  const valido = linhas.every((l) => Number.isFinite(l.total) && l.qtd >= 0 && l.unit >= 0)
+  const totalOrig = itens.reduce((s, m) => s + m.custo, 0)
+  const totalNovo = linhas.reduce((s, l) => s + (Number.isFinite(l.total) ? l.total : 0), 0)
+  const aplicarPct = () => {
+    const p = num(pct)
+    if (!Number.isFinite(p)) return
+    setValores(Object.fromEntries(itens.map((m) => [chaveItem(m), { qtd: String(Math.round(m.qtd * p * 100) / 10000).replace('.', ','), unit: unitOriginal(m).toFixed(4).replace('.', ',') }])))
+  }
+  const restaurar = () => setValores(Object.fromEntries(itens.map((m) => [chaveItem(m), { qtd: String(m.qtd).replace('.', ','), unit: unitOriginal(m).toFixed(4).replace('.', ',') }])))
+  function salvar() {
+    const novos = { ...(config.ajustesItens ?? {}) }
+    for (const l of linhas) {
+      const k = chaveItem(l.m)
+      if (l.mudou) novos[k] = { qtd: Math.round(l.qtd * 10000) / 10000, unit: Math.round(l.unit * 10000) / 10000 }
+      else delete novos[k]
+    }
+    onSalvar(novos)
+  }
+  return (
+    <Modal
+      title={`Editar itens da NF ${nota.nota}`}
+      subtitulo={`${nota.nome} · ${nota.tratamento === 'compra' ? 'Compra' : 'Devolução de compra'} · ${nota.data ? nota.data.split('-').reverse().join('/') : ''}`}
+      largura="max-w-7xl"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn-ghost mr-auto" onClick={restaurar}>
+            <RotateCcw className="h-4 w-4" /> Voltar ao original
+          </button>
+          <button className="btn-secondary" onClick={onClose}>
+            Cancelar
+          </button>
+          <button className="btn-primary" onClick={salvar} disabled={!valido}>
+            Aplicar ajuste
+          </button>
+        </>
+      }
+    >
+      <p className="rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-800">
+        Use para “meia nota” ou nota com quantidade/valor diferente do recebido: informe a quantidade e o valor unitário que devem entrar no CMV. O valor unitário é o
+        custo de compra por unidade (produtos − desconto + frete + seguro + outras despesas + IPI + ICMS-ST); os créditos de ICMS/PIS/COFINS, quando houver, acompanham na
+        mesma proporção. O ajuste vale só neste mês e fica marcado como “Ajustada”.
+      </p>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-slate-600">Considerar</span>
+        <input className="input w-20 py-1.5 text-right" value={pct} onChange={(e) => setPct(e.target.value)} inputMode="decimal" aria-label="Percentual da nota" />
+        <span className="text-slate-600">% das quantidades de todos os itens</span>
+        <button className="btn-secondary btn-sm" onClick={aplicarPct}>
+          Aplicar
+        </button>
+      </div>
+      <div className="overflow-x-auto rounded-xl bg-white ring-1 ring-slate-200">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50">
+            <tr className="border-b border-slate-200">
+              <th className={thL}>Produto</th>
+              <th className={thL}>NCM · CFOP</th>
+              <th className={th}>Qtd na nota</th>
+              <th className={th}>V. unit. na nota</th>
+              <th className={th}>Total na nota</th>
+              <th className={th}>Qtd considerada</th>
+              <th className={th}>V. unit. considerado</th>
+              <th className={th}>Total considerado</th>
+            </tr>
+          </thead>
+          <tbody>
+            {linhas.map(({ m, total, mudou }) => {
+              const k = chaveItem(m)
+              return (
+                <tr key={k} className={`border-b border-slate-100 ${mudou ? 'bg-violet-50/50' : ''}`}>
+                  <td className={tdL}>
+                    <div className="max-w-56 truncate" title={m.desc}>
+                      {m.desc}
+                    </div>
+                    <div className="font-mono text-xs text-slate-400">
+                      {m.cod} {m.un && `· ${m.un}`}
+                    </div>
+                  </td>
+                  <td className={`${tdL} font-mono text-xs whitespace-nowrap`}>
+                    {fmtNcm(m.ncm)} · {m.cfop}
+                  </td>
+                  <td className={td}>{fmtQtd(m.qtd)}</td>
+                  <td className={td}>{fmtNum(unitOriginal(m), 4)}</td>
+                  <td className={td}>{fmtNum(m.custo)}</td>
+                  <td className={td}>
+                    <input
+                      className="input w-24 py-1 text-right"
+                      inputMode="decimal"
+                      value={valores[k].qtd}
+                      onChange={(e) => setValores({ ...valores, [k]: { ...valores[k], qtd: e.target.value } })}
+                      aria-label="Quantidade considerada"
+                    />
+                  </td>
+                  <td className={td}>
+                    <input
+                      className="input w-28 py-1 text-right"
+                      inputMode="decimal"
+                      value={valores[k].unit}
+                      onChange={(e) => setValores({ ...valores, [k]: { ...valores[k], unit: e.target.value } })}
+                      aria-label="Valor unitário considerado"
+                    />
+                  </td>
+                  <td className={`${td} font-semibold ${Number.isFinite(total) ? '' : 'text-rose-600'}`}>{Number.isFinite(total) ? fmtNum(total) : 'inválido'}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+          <tfoot className="bg-slate-50 font-bold">
+            <tr>
+              <td className={tdL} colSpan={4}>
+                Total da nota
+              </td>
+              <td className={td}>{fmtNum(totalOrig)}</td>
+              <td className={td} colSpan={2} />
+              <td className={td}>{fmtNum(totalNovo)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <p className="text-xs text-slate-500">
+        Diferença: {fmtMoeda(totalNovo - totalOrig)} ({totalOrig ? ((totalNovo / totalOrig) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) : '—'}% da nota). Clique em Salvar na
+        apuração depois de aplicar.
+      </p>
+    </Modal>
   )
 }
 
@@ -991,7 +1180,10 @@ function ItensImportados({ titulo, movimento, config, onClose }: { titulo: strin
   const linhas = useMemo(
     () =>
       movimento
-        .map((m) => ({ m, fora: motivoFora(m, config, porCfop), trat: tratamentoCfop(m.cfop, config) }))
+        .map((m0) => {
+          const m = ajustarItem(m0, config)
+          return { m, fora: motivoFora(m, config, porCfop), trat: tratamentoCfop(m.cfop, config) }
+        })
         .sort((a, b) => a.m.t.localeCompare(b.m.t) || (a.m.data ?? '').localeCompare(b.m.data ?? '') || a.m.cfop.localeCompare(b.m.cfop) || a.m.ncm.localeCompare(b.m.ncm)),
     [movimento, config],
   )
@@ -1593,7 +1785,8 @@ export function DetalheNcm({
   // linhas do NCM e vendas de kits/vínculos que baixam este NCM
   const linhas = useMemo(() => {
     const out: { m: MovCmv; fator: number; kit: string | null; fora: string | null; trat: MovEstoque }[] = []
-    for (const m of movimento) {
+    for (const m0 of movimento) {
+      const m = ajustarItem(m0, config) // itens editados à mão aparecem com a quantidade/valor considerados
       const trat = tratamentoCfop(m.cfop, config)
       const v = trat === 'venda' || trat === 'dev_venda' ? vinculoDe(m, vinculos) : null
       if (v) {
@@ -1770,6 +1963,7 @@ export function DetalheNcm({
                         ) : (
                           <span className="text-emerald-700">✓ entra</span>
                         )}
+                        {config.ajustesItens?.[chaveItem(m)] && <span className="ml-1 font-semibold text-violet-700">· ajustado à mão</span>}
                         {!bloqueado && kn && !m.arq.startsWith(ARQ_MOVIDA) && !config.notasMovidas?.[kn] && !porCfop.has(kn) && (
                           <div>
                             {config.notasExcluidas.includes(kn) ? (
