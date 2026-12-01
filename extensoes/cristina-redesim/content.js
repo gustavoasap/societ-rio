@@ -539,11 +539,13 @@
         // etapa de navegação já feita (você abriu a tela direto)? pula para a primeira etapa desta página
         const prox = etapas.findIndex((e, i) => i > job.passo && e.aqui());
         if (prox > job.passo && etapas.slice(job.passo, prox).every((e) => e.nav)) { job.passo = prox; await store.set({ job }); continue; }
-        if (TOPO) mostrarPainel(`Viabilidade de <b>${esc(job.processo.razao)}</b><br>Etapa ${job.passo + 1}/${etapas.length}: ${esc(et.nome)}<br><small>Esperando a tela certa (faça o login gov.br se pedir).</small><br><button id="cr-parar">Parar</button>`);
+        if (TOPO) { mostrarPainel(`Viabilidade de <b>${esc(job.processo.razao)}</b><br>Etapa ${job.passo + 1}/${etapas.length}: ${esc(et.nome)}<br><small>Esperando a tela certa (faça o login gov.br se pedir).</small><br><button id="cr-parar">Parar</button>`);
+          chrome.storage.local.set({ robo: { tabId: await meuTab(), etapa: `${job.passo + 1}/${etapas.length} ${et.nome}`, esperando: true, url: location.host + location.pathname } }); }
         const bp = document.getElementById("cr-parar"); if (bp) bp.onclick = async () => { await msg({ type: "parar" }); esconderPainel(); };
         return; // outra aba/página continua
       }
       mostrarPainel(`Viabilidade de <b>${esc(job.processo.razao)}</b><br>Etapa ${job.passo + 1}/${etapas.length}: ${esc(et.nome)}<br><button id="cr-parar">Parar</button>`);
+      chrome.storage.local.set({ robo: { tabId: await meuTab(), etapa: `${job.passo + 1}/${etapas.length} ${et.nome}`, esperando: false, url: location.host + location.pathname } });
       const bp = document.getElementById("cr-parar"); if (bp) bp.onclick = async () => { await msg({ type: "parar" }); esconderPainel(); };
       try {
         if (et.nav) { job.passo++; job.log = avisos; job.ultimoNav = Date.now(); await store.set({ job }); await et.fn(); await sleep(1500); }

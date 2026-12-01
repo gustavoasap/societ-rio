@@ -253,7 +253,8 @@ async function comecarPreenchimento(processoId, extra = {}) {
   if (!roteiro) throw new Error("Por enquanto eu só faço viabilidade de ABERTURA. Para alteração, me ensine com uma aula de alteração.");
   const { autoFinalizar = true } = await chrome.storage.local.get("autoFinalizar");
   const tab = await abaRedesim(true);
-  if (extra.recomecar) await chrome.tabs.update(tab.id, { url: URL_NOVA_VIAB });
+  await chrome.tabs.update(tab.id, { url: extra.recomecar ? URL_NOVA_VIAB : C.URL_REDESIM, active: true });
+  try { await chrome.windows.update(tab.windowId, { focused: true }); } catch (_) {}
   await chrome.storage.local.set({ ultimoProcesso: { id: proc.id, razao: proc.razao }, job: { ativo: true, roteiro, autoFinalizar, naFila: !!extra.naFila, tabId: tab.id, passo: 0, processo: { id: proc.id, razao: proc.razao }, dic: proc.dic, log: [], inicio: Date.now(), tarefaSasuke: extra.tarefaSasuke || null } });
   try { await chrome.tabs.sendMessage(tab.id, { type: "acordar" }); } catch (_) {}
   return { total: "todos os", faltando: proc.faltando };
@@ -366,6 +367,27 @@ async function checarPonte() {
     await comecarPreenchimento(achados[0].id, { tarefaSasuke: t.id });
   } catch (e) { /* tenta de novo no próximo ciclo */ } finally { checando = false; }
 }
+// Onde a Cristina está agora (aba, endereço, etapa) – para o popup e para avisar se ficar parada
+async function estadoRobo() {
+  const { job, robo } = await chrome.storage.local.get(["job", "robo"]);
+  if (!job || !job.ativo) return null;
+  let url = "", existe = true;
+  try { url = (await chrome.tabs.get(job.tabId)).url || ""; } catch (_) { existe = false; }
+  const host = (() => { try { return new URL(url).host; } catch (_) { return ""; } })();
+  const login = /acesso\.gov\.br|sso\.|login|autenticacao/i.test(url);
+  return { razao: job.processo.razao, abaExiste: existe, host, login, etapa: robo && robo.tabId === job.tabId ? robo.etapa : "", esperando: robo && robo.tabId === job.tabId ? robo.esperando : false, desde: job.inicio };
+}
+async function vigiarParada() {
+  const e = await estadoRobo();
+  if (!e) return;
+  const { avisoParada } = await chrome.storage.local.get("avisoParada");
+  const chave = e.razao + "|" + e.host + "|" + e.etapa;
+  if (!e.abaExiste) { avisar("Cristina perdeu a aba", "A aba do Redesim foi fechada. Clique em Parar no popup e comece de novo.", "cristina-parada"); return; }
+  if ((e.login || e.esperando) && avisoParada !== chave) {
+    await chrome.storage.local.set({ avisoParada: chave });
+    avisar("Cristina precisa de você", e.login ? `Faça o login no gov.br na aba do Redesim para eu fazer ${e.razao}.` : `Estou esperando a tela certa para ${e.razao} (${e.etapa}). Veja o painel rosa na aba do Redesim.`, "cristina-parada");
+  }
+}
 // Se o Redesim abrir a próxima tela numa aba nova (a partir da aba do robô), o trabalho muda junto
 chrome.tabs.onCreated.addListener(async (tab) => {
   if (!tab.openerTabId) return;
@@ -373,7 +395,7 @@ chrome.tabs.onCreated.addListener(async (tab) => {
   if (job && job.ativo && job.tabId === tab.openerTabId && Date.now() - (job.ultimoNav || 0) < 15000) { job.tabId = tab.id; await chrome.storage.local.set({ job }); }
 });
 chrome.alarms.get("cristina-ponte", (al) => { if (!al) chrome.alarms.create("cristina-ponte", { periodInMinutes: 0.5 }); });
-chrome.alarms.onAlarm.addListener((al) => { if (al.name === "cristina-ponte") checarPonte(); });
+chrome.alarms.onAlarm.addListener((al) => { if (al.name === "cristina-ponte") { checarPonte(); vigiarParada(); } });
 
 // =====================================================================
 // MENSAGENS (popup e página do Redesim)
@@ -408,6 +430,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         case "fila": return reply({ ok: true, data: await comecarFila(msg.ids) });
         case "proximaFila": await proximoDaFila(); return reply({ ok: true });
         case "estadoFila": { const { fila } = await chrome.storage.local.get("fila"); return reply({ ok: true, data: fila || null }); }
+        case "estadoRobo": return reply({ ok: true, data: await estadoRobo() });
+        case "verAba": { const { job } = await chrome.storage.local.get("job"); if (job && job.tabId) { const t = await chrome.tabs.get(job.tabId); await chrome.windows.update(t.windowId, { focused: true }); await chrome.tabs.update(t.id, { active: true }); } return reply({ ok: true }); }
         case "fim": await fimPreenchimento(msg.status, msg.texto); return reply({ ok: true });
         case "salvarViabilidade": return reply({ ok: true, data: await salvarViabilidade(msg.id, msg.numero) });
         case "historico": { const { historico = [] } = await chrome.storage.local.get("historico"); return reply({ ok: true, data: historico.slice(0, 5) }); }

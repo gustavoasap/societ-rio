@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Cristina – Viabilidade e DBE (ASAP)",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Viabilidade no VRE | REDESIM SP e (aprendendo) DBE no Coletor Nacional, com os dados de Processos Societários do Portal ASAP.",
   "permissions": [
     "storage",

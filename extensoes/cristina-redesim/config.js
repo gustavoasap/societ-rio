@@ -5,7 +5,7 @@ self.CRISTINA_CONFIG = {
   SUPABASE_URL: "https://zpffbnhtzlphuewctpsk.supabase.co",
   SUPABASE_KEY: "sb_publishable_AlIwF3FxbgtSX6Ri2tVjJg_cDIhrlBE",
   // Página inicial do VRE | REDESIM (o login com gov.br é sempre seu)
-  URL_REDESIM: "https://vreredesim.sp.gov.br/",
+  URL_REDESIM: "https://vreredesim.sp.gov.br/integrador/dashboard",
   // Botões em que a Cristina NUNCA clica sozinha: ela para antes e espera você revisar.
   BOTOES_PROIBIDOS: /transmitir|enviar|protocolar|finalizar|concluir pedido|confirmar envio|assinar|pagar|gerar (guia|darf|boleto)/i,
   // Número da viabilidade no portal: 3 letras + 10 números (ex.: SPN2633893093)

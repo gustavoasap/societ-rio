@@ -100,10 +100,21 @@ async function mostrarFila() {
   if (!f || (!f.ativa && !f.resultados.length)) { $("filaStatus").classList.add("hidden"); return; }
   $("filaStatus").classList.remove("hidden");
   const atualTxt = f.ativa ? (f.aguardando ? "Esperando você finalizar e clicar em “Próxima” no painel." : `Fazendo ${Math.min(f.i + 1, f.ids.length)} de ${f.ids.length}…`) : (f.parada ? "Fila parada por você." : "Fila terminada.");
-  $("filaStatus").innerHTML = `<h4>Fila</h4><small>${esc(atualTxt)}</small>` +
+  let onde = "";
+  if (f.ativa) {
+    const e = (await send({ type: "estadoRobo" })).data;
+    if (e) onde = `<div class="res"><b>${esc(e.razao)}</b><br>` +
+      (!e.abaExiste ? `<span class="falta">A aba do Redesim foi fechada. Clique em Parar e comece de novo.</span>`
+        : e.login ? `<span class="falta">Esperando você fazer o login no gov.br.</span>`
+        : e.etapa ? `Etapa ${esc(e.etapa)}${e.esperando ? ` – <span class="falta">esperando a tela certa (${esc(e.host)})</span>` : ""}`
+        : `Abrindo o Redesim (${esc(e.host || "carregando")})…`) +
+      `<br><button id="btnVerAba" class="sec" style="padding:5px;margin-top:5px">Ir para a aba da Cristina</button></div>`;
+  }
+  $("filaStatus").innerHTML = `<h4>Fila</h4><small>${esc(atualTxt)}</small>` + onde +
     (f.resultados.length ? `<div class="res">${f.resultados.map((x) => `${ST[x.status] || ""} <b>${esc(x.razao)}</b>: ${esc(x.status === "concluida" ? (x.texto.match(/[A-Z]{3}\d{10}/) || [x.texto])[0] : x.texto)}`).join("<br>")}</div>` : "");
 }
 setInterval(mostrarFila, 2000);
+document.addEventListener("click", (ev) => { if (ev.target && ev.target.id === "btnVerAba") send({ type: "verAba" }); });
 
 async function mostrarAula() {
   const r = await send({ type: "aula" });
