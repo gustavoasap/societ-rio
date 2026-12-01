@@ -14,14 +14,14 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.117.1",
+    "@tesseract.js-data/por": "^1.0.0",
     "fflate": "^0.8.3",
     "lucide-react": "^1.48.0",
     "node-forge": "^1.4.3",
     "pdfjs-dist": "^4.10.38",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "tesseract.js": "^6.0.1",
-    "@tesseract.js-data/por": "^1.0.0"
+    "tesseract.js": "^6.0.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",
@@ -30,10 +30,12 @@
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.1.1",
+    "@xmldom/xmldom": "^0.9.12",
     "oxlint": "^1.81.0",
     "tailwindcss": "^4.3.3",
     "typescript": "~6.0.2",
     "vite": "^8.3.0",
-    "vitest": "^5.0.1"
+    "vitest": "^5.0.1",
+    "xml-crypto": "^6.4.0"
   }
 }

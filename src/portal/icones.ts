@@ -18,6 +18,7 @@ import {
   Receipt,
   Scale,
   Search,
+  Send,
   ShieldCheck,
   Truck,
   UserCog,
@@ -52,6 +53,7 @@ export const ICONES: Record<string, { icone: LucideIcon; label: string }> = {
   BookOpen: { icone: BookOpen, label: 'Manual' },
   ShieldCheck: { icone: ShieldCheck, label: 'Certidão' },
   Search: { icone: Search, label: 'Consulta' },
+  Send: { icone: Send, label: 'Envio / transmissão' },
   Wrench: { icone: Wrench, label: 'Ferramenta' },
 }
 
