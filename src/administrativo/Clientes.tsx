@@ -777,7 +777,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                       return (
                         <Fragment key={c.id}>
                           <tr className={`transition ${expandidos.has(c.id) ? 'bg-brand-50/40' : 'hover:bg-slate-50/70'}`}>
-                            <td className="py-3 pr-3 pl-5 font-mono text-xs text-slate-400 tabular-nums">{String(c.codigo).padStart(3, '0')}</td>
+                            <td className="py-3 pr-3 pl-5 font-mono text-sm font-semibold text-slate-700 tabular-nums">{String(c.codigo).padStart(3, '0')}</td>
                             <td className="min-w-56 px-3 py-3">
                               <button
                                 className="cursor-pointer text-left font-semibold text-slate-900 hover:text-brand-600"
