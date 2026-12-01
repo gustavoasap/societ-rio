@@ -419,7 +419,11 @@ export function RelatorioMensal({ empresa, d, sujo, onVoltar }: { empresa: Empre
             )}
             <li>
               Notas de compra: {notas.filter((x) => !x.excluida && !x.movidaPara && !x.foraPorCfop).length} considerada(s),{' '}
-              {notas.filter((x) => x.excluida || x.foraPorCfop).length} desconsiderada(s), {notas.filter((x) => x.movidaPara).length} levada(s) para outra competência.
+              {notas.filter((x) => x.excluida || x.foraPorCfop).length} desconsiderada(s), {notas.filter((x) => x.movidaPara).length} levada(s) para outra competência
+              {notas.some((x) => x.cedidaPara || x.veioDeEmpresa)
+                ? `, ${notas.filter((x) => x.veioDeEmpresa).length} trazida(s) de outra empresa e ${notas.filter((x) => x.cedidaPara).length} cedida(s) a outra empresa (intercompany, sem crédito de impostos na empresa que vendeu)`
+                : ''}
+              .
             </li>
           </ul>
         </Bloco>
@@ -466,8 +470,8 @@ export function RelatorioMensal({ empresa, d, sujo, onVoltar }: { empresa: Empre
             </thead>
             <tbody>
               {notas.map((x) => (
-                <tr key={x.chave} className={x.excluida || x.movidaPara || x.foraPorCfop ? 'text-slate-400' : ''}>
-                  <td className={tdL}>{x.foraPorCfop ? `Fora (CFOP ${x.foraPorCfop})` : x.movidaPara ? `Em ${mesCurto(x.movidaPara)}` : x.excluida ? 'Desconsiderada' : x.veioDe ? `Veio de ${mesCurto(x.veioDe)}` : 'Considerada'}
+                <tr key={x.chave} className={x.excluida || x.movidaPara || x.foraPorCfop || x.cedidaPara ? 'text-slate-400' : ''}>
+                  <td className={tdL}>{x.cedidaPara ? `Cedida à empresa ${String(x.cedidaPara.codigo).padStart(3, '0')}` : x.veioDeEmpresa ? `Veio da empresa ${String(x.veioDeEmpresa.codigo).padStart(3, '0')} (intercompany)` : x.foraPorCfop ? `Fora (CFOP ${x.foraPorCfop})` : x.movidaPara ? `Em ${mesCurto(x.movidaPara)}` : x.excluida ? 'Desconsiderada' : x.veioDe ? `Veio de ${mesCurto(x.veioDe)}` : 'Considerada'}
                     {x.ajustada && !x.excluida && !x.foraPorCfop && !x.movidaPara ? ' · ajustada à mão' : ''}
                   </td>
                   <td className={tdL}>{x.tratamento === 'compra' ? 'Compra' : 'Dev. compra'}</td>

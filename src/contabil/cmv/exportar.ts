@@ -111,7 +111,7 @@ export function planilhaCmv(p: {
       { titulo: 'Custo', tipo: 'moeda' },
     ],
     linhas: resumoNotas(p.movimento, config).map((n) => [
-      n.foraPorCfop ? `Não — CFOP ${n.foraPorCfop} desconsiderado` : n.movidaPara ? `Não — levada para ${n.movidaPara.slice(5)}/${n.movidaPara.slice(0, 4)}` : n.excluida ? 'Não' : n.veioDe ? `Sim — veio de ${n.veioDe.slice(5)}/${n.veioDe.slice(0, 4)}` : n.ajustada ? 'Sim — itens ajustados à mão' : 'Sim',
+      n.cedidaPara ? `Não — cedida à empresa ${String(n.cedidaPara.codigo).padStart(3, '0')} (intercompany)` : n.veioDeEmpresa ? `Sim — veio da empresa ${String(n.veioDeEmpresa.codigo).padStart(3, '0')} (intercompany, sem crédito)` : n.foraPorCfop ? `Não — CFOP ${n.foraPorCfop} desconsiderado` : n.movidaPara ? `Não — levada para ${n.movidaPara.slice(5)}/${n.movidaPara.slice(0, 4)}` : n.excluida ? 'Não' : n.veioDe ? `Sim — veio de ${n.veioDe.slice(5)}/${n.veioDe.slice(0, 4)}` : n.ajustada ? 'Sim — itens ajustados à mão' : 'Sim',
       n.tratamento === 'compra' ? 'Compra' : 'Devolução de compra',
       n.data || null,
       n.nota,

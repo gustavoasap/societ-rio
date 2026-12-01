@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
-import { AlertTriangle, ArrowRightLeft, Check, Eye, EyeOff, Pencil, ClipboardPaste, Link2, Plus, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react'
+import { AlertTriangle, ArrowRightLeft, Building2, Check, Eye, EyeOff, Pencil, ClipboardPaste, Link2, Plus, RotateCcw, Search, Trash2, Undo2 } from 'lucide-react'
 import { classificarCfop, labelNatureza } from '../../tributario/engine/cfop'
 import type { MovEstoque } from '../../tributario/engine/estoque'
 import {
@@ -323,6 +323,8 @@ export function AbaNotas({
   onConfig,
   onMover,
   onDesfazer,
+  onTrazer,
+  onDesfazerIntercompany,
   bloqueado,
 }: {
   movimento: MovCmv[]
@@ -330,16 +332,18 @@ export function AbaNotas({
   onConfig: (c: ConfigCmv) => void
   onMover: (n: ResumoNota) => void
   onDesfazer: (n: ResumoNota) => void
+  onTrazer: () => void
+  onDesfazerIntercompany: (n: ResumoNota) => void
   bloqueado: boolean
 }) {
   const [busca, setBusca] = useState('')
-  const [filtro, setFiltro] = useState<'todas' | 'excluidas' | 'compra' | 'dev_compra' | 'movidas'>('todas')
+  const [filtro, setFiltro] = useState<'todas' | 'excluidas' | 'compra' | 'dev_compra' | 'movidas' | 'intercompany'>('todas')
   const notas = useMemo(() => resumoNotas(movimento, config), [movimento, config])
   const lista = useMemo(() => {
     const t = semAcento(busca.trim())
     return notas.filter(
       (n) =>
-        (filtro === 'todas' || (filtro === 'excluidas' ? n.excluida || n.foraPorCfop : filtro === 'movidas' ? n.movidaPara || n.veioDe : n.tratamento === filtro)) &&
+        (filtro === 'todas' || (filtro === 'intercompany' ? n.cedidaPara || n.veioDeEmpresa : filtro === 'excluidas' ? n.excluida || n.foraPorCfop : filtro === 'movidas' ? n.movidaPara || n.veioDe : n.tratamento === filtro)) &&
         (!t || n.nota.includes(t) || semAcento(n.nome).includes(t) || n.doc.includes(t.replace(/\D/g, '') || '§') || n.ncms.some((x) => x.includes(t.replace(/\D/g, '') || '§'))),
     )
   }, [notas, busca, filtro])
@@ -382,6 +386,7 @@ export function AbaNotas({
           <option value="dev_compra">Devoluções de compra</option>
           <option value="excluidas">Desconsideradas ({fora.length})</option>
           <option value="movidas">Com competência alterada ({notas.filter((n) => n.movidaPara || n.veioDe).length})</option>
+          <option value="intercompany">Intercompany ({notas.filter((n) => n.cedidaPara || n.veioDeEmpresa).length})</option>
         </select>
         {!bloqueado && lista.length > 0 && (
           <div className="flex gap-1.5">
@@ -392,6 +397,11 @@ export function AbaNotas({
               Desconsiderar as {lista.length} listadas
             </button>
           </div>
+        )}
+        {!bloqueado && (
+          <button className="btn-secondary btn-sm" onClick={onTrazer} title="Nota faturada para outra empresa (não filial) e vendida por esta">
+            <Building2 className="h-3.5 w-3.5" /> Trazer nota de outra empresa
+          </button>
         )}
         <span className="ml-auto text-xs text-slate-500">
           Desconsideradas: {fora.length} nota(s) · {fmtMoeda(fora.reduce((s, n) => s + n.custo, 0))}
@@ -415,9 +425,17 @@ export function AbaNotas({
           </thead>
           <tbody>
             {lista.map((n) => (
-              <tr key={n.chave} className={`border-b border-slate-100 ${n.excluida || n.movidaPara || n.foraPorCfop ? 'bg-rose-50/40 text-slate-400' : ''}`}>
+              <tr key={n.chave} className={`border-b border-slate-100 ${n.excluida || n.movidaPara || n.foraPorCfop || n.cedidaPara ? 'bg-rose-50/40 text-slate-400' : ''}`}>
                 <td className={`${tdL} whitespace-nowrap`}>
-                  {n.foraPorCfop ? (
+                  {n.cedidaPara ? (
+                    <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[0.7rem] font-semibold text-indigo-700" title={`Cedida a ${n.cedidaPara.nome}: entra no CMV de lá`}>
+                      Cedida à {String(n.cedidaPara.codigo).padStart(3, '0')} ({mesCurto(n.cedidaPara.comp)})
+                    </span>
+                  ) : n.veioDeEmpresa ? (
+                    <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[0.7rem] font-semibold text-indigo-700" title={`Comprada por ${n.veioDeEmpresa.nome}; entra aqui sem crédito de impostos`}>
+                      Veio da {String(n.veioDeEmpresa.codigo).padStart(3, '0')} ({mesCurto(n.veioDeEmpresa.comp)})
+                    </span>
+                  ) : n.foraPorCfop ? (
                     <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[0.7rem] font-semibold text-slate-600" title="Mude o tratamento do CFOP na aba CFOPs para voltar a nota">
                       Fora pelo CFOP {n.foraPorCfop}
                     </span>
@@ -461,9 +479,16 @@ export function AbaNotas({
                 <td className={`${td} font-semibold`}>{fmtNum(n.custo)}</td>
                 <td className={`${tdL} whitespace-nowrap`}>
                   <div className="flex items-center gap-1">
+                    {(n.cedidaPara || n.veioDeEmpresa) && !bloqueado && (
+                      <button className="btn-secondary btn-sm" onClick={() => onDesfazerIntercompany(n)} title="Desfazer a nota intercompany nas duas empresas">
+                        <Undo2 className="h-3.5 w-3.5" /> Desfazer intercompany
+                      </button>
+                    )}
                     {!bloqueado &&
                       !n.movidaPara &&
                       !n.foraPorCfop &&
+                      !n.cedidaPara &&
+                      !n.veioDeEmpresa &&
                       (n.excluida ? (
                         <button className="btn-secondary btn-sm" onClick={() => marcar([n.chave], true)} title="Voltar a nota para o cálculo">
                           <Eye className="h-3.5 w-3.5" /> Considerar
@@ -499,7 +524,9 @@ export function AbaNotas({
                   ) : (
                     !bloqueado &&
                     !n.excluida &&
-                    !n.foraPorCfop && (
+                    !n.foraPorCfop &&
+                    !n.cedidaPara &&
+                    !n.veioDeEmpresa && (
                       <button className="btn-ghost btn-sm" title="Considerar esta nota em outra competência" onClick={() => onMover(n)}>
                         <ArrowRightLeft className="h-3.5 w-3.5" /> Mover
                       </button>
