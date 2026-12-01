@@ -108,9 +108,19 @@
   // 1) GRAVAR A AULA
   // =====================================================================
   let gravando = null;
-  async function addPasso(p) {
+  // Cada trabalho fica preso à sua aba: a aba que está preenchendo não grava aula,
+  // e a aula só é gravada na aba onde você começou a mexer.
+  let MEU_TAB = null;
+  const meuTab = async () => { if (MEU_TAB == null) { const r = await msg({ type: "meuTab" }); MEU_TAB = r && r.ok ? r.data : -1; } return MEU_TAB; };
+  async function abaDoRobo() { const { job } = await store.get("job"); return !!(job && job.ativo && job.tabId === (await meuTab())); }
+  async function podeGravarAqui(g) { if (!g || !g.ativo || (await abaDoRobo())) return false; return !g.tabId || g.tabId === (await meuTab()); }
+  // as anotações entram em fila (digitar e clicar logo em seguida não pode apagar uma delas)
+  let filaPassos = Promise.resolve();
+  const addPasso = (p) => (filaPassos = filaPassos.then(() => addPassoAgora(p)).catch(() => {}));
+  async function addPassoAgora(p) {
     const { gravando: g } = await store.get("gravando");
-    if (!g || !g.ativo) return;
+    if (!(await podeGravarAqui(g))) return;
+    if (!g.tabId) g.tabId = await meuTab(); // a aula fica com esta aba
     p.pagina = pagina(); p.quando = Date.now();
     const ult = g.passos[g.passos.length - 1];
     // o mesmo campo alterado de novo em seguida: fica só o último valor
@@ -139,8 +149,7 @@
     else if (el.tagName === "SELECT") { const o = el.options[el.selectedIndex]; valor = el.value; texto = o ? o.text.trim() : ""; }
     else valor = el.value;
     const fonte = typeof valor === "string" ? acharFonte(texto || valor, gravando.dic) : null;
-    addPasso({ tipo: "campo", campo, valor, texto, fonte });
-    atualizarPainelGravacao();
+    addPasso({ tipo: "campo", campo, valor, texto, fonte }).then(atualizarPainelGravacao);
   }
   function onClick(ev) {
     if (!gravando) return;
@@ -150,12 +159,11 @@
     const texto = textoDe(el).slice(0, 120);
     if (!texto && !el.id) return;
     const fonte = acharFonte(texto, gravando.dic, true);
-    addPasso({ tipo: "clique", alvo: { tag: el.tagName.toLowerCase(), id: idEstavel(el.id) ? el.id : "", texto }, fonte });
-    atualizarPainelGravacao();
+    addPasso({ tipo: "clique", alvo: { tag: el.tagName.toLowerCase(), id: idEstavel(el.id) ? el.id : "", texto }, fonte }).then(atualizarPainelGravacao);
   }
   async function atualizarPainelGravacao() {
     const { gravando: g } = await store.get("gravando");
-    if (!g || !g.ativo) return;
+    if (!(await podeGravarAqui(g))) return;
     const ult = g.passos[g.passos.length - 1];
     const ligados = g.passos.filter((p) => p.fonte).length;
     const rot = (k) => ((g.dic || []).find((x) => x.chave === k) || {}).rotulo || k;
@@ -198,7 +206,7 @@
   async function executar() {
     if (executando) return; executando = true;
     try {
-      { const { job } = await store.get("job"); if (job && job.ativo && job.roteiro) return await executarRoteiro(); }
+      { const { job } = await store.get("job"); if (!job || !job.ativo) return; if (job.tabId && job.tabId !== (await meuTab())) return; if (job.roteiro) return await executarRoteiro(); }
       for (;;) {
         const { job, aula } = await store.get(["job", "aula"]);
         if (!job || !job.ativo || !aula) return;
@@ -502,6 +510,7 @@
     for (;;) {
       const { job } = await store.get("job");
       if (!job || !job.ativo) return;
+      if (job.tabId && job.tabId !== (await meuTab())) return; // outra aba é a do robô
       const D = Object.fromEntries((job.dic || []).map((x) => [x.chave, x.valor]));
       const avisos = job.log || [];
       const etapas = etapasAbertura(D, avisos, !!job.autoFinalizar);
@@ -537,7 +546,7 @@
       mostrarPainel(`Viabilidade de <b>${esc(job.processo.razao)}</b><br>Etapa ${job.passo + 1}/${etapas.length}: ${esc(et.nome)}<br><button id="cr-parar">Parar</button>`);
       const bp = document.getElementById("cr-parar"); if (bp) bp.onclick = async () => { await msg({ type: "parar" }); esconderPainel(); };
       try {
-        if (et.nav) { job.passo++; job.log = avisos; await store.set({ job }); await et.fn(); await sleep(1500); }
+        if (et.nav) { job.passo++; job.log = avisos; job.ultimoNav = Date.now(); await store.set({ job }); await et.fn(); await sleep(1500); }
         else {
           await et.fn();
           // relê o job: a etapa pode ter gravado coisas nele (ex.: o número do protocolo)
@@ -560,6 +569,7 @@
   let numeroOferecido = "";
   async function procurarNumero() {
     if (!TOPO) return;
+    { const { job } = await store.get("job"); if (job && job.ativo && job.tabId !== (await meuTab())) return; }
     if (!/jucesp|vreredesim/i.test(location.host)) return; // o número da viabilidade só é lançado a partir da JUCESP/VRE
     const m = (document.body && document.body.innerText || "").match(REGEX_VIAB);
     if (!m || m[1] === numeroOferecido) return;
@@ -578,6 +588,7 @@
 
   // ---------------- início ----------------
   async function iniciar() {
+    await meuTab();
     const { gravando: g, job } = await store.get(["gravando", "job"]);
     if (g && g.ativo) { gravando = g; if (TOPO) atualizarPainelGravacao(); }
     if (job && job.ativo) executar();

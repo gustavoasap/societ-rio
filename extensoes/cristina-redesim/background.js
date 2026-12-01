@@ -366,6 +366,12 @@ async function checarPonte() {
     await comecarPreenchimento(achados[0].id, { tarefaSasuke: t.id });
   } catch (e) { /* tenta de novo no próximo ciclo */ } finally { checando = false; }
 }
+// Se o Redesim abrir a próxima tela numa aba nova (a partir da aba do robô), o trabalho muda junto
+chrome.tabs.onCreated.addListener(async (tab) => {
+  if (!tab.openerTabId) return;
+  const { job } = await chrome.storage.local.get("job");
+  if (job && job.ativo && job.tabId === tab.openerTabId && Date.now() - (job.ultimoNav || 0) < 15000) { job.tabId = tab.id; await chrome.storage.local.set({ job }); }
+});
 chrome.alarms.get("cristina-ponte", (al) => { if (!al) chrome.alarms.create("cristina-ponte", { periodInMinutes: 0.5 }); });
 chrome.alarms.onAlarm.addListener((al) => { if (al.name === "cristina-ponte") checarPonte(); });
 
@@ -415,6 +421,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
           if (msg.tecla === "Tab") { await k("rawKeyDown", "Tab", "Tab", 9); await k("keyUp", "Tab", "Tab", 9); }
           return reply({ ok: true });
         }
+        case "meuTab": return reply({ ok: true, data: sender.tab ? sender.tab.id : null });
         case "aceitarConfirm": {
           // Responde "OK" sozinho às caixas "Deseja realmente…?" do navegador nesta aba (só durante o Finalizar)
           await chrome.scripting.executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId || 0] }, world: "MAIN",
