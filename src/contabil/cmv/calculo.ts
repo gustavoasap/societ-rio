@@ -25,6 +25,8 @@ export interface MovCmv {
   nome: string
   nota?: string
   data?: string
+  /** nota de compra trazida de outra empresa (intercompany) */
+  ic?: EmpresaIntercompany
   qtd: number
   /** produtos − desconto + frete + seguro + outras despesas + IPI + ICMS-ST */
   custo: number
@@ -73,9 +75,22 @@ export interface ConfigCmv {
   produtosExcluidos?: string[]
   /** Itens de nota editados à mão ("meia nota"): chaveItem → quantidade e valor unitário considerados. Valem só no mês. */
   ajustesItens?: Record<string, AjusteItem>
+  /** Notas de compra cedidas a outra empresa (intercompany): saem do CMV desta e entram no da outra. */
+  notasCedidas?: Record<string, EmpresaIntercompany>
   /** Notas deste mês levadas para outra competência (chaveNota → AAAA-MM de destino). */
   notasMovidas?: Record<string, string>
 }
+
+/** Empresa do outro lado de uma nota intercompany e a competência dela. */
+export interface EmpresaIntercompany {
+  cliente: string
+  codigo: number
+  nome: string
+  comp: string // AAAA-MM
+}
+
+/** Prefixo do arquivo das linhas de nota trazidas de outra empresa (arq = 'intercompany:<cliente>:AAAA-MM'). */
+export const ARQ_IC = 'intercompany:'
 
 /** Prefixo do arquivo das linhas de nota trazidas de outro mês (arq = 'movida:AAAA-MM'). */
 export const ARQ_MOVIDA = 'movida:'
@@ -141,6 +156,7 @@ export function normalizarConfig(c: Partial<ConfigCmv> | null | undefined, regim
     deduzirManual: manual,
     vinculos: c?.vinculos ?? [],
     ajustesItens: c?.ajustesItens ?? {},
+    notasCedidas: c?.notasCedidas ?? {},
     produtosExcluidos: c?.produtosExcluidos ?? [],
     notasMovidas: c?.notasMovidas ?? {},
   }
@@ -262,7 +278,7 @@ export interface TotaisCmv {
 export interface ResultadoCmv {
   linhas: LinhaCmv[]
   totais: TotaisCmv
-  ignorados: { parceiros: number; notas: number; cfops: number; movidas: number; produtos: number; receitaProdutos: number }
+  ignorados: { parceiros: number; notas: number; cfops: number; movidas: number; produtos: number; receitaProdutos: number; cedidas?: number }
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100
@@ -314,7 +330,8 @@ export function calcularCmv(movOriginal: MovCmv[], estoqueInicial: EstoqueNcm[],
   const forParceiro = new Set(cfg.parceirosExcluidos)
   const forNota = new Set(cfg.notasExcluidas)
   const forNotaCfop = notasForaPorCfop(movimento, cfg)
-  const ignorados = { parceiros: 0, notas: 0, cfops: 0, movidas: 0, produtos: 0, receitaProdutos: 0 }
+  const ignorados = { parceiros: 0, notas: 0, cfops: 0, movidas: 0, produtos: 0, receitaProdutos: 0, cedidas: 0 }
+  const cedidas = cfg.notasCedidas ?? {}
   const forProduto = new Set(cfg.produtosExcluidos ?? [])
   const movidas = cfg.notasMovidas ?? {}
   for (const m of movimento) {
@@ -330,6 +347,10 @@ export function calcularCmv(movOriginal: MovCmv[], estoqueInicial: EstoqueNcm[],
       continue
     }
     const kn = chaveNota(m)
+    if (kn && cedidas[kn] && !m.ic) {
+      ignorados.cedidas++
+      continue
+    }
     if (kn && movidas[kn]) {
       ignorados.movidas++
       continue
@@ -545,6 +566,10 @@ export interface ResumoNota {
   foraPorCfop: string | null
   /** algum item com quantidade/valor editado à mão */
   ajustada: boolean
+  /** cedida a outra empresa (intercompany) */
+  cedidaPara: EmpresaIntercompany | null
+  /** trazida de outra empresa (intercompany) */
+  veioDeEmpresa: EmpresaIntercompany | null
 }
 
 /** Notas de compra (entradas) e de devolução de compra (saídas), para marcar as que não entram no CMV. */
@@ -581,6 +606,8 @@ export function resumoNotas(movOriginal: MovCmv[], cfg: ConfigCmv): ResumoNota[]
         veioDe: x.arq.startsWith(ARQ_MOVIDA) ? x.arq.slice(ARQ_MOVIDA.length) : null,
         foraPorCfop: porCfop.get(k) ?? null,
         ajustada: notaAjustada(k, cfg),
+        cedidaPara: x.ic ? null : (cfg.notasCedidas?.[k] ?? null),
+        veioDeEmpresa: x.ic ?? null,
       } as ResumoNota)
     r.itens += x.n
     r.qtd += x.qtd
@@ -766,6 +793,8 @@ export function motivoFora(m: MovCmv, cfg: ConfigCmv, foraPorCfop?: Map<string, 
   if ((cfg.parceirosExcluidos ?? []).includes(chaveParceiro(m))) return 'Fornecedor/cliente desconsiderado'
   if ((cfg.produtosExcluidos ?? []).includes(chaveProdutoVendido(m))) return 'Produto desconsiderado'
   const kn = chaveNota(m)
+  const cedida = kn && !m.ic ? cfg.notasCedidas?.[kn] : null
+  if (cedida) return `Nota cedida à empresa ${String(cedida.codigo).padStart(3, '0')} (${cedida.comp.slice(5)}/${cedida.comp.slice(0, 4)})`
   const destino = kn ? cfg.notasMovidas?.[kn] : null
   if (destino) return `Nota levada para ${destino.slice(5)}/${destino.slice(0, 4)}`
   if (kn && cfg.notasExcluidas.includes(kn)) return 'Nota desconsiderada'
@@ -811,7 +840,7 @@ export const devolucaoMaiorQueCompra = (l: LinhaCmv) => (l.devExcQ ?? 0) > 0 || 
  */
 export function devolucoesSemCompra(movimento: MovCmv[], cfg: ConfigCmv): Map<string, string[]> {
   const notas = resumoNotas(movimento, cfg)
-  const fora = (n: ResumoNota) => n.excluida || Boolean(n.movidaPara) || Boolean(n.foraPorCfop)
+  const fora = (n: ResumoNota) => n.excluida || Boolean(n.movidaPara) || Boolean(n.foraPorCfop) || Boolean(n.cedidaPara)
   const saida = new Map<string, string[]>()
   for (const d of notas) {
     if (d.tratamento !== 'dev_compra' || fora(d)) continue
@@ -975,6 +1004,8 @@ export interface Pendencia {
   ncms: string[]
   /** aba que resolve */
   aba: 'resultado' | 'vinculos' | 'notas' | 'cfops' | 'estoque' | 'arquivos'
+  /** ação automática de correção */
+  acao?: 'corrigir_intercompany'
 }
 
 /** Inconsistências do mês: o que impede o CMV de ficar certo (erro) e o que vale conferir (atenção). */
@@ -982,7 +1013,7 @@ export function conferirMes(
   res: ResultadoCmv,
   movimento: MovCmv[],
   cfg: ConfigCmv,
-  extra: { arquivos: ArquivoCmv[]; eiDiferenteDoAnterior?: boolean; mesFaltando?: string | null },
+  extra: { arquivos: ArquivoCmv[]; eiDiferenteDoAnterior?: boolean; mesFaltando?: string | null; paresIntercompany?: { nota: string; problema: 'falta_no_destino' | 'falta_na_origem'; empresa: EmpresaIntercompany }[] },
 ): Pendencia[] {
   const out: Pendencia[] = []
   const q = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 })
@@ -1003,6 +1034,33 @@ export function conferirMes(
   if (extra.mesFaltando) out.push({ id: 'mes_faltando', gravidade: 'erro', titulo: 'Mês anterior não apurado', detalhe: `Falta a apuração de ${extra.mesFaltando}: o estoque inicial veio de um mês mais antigo.`, ncms: [], aba: 'arquivos' })
   if (extra.eiDiferenteDoAnterior) out.push({ id: 'ei_diferente', gravidade: 'erro', titulo: 'Estoque inicial diferente do final do mês anterior', detalhe: 'O mês anterior foi alterado depois desta apuração. Salve para atualizar (ou use "Conferir e recalcular a sequência").', ncms: [], aba: 'estoque' })
 
+  const pares = extra.paresIntercompany ?? []
+  if (pares.length)
+    out.push({
+      id: 'intercompany_par',
+      gravidade: 'erro',
+      titulo: 'Nota intercompany fora de par entre as empresas',
+      detalhe: pares
+        .map((p) =>
+          p.problema === 'falta_no_destino'
+            ? `NF ${p.nota} está cedida à empresa ${String(p.empresa.codigo).padStart(3, '0')} (${p.empresa.comp.slice(5)}/${p.empresa.comp.slice(0, 4)}), mas não chegou lá — não conta em nenhuma das duas`
+            : `NF ${p.nota} foi trazida da empresa ${String(p.empresa.codigo).padStart(3, '0')}, mas continua no CMV de lá — conta duas vezes`,
+        )
+        .join('; ') + '. Use Corrigir para acertar as duas empresas.',
+      ncms: [],
+      aba: 'notas',
+      acao: 'corrigir_intercompany',
+    })
+  const ic = notasRecebidas(movimento).size + Object.keys(cfg.notasCedidas ?? {}).length
+  if (ic)
+    out.push({
+      id: 'intercompany_fiscal',
+      gravidade: 'atencao',
+      titulo: `${ic} nota(s) intercompany neste mês`,
+      detalhe: 'Mercadoria comprada por uma empresa e vendida por outra: para estar correto no fiscal, emita a NF de venda entre as empresas (CFOP 5102/6102). Com essa NF importada nos registros, a calculadora trata sozinha e a cessão pode ser desfeita.',
+      ncms: [],
+      aba: 'notas',
+    })
   const neg = res.linhas.filter((l) => l.negativo)
   if (neg.length)
     out.push({
@@ -1086,3 +1144,56 @@ export function conferirMes(
 /** Pendências que dá para contar só com o resultado gravado (visão mensal). */
 export const pendenciasDoResultado = (linhas: LinhaCmv[]) =>
   linhas.filter((l) => l.negativo || devolucaoMaiorQueCompra(l)).length
+
+// ---------------------------------------------------------------- Nota intercompany (comprada por uma empresa, vendida por outra)
+
+/** Linhas da nota de compra na empresa de origem (para levar à empresa que vendeu). */
+export const linhasParaCeder = (movimento: MovCmv[], chave: string) => movimento.filter((m) => chaveNota(m) === chave && !m.ic && !m.arq.startsWith(ARQ_MOVIDA))
+
+/**
+ * Movimento da empresa destino com a nota trazida da origem. Entra sem crédito de ICMS/PIS/COFINS (a NF não está no nome dela:
+ * todos os tributos ficam no custo). Substitui uma cópia anterior da mesma nota vinda da mesma origem.
+ */
+export function receberIntercompany(movimento: MovCmv[], linhas: MovCmv[], origem: EmpresaIntercompany): MovCmv[] {
+  const arq = `${ARQ_IC}${origem.cliente}:${origem.comp}`
+  const chaves = new Set(linhas.map(chaveNota))
+  return [
+    ...movimento.filter((m) => !(m.arq === arq && chaves.has(chaveNota(m)))),
+    ...linhas.map((l) => ({ ...l, arq, ic: origem, icms: 0, pis: 0, cofins: 0 })),
+  ]
+}
+
+/** Tira da empresa destino a nota trazida da origem. */
+export const removerIntercompany = (movimento: MovCmv[], chave: string, origem: Pick<EmpresaIntercompany, 'cliente' | 'comp'>) =>
+  movimento.filter((m) => !(m.arq === `${ARQ_IC}${origem.cliente}:${origem.comp}` && chaveNota(m) === chave))
+
+/** Notas recebidas de outras empresas neste movimento (chave → origem). */
+export function notasRecebidas(movimento: MovCmv[]): Map<string, EmpresaIntercompany> {
+  const m = new Map<string, EmpresaIntercompany>()
+  for (const x of movimento) if (x.ic) m.set(chaveNota(x), x.ic)
+  return m
+}
+
+/**
+ * Confere o par intercompany: cada nota cedida aqui tem que estar recebida na outra empresa (e vice-versa), para a nota contar
+ * uma única vez. `outro(cliente, comp)` devolve o movimento e a configuração da outra empresa naquele mês (ou null se não houver).
+ */
+export function conferirParIntercompany(
+  aqui: { cliente: string; comp: string; movimento: MovCmv[]; cfg: ConfigCmv },
+  outro: (cliente: string, comp: string) => { movimento: MovCmv[]; cfg: ConfigCmv } | null,
+): { chave: string; nota: string; problema: 'falta_no_destino' | 'falta_na_origem'; empresa: EmpresaIntercompany }[] {
+  const out: { chave: string; nota: string; problema: 'falta_no_destino' | 'falta_na_origem'; empresa: EmpresaIntercompany }[] = []
+  for (const [chave, dest] of Object.entries(aqui.cfg.notasCedidas ?? {})) {
+    const o = outro(dest.cliente, dest.comp)
+    const ok = o?.movimento.some((m) => chaveNota(m) === chave && m.ic?.cliente === aqui.cliente && m.ic.comp === aqui.comp)
+    if (!ok) out.push({ chave, nota: chave.split('|')[1], problema: 'falta_no_destino', empresa: dest })
+  }
+  for (const [chave, orig] of notasRecebidas(aqui.movimento)) {
+    const o = outro(orig.cliente, orig.comp)
+    // só é erro se a nota continua contando na origem (contada duas vezes)
+    const continuaLa = o?.movimento.some((m) => chaveNota(m) === chave && !m.ic)
+    const ced = o?.cfg.notasCedidas?.[chave]
+    if (continuaLa && (!ced || ced.cliente !== aqui.cliente || ced.comp !== aqui.comp)) out.push({ chave, nota: chave.split('|')[1], problema: 'falta_na_origem', empresa: orig })
+  }
+  return out
+}

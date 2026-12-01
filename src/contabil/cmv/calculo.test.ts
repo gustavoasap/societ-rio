@@ -89,7 +89,7 @@ describe('calcularCmv', () => {
     expect(l.compQ).toBe(10)
     expect(l.saidaQ).toBe(2)
     expect(l.cmv).toBe(200)
-    expect(r.ignorados).toEqual({ parceiros: 2, notas: 1, cfops: 0, movidas: 0, produtos: 0, receitaProdutos: 0 })
+    expect(r.ignorados).toEqual({ parceiros: 2, notas: 1, cfops: 0, movidas: 0, produtos: 0, receitaProdutos: 0, cedidas: 0 })
   })
 
   it('tira os impostos recuperáveis do custo no Lucro Real', () => {
@@ -423,5 +423,52 @@ describe('ajuste manual de itens (meia nota)', () => {
     expect(calcularCmv(movs, [], real).linhas[0].compV).toBe(704)
     // sem ajuste, a nota inteira
     expect(calcularCmv(movs, [], configPadrao('simples')).linhas[0].compV).toBe(1000)
+  })
+})
+
+describe('nota intercompany (comprada pela 100, vendida pela 29)', () => {
+  it('a nota conta uma única vez: sai da origem e entra no destino sem crédito', async () => {
+    const { calcularCmv, configPadrao, chaveNota, linhasParaCeder, receberIntercompany, removerIntercompany, conferirParIntercompany, resumoNotas, motivoFora } = await import('./calculo')
+    const nota = mov({ qtd: 100, custo: 1000, icms: 120, pis: 16.5, cofins: 76, nota: '555', doc: '99', nome: 'Fornecedor X' })
+    const k = chaveNota(nota)
+    // empresa 100 (Lucro Real): comprou; empresa 29 (Simples): vendeu 60 un.
+    const movOrigem = [nota, mov({ ncm: '11111111', qtd: 5, custo: 50, nota: '556', doc: '99' })]
+    const movDestino0 = [mov({ t: 'S', cfop: '5102', qtd: 60, valor: 1500 })]
+    const origem = { cliente: 'c100', codigo: 100, nome: 'EMPRESA 100', comp: '2026-06' }
+    const destino = { cliente: 'c29', codigo: 29, nome: 'DELTA', comp: '2026-06' }
+    const cfgOrigemAntes = configPadrao('real')
+    const cfgOrigem = { ...cfgOrigemAntes, notasCedidas: { [k]: destino } }
+    const movDestino = receberIntercompany(movDestino0, linhasParaCeder(movOrigem, k), origem)
+    const cfgDestino = configPadrao('real') // mesmo no Real, a nota de outra empresa não dá crédito
+
+    const o = calcularCmv(movOrigem, [], cfgOrigem)
+    const d = calcularCmv(movDestino, [], cfgDestino)
+    expect(o.linhas.find((l) => l.ncm === '85171231')).toBeUndefined() // saiu da 100
+    expect(o.ignorados.cedidas).toBe(1)
+    const ld = d.linhas.find((l) => l.ncm === '85171231')!
+    expect(ld.compQ).toBe(100)
+    expect(ld.compV).toBe(1000) // custo cheio, sem tirar ICMS/PIS/COFINS
+    expect(ld.efQ).toBe(40)
+    expect(ld.cmv).toBe(600)
+    // contada uma vez: compras da 100 sem a nota + compras da 29 com a nota = compras originais da 100 + nota cheia
+    const antes = calcularCmv(movOrigem, [], cfgOrigemAntes)
+    expect(o.totais.compV + d.totais.compV).toBeCloseTo(antes.totais.compV + 120 + 16.5 + 76, 2)
+    // situação das notas e motivo
+    expect(resumoNotas(movOrigem, cfgOrigem).find((n) => n.nota === '555')!.cedidaPara).toEqual(destino)
+    expect(resumoNotas(movDestino, cfgDestino).find((n) => n.nota === '555')!.veioDeEmpresa).toEqual(origem)
+    expect(motivoFora(nota, cfgOrigem)).toBe('Nota cedida à empresa 029 (06/2026)')
+    // reimportar a origem não traz a nota de volta (a cessão fica na configuração)
+    expect(calcularCmv([...movOrigem], [], cfgOrigem).totais.compV).toBe(o.totais.compV)
+    // receber de novo não duplica
+    expect(calcularCmv(receberIntercompany(movDestino, linhasParaCeder(movOrigem, k), origem), [], cfgDestino).totais.compV).toBe(d.totais.compV)
+    // par conferido
+    const mapa = (cliente: string) => (cliente === 'c100' ? { movimento: movOrigem, cfg: cfgOrigem } : { movimento: movDestino, cfg: cfgDestino })
+    expect(conferirParIntercompany({ cliente: 'c100', comp: '2026-06', movimento: movOrigem, cfg: cfgOrigem }, mapa)).toEqual([])
+    expect(conferirParIntercompany({ cliente: 'c29', comp: '2026-06', movimento: movDestino, cfg: cfgDestino }, mapa)).toEqual([])
+    // se um lado falhar, a conferência aponta
+    const semPar = conferirParIntercompany({ cliente: 'c100', comp: '2026-06', movimento: movOrigem, cfg: cfgOrigem }, () => ({ movimento: movDestino0, cfg: cfgDestino }))
+    expect(semPar[0]).toMatchObject({ nota: '555', problema: 'falta_no_destino' })
+    // desfazer: volta tudo
+    expect(calcularCmv(removerIntercompany(movDestino, k, origem), [], cfgDestino).totais.compV).toBe(0)
   })
 })

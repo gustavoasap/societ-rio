@@ -34,6 +34,12 @@ import {
   mesmoEstoque,
   normalizarConfig,
   conferirMes,
+  conferirParIntercompany,
+  linhasParaCeder,
+  notasRecebidas,
+  receberIntercompany,
+  removerIntercompany,
+  type EmpresaIntercompany,
   pendenciasDoResultado,
   type Pendencia,
   produtosVendidos,
@@ -53,6 +59,7 @@ import { DetalheCtx, AbaArquivos, AbaCfops, AbaEstoque, AbaEstoqueFinal, AbaNota
 import { Modal } from '../../components/ui'
 import { RelatorioAnual, RelatorioMensal, type EmpresaRelatorio, type MesAnual } from './Relatorio'
 import { CONTAS_PADRAO, gerarLancamento, ultimoDia, type ContasLancamento } from './lancamento'
+import { TrazerNotaModal, type EmpresaOrigem, type OrigemCarregada } from './Intercompany'
 import modeloLancamentosUrl from './modelo-lancamentos.xlsx?url'
 import { BASE_LEGAL, NOME_REGIME, ORIGEM_EI, fmtCnpj, fmtMoeda, mesCurto, nomeMes, somarMes } from './util'
 
@@ -216,6 +223,11 @@ export function Cmv({ session }: { session: Session }) {
   const [aba, setAba] = useState<Aba>(() => lerEndereco().aba ?? 'resultado')
   const [relatorio, setRelatorio] = useState<null | { modo: 'escolher' } | { modo: 'mensal' } | { modo: 'anual'; ano: string; meses: MesAnual[] }>(null)
   const [anoRelatorio, setAnoRelatorio] = useState('')
+  const [trazendo, setTrazendo] = useState(false)
+  const [paresQuebrados, setParesQuebrados] = useState<ReturnType<typeof conferirParIntercompany>>([])
+  const [versaoPar, setVersaoPar] = useState(0)
+  const [cargas, setCargas] = useState(0) // conta cada mês carregado (dispara a conferência do par intercompany)
+  const rascunhoRef = useRef<Rascunho | null>(null)
   const [lancando, setLancando] = useState<null | { contas: ContasLancamento; periodo: 'mes' | 'ano' }>(null)
   const [chaveDetalhe, setChaveDetalhe] = useState(0) // reabre o detalhamento pedido pela conferência do mês
 
@@ -317,6 +329,7 @@ export function Cmv({ session }: { session: Session }) {
       }
       setSujo(sujar)
       setCarregando(false)
+      setCargas((c) => c + 1)
     },
     [],
   )
@@ -329,6 +342,32 @@ export function Cmv({ session }: { session: Session }) {
     }
     carregarHistorico(clienteId)
   }, [clienteId, carregarHistorico])
+
+  // confere o par das notas intercompany com a outra empresa sempre que o mês é aberto (e depois de trazer/desfazer)
+  useEffect(() => {
+    const r = rascunhoRef.current
+    if (carregando || !r || !clienteId) return
+    const alvos = new Map<string, { cliente: string; comp: string }>()
+    for (const d of Object.values(r.config.notasCedidas ?? {})) alvos.set(`${d.cliente}|${d.comp}`, d)
+    for (const o of notasRecebidas(r.movimento).values()) alvos.set(`${o.cliente}|${o.comp}`, o)
+    if (!alvos.size) {
+      setParesQuebrados([])
+      return
+    }
+    let vivo = true
+    ;(async () => {
+      const dados = new Map<string, { movimento: MovCmv[]; cfg: ConfigCmv } | null>()
+      for (const a of alvos.values()) {
+        const { data } = await supabase.from('cmv_apuracoes').select('movimento, config').eq('cliente_id', a.cliente).eq('competencia', dataComp(a.comp)).maybeSingle()
+        const x = data as { movimento: MovCmv[]; config: Partial<ConfigCmv> } | null
+        dados.set(`${a.cliente}|${a.comp}`, x ? { movimento: x.movimento ?? [], cfg: normalizarConfig(x.config, null) } : null)
+      }
+      if (vivo) setParesQuebrados(conferirParIntercompany({ cliente: clienteId, comp: mes, movimento: r.movimento, cfg: r.config }, (c, comp) => dados.get(`${c}|${comp}`) ?? null))
+    })()
+    return () => {
+      vivo = false
+    }
+  }, [cargas, clienteId, mes, versaoPar, carregando])
 
   useEffect(() => {
     if (clienteId && mes) carregarApuracao(clienteId, mes, regime)
@@ -427,17 +466,20 @@ export function Cmv({ session }: { session: Session }) {
    * Refaz os meses abertos em ordem para que o estoque inicial de cada um seja o estoque final do anterior.
    * Roda sozinho depois de salvar, importar ou excluir. Devolve os avisos (lacunas, meses fechados que não batem).
    */
-  async function propagar(configDeste?: ConfigCmv): Promise<string[]> {
-    const { data, error } = await supabase.from('cmv_apuracoes').select('*').eq('cliente_id', clienteId).order('competencia')
+  const propagar = (configDeste?: ConfigCmv) => propagarEmpresa(clienteId, regime, mes, configDeste)
+
+  /** Recalcula em sequência os meses abertos de uma empresa (esta ou a do outro lado de uma nota intercompany). */
+  async function propagarEmpresa(cli: string, reg: string | null, mesRef: string, configDeste?: ConfigCmv): Promise<string[]> {
+    const { data, error } = await supabase.from('cmv_apuracoes').select('*').eq('cliente_id', cli).order('competencia')
     if (error) return [error.message]
     const regs = (data as Registro[]) ?? []
     // filtros e vínculos deste mês aplicados aos meses seguintes abertos
     // filtros e vínculos deste mês aplicados a todos os meses abertos depois do último mês fechado
     const ultimaFechada = regs.filter((a) => a.status === 'fechada').map((a) => a.competencia.slice(0, 7)).sort().pop() ?? ''
     const configs = regs.map((a) => {
-      const c = normalizarConfig(a.config, regime)
+      const c = normalizarConfig(a.config, reg)
       const comp = a.competencia.slice(0, 7)
-      return configDeste && comp !== mes && comp > ultimaFechada && a.status === 'aberta' ? configSeguinte(configDeste, c) : c
+      return configDeste && comp !== mesRef && comp > ultimaFechada && a.status === 'aberta' ? configSeguinte(configDeste, c) : c
     })
     const enc = encadearMeses(
       regs.map((a, i) => ({
@@ -458,18 +500,18 @@ export function Cmv({ session }: { session: Session }) {
       if (!e.res) continue
       const t = e.res.totais
       const mudou =
-        JSON.stringify(normalizarConfig(a.config, regime)) !== JSON.stringify(configs[ia]) ||
+        JSON.stringify(normalizarConfig(a.config, reg)) !== JSON.stringify(configs[ia]) ||
         a.origem_estoque_inicial !== e.origem ||
         !mesmoEstoque(a.estoque_inicial ?? [], e.estoque) ||
         dif(a.ei_valor, t.eiV) || dif(a.compras_valor, t.liqV) || dif(a.ef_valor, t.efV) || dif(a.cmv_valor, t.cmv) || dif(a.receita_valor, t.receita)
       if (!mudou) continue
-      const r: Rascunho = { ...rascunhoDe(a, regime), estoque: e.estoque, origem: e.origem, config: configs[ia] }
-      const { error: e2 } = await supabase.from('cmv_apuracoes').update(registroParaSalvar(clienteId, e.comp, r, e.res)).eq('id', a.id)
+      const r: Rascunho = { ...rascunhoDe(a, reg), estoque: e.estoque, origem: e.origem, config: configs[ia] }
+      const { error: e2 } = await supabase.from('cmv_apuracoes').update(registroParaSalvar(cli, e.comp, r, e.res)).eq('id', a.id)
       if (e2) {
         avisos.push(`${mesCurto(e.comp)}: ${e2.message}`)
         break
       }
-      if (e.comp !== mes) avisos.push(`${mesCurto(e.comp)} recalculado.`)
+      if (e.comp !== mesRef) avisos.push(`${mesCurto(e.comp)} recalculado.`)
     }
     return avisos
   }
@@ -705,6 +747,143 @@ export function Cmv({ session }: { session: Session }) {
     setRelatorio({ modo: 'anual', ano, meses: (data as MesAnual[]) ?? [] })
   }
 
+  rascunhoRef.current = rascunho
+
+  // ---- nota intercompany (comprada por outra empresa, vendida por esta)
+  const empresaPorId = (id: string) => empresas.find((e) => e.id === id) ?? null
+  const euIc = (): EmpresaIntercompany | null => (matriz ? { cliente: clienteId, codigo: matriz.codigo, nome: matriz.razao_social, comp: mes } : null)
+
+  /** Apuração de outra empresa num mês (para o par intercompany). */
+  async function apuracaoOutra(cliente: string, comp: string) {
+    const { data, error } = await supabase.from('cmv_apuracoes').select('id, status, movimento, config').eq('cliente_id', cliente).eq('competencia', dataComp(comp)).maybeSingle()
+    if (error) throw new Error(error.message)
+    if (!data) return null
+    const r = data as { id: string; status: 'aberta' | 'fechada'; movimento: MovCmv[]; config: Partial<ConfigCmv> }
+    return { id: r.id, status: r.status, movimento: r.movimento ?? [], config: normalizarConfig(r.config, empresaPorId(cliente)?.regime_tributario ?? null) }
+  }
+
+  async function mesFechadoDepois(cliente: string, comp: string) {
+    const { data } = await supabase.from('cmv_apuracoes').select('competencia').eq('cliente_id', cliente).eq('status', 'fechada').gte('competencia', dataComp(comp)).limit(1)
+    return ((data as { competencia: string }[]) ?? [])[0]?.competencia.slice(0, 7) ?? null
+  }
+
+  /** Traz notas de compra de outra empresa: primeiro entram aqui, depois saem de lá (cada nota conta uma única vez). */
+  async function trazerIntercompany(emp: EmpresaOrigem, compO: string, origem: OrigemCarregada, notas: ResumoNota[]) {
+    const eu = euIc()
+    if (!rascunho || !eu) return
+    setTrazendo(false)
+    try {
+      const fech = await mesFechadoDepois(emp.id, compO)
+      if (fech) return setErro(`A empresa ${String(emp.codigo).padStart(3, '0')} tem o mês ${mesCurto(fech)} fechado: reabra os meses dela a partir de ${mesCurto(compO)} para ceder a nota.`)
+      setOcupado('Trazendo a nota e recalculando as duas empresas...')
+      const orig: EmpresaIntercompany = { cliente: emp.id, codigo: emp.codigo, nome: emp.razao_social, comp: compO }
+      let mov = rascunho.movimento
+      for (const n of notas) mov = receberIntercompany(mov, linhasParaCeder(origem.movimento, n.chave), orig)
+      // 1) entra nesta empresa (se a 2ª etapa falhar, a conferência aponta e corrige)
+      if (!(await salvar({ ...rascunho, movimento: mov }))) return
+      // 2) sai da empresa de origem
+      const cfgO: ConfigCmv = { ...origem.config, notasCedidas: { ...(origem.config.notasCedidas ?? {}), ...Object.fromEntries(notas.map((n) => [n.chave, eu])) } }
+      const { error } = await supabase.from('cmv_apuracoes').update({ config: cfgO }).eq('id', origem.id)
+      if (error) throw new Error(error.message)
+      const avisosO = await propagarEmpresa(emp.id, emp.regime_tributario, compO)
+      setOcupado(null)
+      setAviso(
+        [
+          `${notas.length} nota(s) trazida(s) da empresa ${String(emp.codigo).padStart(3, '0')} (${mesCurto(compO)}): entraram no CMV desta empresa e saíram do CMV de lá. As duas empresas foram recalculadas.`,
+          ...avisosO.map((a) => `Empresa ${String(emp.codigo).padStart(3, '0')} · ${a}`),
+        ].join('\n'),
+      )
+    } catch (e) {
+      setOcupado(null)
+      setErro(`Nota intercompany: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    setVersaoPar((v) => v + 1)
+  }
+
+  /** Desfaz a nota intercompany (a partir de qualquer uma das duas empresas). */
+  async function desfazerIntercompany(n: ResumoNota) {
+    const eu = euIc()
+    if (!rascunho || !eu) return
+    try {
+      if (n.veioDeEmpresa) {
+        const o = n.veioDeEmpresa
+        const outra = await apuracaoOutra(o.cliente, o.comp)
+        if (outra?.status === 'fechada') return setErro(`O mês ${mesCurto(o.comp)} da empresa ${String(o.codigo).padStart(3, '0')} está fechado: reabra-o para desfazer.`)
+        setOcupado('Devolvendo a nota à empresa de origem...')
+        if (outra) {
+          const ced = { ...(outra.config.notasCedidas ?? {}) }
+          delete ced[n.chave]
+          const { error } = await supabase.from('cmv_apuracoes').update({ config: { ...outra.config, notasCedidas: ced } }).eq('id', outra.id)
+          if (error) throw new Error(error.message)
+          await propagarEmpresa(o.cliente, empresaPorId(o.cliente)?.regime_tributario ?? null, o.comp)
+        }
+        await salvar({ ...rascunho, movimento: removerIntercompany(rascunho.movimento, n.chave, o) })
+        setAviso(`NF ${n.nota} voltou para a empresa ${String(o.codigo).padStart(3, '0')}. As duas empresas foram recalculadas.`)
+      } else if (n.cedidaPara) {
+        const d = n.cedidaPara
+        const outra = await apuracaoOutra(d.cliente, d.comp)
+        if (outra?.status === 'fechada') return setErro(`O mês ${mesCurto(d.comp)} da empresa ${String(d.codigo).padStart(3, '0')} está fechado: reabra-o para desfazer.`)
+        setOcupado('Trazendo a nota de volta...')
+        if (outra) {
+          const { error } = await supabase.from('cmv_apuracoes').update({ movimento: removerIntercompany(outra.movimento, n.chave, eu) }).eq('id', outra.id)
+          if (error) throw new Error(error.message)
+          await propagarEmpresa(d.cliente, empresaPorId(d.cliente)?.regime_tributario ?? null, d.comp)
+        }
+        const ced = { ...(rascunho.config.notasCedidas ?? {}) }
+        delete ced[n.chave]
+        await salvar({ ...rascunho, config: { ...rascunho.config, notasCedidas: ced } })
+        setAviso(`NF ${n.nota} voltou para esta empresa e saiu da empresa ${String(d.codigo).padStart(3, '0')}. As duas empresas foram recalculadas.`)
+      }
+    } catch (e) {
+      setErro(`Nota intercompany: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    setOcupado(null)
+    setVersaoPar((v) => v + 1)
+  }
+
+  /** Corrige o par intercompany quebrado (nota contada duas vezes ou nenhuma). */
+  async function corrigirIntercompany() {
+    const eu = euIc()
+    if (!rascunho || !eu || !paresQuebrados.length) return
+    setOcupado('Corrigindo as notas intercompany nas duas empresas...')
+    let atual = rascunho
+    try {
+      for (const p of paresQuebrados) {
+        const outra = await apuracaoOutra(p.empresa.cliente, p.empresa.comp)
+        if (outra?.status === 'fechada') throw new Error(`o mês ${mesCurto(p.empresa.comp)} da empresa ${String(p.empresa.codigo).padStart(3, '0')} está fechado`)
+        const regOutra = empresaPorId(p.empresa.cliente)?.regime_tributario ?? null
+        if (p.problema === 'falta_na_origem' && outra) {
+          // a nota está aqui e continua lá: marca como cedida lá
+          const { error } = await supabase
+            .from('cmv_apuracoes')
+            .update({ config: { ...outra.config, notasCedidas: { ...(outra.config.notasCedidas ?? {}), [p.chave]: eu } } })
+            .eq('id', outra.id)
+          if (error) throw new Error(error.message)
+          await propagarEmpresa(p.empresa.cliente, regOutra, p.empresa.comp)
+        } else if (p.problema === 'falta_no_destino') {
+          const linhas = linhasParaCeder(atual.movimento, p.chave)
+          if (outra && linhas.length) {
+            // cedida aqui e não chegou lá: reenvia
+            const { error } = await supabase.from('cmv_apuracoes').update({ movimento: receberIntercompany(outra.movimento, linhas, eu) }).eq('id', outra.id)
+            if (error) throw new Error(error.message)
+            await propagarEmpresa(p.empresa.cliente, regOutra, p.empresa.comp)
+          } else {
+            // sem apuração lá: a nota volta a contar aqui
+            const ced = { ...(atual.config.notasCedidas ?? {}) }
+            delete ced[p.chave]
+            atual = { ...atual, config: { ...atual.config, notasCedidas: ced } }
+          }
+        }
+      }
+      if (atual !== rascunho) await salvar(atual)
+      setAviso('Notas intercompany corrigidas: cada nota conta uma única vez entre as duas empresas.')
+    } catch (e) {
+      setErro(`Não foi possível corrigir: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    setOcupado(null)
+    setVersaoPar((v) => v + 1)
+  }
+
   const empresaRelatorio: EmpresaRelatorio | null = matriz
     ? { codigo: matriz.codigo, razao_social: matriz.razao_social, cnpj: matriz.cnpj, regime, filiais: matriz.filiais.map((f) => ({ cnpj: f.cnpj, codigo: f.codigo })) }
     : null
@@ -930,7 +1109,9 @@ export function Cmv({ session }: { session: Session }) {
                   arquivos: rascunho.arquivos,
                   eiDiferenteDoAnterior: Boolean(anterior && rascunho.origem === 'anterior' && !mesmoEstoque(rascunho.estoque, anterior.ef)),
                   mesFaltando: lacuna ? mesCurto(somarMes(lacuna, 1)) : null,
+                  paresIntercompany: paresQuebrados,
                 })}
+                onCorrigirIntercompany={bloqueado ? undefined : () => trocar(() => corrigirIntercompany())}
                 descricao={(ncm) => res.linhas.find((l) => l.ncm === ncm)?.desc ?? ''}
                 onAba={(a) => setAba(a)}
                 onNcm={(ncm) => {
@@ -992,6 +1173,8 @@ export function Cmv({ session }: { session: Session }) {
                   onConfig={(c) => mudar({ config: c })}
                   onMover={(n) => setMovendo({ nota: n, destino: somarMes(mes, 1) })}
                   onDesfazer={(n) => trocar(() => desfazerMovimento(n))}
+                  onTrazer={() => trocar(() => setTrazendo(true))}
+                  onDesfazerIntercompany={(n) => trocar(() => desfazerIntercompany(n))}
                 />
               )}
               {aba === 'vinculos' && (
@@ -1029,6 +1212,15 @@ export function Cmv({ session }: { session: Session }) {
           </>
         )}
       </main>
+      {trazendo && matriz && (
+        <TrazerNotaModal
+          empresas={matrizes.filter((m) => m.id !== clienteId)}
+          mesDestino={mes}
+          nomeDestino={`${String(matriz.codigo).padStart(3, '0')} - ${matriz.razao_social}`}
+          onClose={() => setTrazendo(false)}
+          onTrazer={(emp, comp, origem, notas) => trazerIntercompany(emp, comp, origem, notas)}
+        />
+      )}
       {lancando && rascunho && res && (
         <Modal
           title="Exportar lançamento contábil"
@@ -1185,11 +1377,13 @@ function ConferenciaMes({
   descricao,
   onAba,
   onNcm,
+  onCorrigirIntercompany,
 }: {
   pendencias: Pendencia[]
   descricao: (ncm: string) => string
   onAba: (a: Aba) => void
   onNcm: (ncm: string) => void
+  onCorrigirIntercompany?: () => void
 }) {
   const [aberta, setAberta] = useState<string | null>(null)
   const erros = pendencias.filter((p) => p.gravidade === 'erro').length
@@ -1220,9 +1414,15 @@ function ConferenciaMes({
                     {aberta === p.id ? 'Ocultar NCMs' : `Ver ${p.ncms.length} NCM(s)`}
                   </button>
                 )}
-                <button className="btn-secondary btn-sm" onClick={() => onAba(p.aba)}>
-                  Resolver
-                </button>
+                {p.acao === 'corrigir_intercompany' && onCorrigirIntercompany ? (
+                  <button className="btn-primary btn-sm" onClick={onCorrigirIntercompany}>
+                    Corrigir
+                  </button>
+                ) : (
+                  <button className="btn-secondary btn-sm" onClick={() => onAba(p.aba)}>
+                    Resolver
+                  </button>
+                )}
               </div>
             </div>
             <div className="mt-0.5 text-xs text-slate-600">{p.detalhe}</div>
