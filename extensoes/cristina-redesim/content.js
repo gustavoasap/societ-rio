@@ -221,7 +221,7 @@
   async function executar() {
     if (executando) return; executando = true;
     try {
-      { const { job } = await store.get("job"); if (!job || !job.ativo) return; if (job.tabId && job.tabId !== (await meuTab())) return; if (job.roteiro) return await executarRoteiro(); }
+      { const { job } = await store.get("job"); if (!job || !job.ativo) return; if (job.roteiro) return await executarRoteiro(); if (job.tabId && job.tabId !== (await meuTab())) return; }
       for (;;) {
         const { job, aula } = await store.get(["job", "aula"]);
         if (!job || !job.ativo || !aula) return;
@@ -525,10 +525,19 @@
     for (;;) {
       const { job } = await store.get("job");
       if (!job || !job.ativo) return;
-      if (job.tabId && job.tabId !== (await meuTab())) return; // outra aba é a do robô
       const D = Object.fromEntries((job.dic || []).map((x) => [x.chave, x.valor]));
       const avisos = job.log || [];
       const etapas = etapasAbertura(D, avisos, !!job.autoFinalizar);
+      if (job.tabId && job.tabId !== (await meuTab())) {
+        // Outra aba é a da Cristina. Se ESTA aba está na tela que ela precisa agora (ex.: o login do gov.br
+        // abriu o Redesim numa aba nova), pede para assumir o trabalho. Quem decide é o background.
+        const serve = job.passo < etapas.length && (etapas[job.passo].aqui() ||
+          (() => { const prox = etapas.findIndex((e, i) => i > job.passo && e.aqui()); return prox > job.passo && etapas.slice(job.passo, prox).every((e) => e.nav); })());
+        if (!serve) return;
+        const r = await msg({ type: "assumir" });
+        if (!r.ok || !r.data) return;
+        continue; // agora esta aba é a dela
+      }
       if (job.passo >= etapas.length && job.numero) {
         await msg({ type: "soltar" });
         const txt = `${job.processo.razao}: viabilidade finalizada, protocolo ${job.numero} lançado no portal (Em análise).` + (avisos.length ? " Atenção: " + avisos.join(" ") : "");

@@ -395,6 +395,22 @@ chrome.runtime.onInstalled.addListener(async () => {
   const abas = await chrome.tabs.query({ url: padroes });
   for (const t of abas) { try { await chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files: ["content.js"] }); } catch (_) {} }
 });
+// Uma aba que chegou na tela certa pede o trabalho. Ela leva se a aba atual da Cristina foi fechada,
+// saiu do Redesim/JUCESP (ex.: ficou no login do gov.br) ou está parada esperando a tela certa.
+async function assumirAba(tabId) {
+  const { job, robo } = await chrome.storage.local.get(["job", "robo"]);
+  if (!job || !job.ativo) return false;
+  if (job.tabId === tabId) return true;
+  let url = null;
+  try { url = (await chrome.tabs.get(job.tabId)).url || ""; } catch (_) { url = null; }
+  const foraDoRedesim = url !== null && !/^https:\/\/(vreredesim|www\.jucesp)\.sp\.gov\.br\//i.test(url);
+  const parada = !!(robo && robo.tabId === job.tabId && robo.esperando);
+  if (url === null || foraDoRedesim || parada) {
+    job.tabId = tabId; await chrome.storage.local.set({ job, avisoParada: null });
+    return true;
+  }
+  return false;
+}
 // Se o Redesim abrir a próxima tela numa aba nova (a partir da aba do robô), o trabalho muda junto
 chrome.tabs.onCreated.addListener(async (tab) => {
   if (!tab.openerTabId) return;
@@ -453,6 +469,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
           return reply({ ok: true });
         }
         case "meuTab": return reply({ ok: true, data: sender.tab ? sender.tab.id : null });
+        case "assumir": return reply({ ok: true, data: await assumirAba(sender.tab.id) });
         case "aceitarConfirm": {
           // Responde "OK" sozinho às caixas "Deseja realmente…?" do navegador nesta aba (só durante o Finalizar)
           await chrome.scripting.executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId || 0] }, world: "MAIN",
