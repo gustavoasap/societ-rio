@@ -41,7 +41,7 @@ function Secao({ titulo, icone: I, cor, qtd, children, acao }: { titulo: string;
   )
 }
 
-export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, modo = 'enviar', verificarAntes = true, jaTemTabelas, nomes, eventos, ambiente, atualizar, onClose, onVerAtrasos }: {
+export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, modo = 'enviar', verificarAntes = true, usarDctfweb = false, jaTemTabelas, nomes, eventos, ambiente, atualizar, onClose, onVerAtrasos }: {
   session: Session
   idsIniciais: string[]
   /** Libera as recusas antigas antes da primeira rodada (botão "Reenviar" da lista) */
@@ -50,6 +50,8 @@ export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, m
   modo?: 'enviar' | 'verificar'
   /** Pesquisa no eSocial/DCTFWeb antes de enviar (S-1000/S-1005 existentes e meses já fechados) */
   verificarAntes?: boolean
+  /** Usar a DCTFWeb (Integra Contador, pago) para o que o eSocial não responder */
+  usarDctfweb?: boolean
   /** Empresas marcadas como "já tem S-1000 e S-1005 no eSocial" */
   jaTemTabelas: Set<string>
   nomes: Map<string, { razao_social: string; cnpj: string | null }>
@@ -96,7 +98,7 @@ export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, m
       const r = await fetch('/api/esocial-verificar', {
         method: 'POST',
         headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clienteId: id, ambiente }),
+        body: JSON.stringify({ clienteId: id, ambiente, dctfweb: usarDctfweb }),
       })
       const d = await r.json().catch(() => ({ erro: `O servidor respondeu ${r.status}.` }))
       setVerificacoes((m) => ({ ...m, [id]: r.ok ? (d.verificacao as Verificacao) : { erro: d.erro ?? `O servidor respondeu ${r.status}.` } }))

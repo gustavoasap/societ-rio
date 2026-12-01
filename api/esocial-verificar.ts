@@ -10,7 +10,7 @@ export async function POST(req: Request) {
     const db = await clienteDoUsuario(req)
     const corpo = (await req.json().catch(() => ({}))) as { clienteId?: string; ambiente?: 1 | 2; esocial?: boolean; dctfweb?: boolean }
     if (!corpo.clienteId) return json({ erro: 'Informe a empresa.' }, 400)
-    const v = await verificarEmpresa(db, corpo.clienteId, ambienteEscolhido(corpo.ambiente), { esocial: corpo.esocial !== false, dctfweb: corpo.dctfweb !== false })
+    const v = await verificarEmpresa(db, corpo.clienteId, ambienteEscolhido(corpo.ambiente), { esocial: corpo.esocial !== false, dctfweb: corpo.dctfweb === true })
     return json({ verificacao: v })
   } catch (e) {
     return erroResposta(e)

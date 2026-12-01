@@ -333,3 +333,48 @@ describe('consulta aos identificadores dos eventos (eSocial)', () => {
     expect(consultaEsocialBloqueada(new Date('2026-12-08T09:00:00-03:00'))).toBe(false)
   })
 })
+
+describe('busca decrescente (verificação econômica)', () => {
+  const meses = ['2025-11', '2025-12', '2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11']
+  it('do mais recente para trás: para no primeiro fechado; os seguintes abertos, os anteriores presumidos fechados', async () => {
+    const { buscaDecrescente } = await import('./eventos')
+    const consultados: string[] = []
+    const r = await buscaDecrescente(meses, async (m) => {
+      consultados.push(m)
+      return { resposta: m <= '2026-08' ? 'fechado' : 'aberto', fonte: 'esocial' }
+    })
+    expect(consultados).toEqual(['2026-11', '2026-10', '2026-09', '2026-08']) // só 4 consultas
+    expect(r.ultimoFechado).toBe('2026-08')
+    expect(r.abertos).toEqual(['2026-09', '2026-10', '2026-11'])
+    expect(r.presumidos).toHaveLength(9)
+    expect(r.presumidos[0]).toBe('2025-11')
+  })
+  it('sem resposta (limite do dia): para e deixa o resto como não verificado', async () => {
+    const { buscaDecrescente } = await import('./eventos')
+    let n = 0
+    const r = await buscaDecrescente(meses, async () => ({ resposta: n++ < 2 ? 'aberto' : null }))
+    expect(r.abertos).toEqual(['2026-10', '2026-11'])
+    expect(r.naoVerificados).toHaveLength(11)
+    expect(r.ultimoFechado).toBeNull()
+  })
+  it('meses abertos de verificação recente não gastam consulta', async () => {
+    const { buscaDecrescente } = await import('./eventos')
+    const consultados: string[] = []
+    await buscaDecrescente(meses, async (m) => (consultados.push(m), { resposta: 'fechado' }), new Set(['2026-11', '2026-10']))
+    expect(consultados).toEqual(['2026-09'])
+  })
+})
+
+describe('status da empresa', () => {
+  const hoje = new Date('2026-12-01T12:00:00-03:00')
+  it('em atraso, no prazo, em dia e não verificada', async () => {
+    const { statusEmpresa } = await import('./eventos')
+    const base = { problemas: [], verificada: true, procuracao: false }
+    expect(statusEmpresa({ ...base, passo: { acao: 'enviar', tipo: 'S-1299', competencias: ['2026-09', '2026-10', '2026-11'] } }, '2025-11-01', hoje)).toEqual({ codigo: 'em_atraso', mesesAtraso: 2 })
+    expect(statusEmpresa({ ...base, passo: { acao: 'enviar', tipo: 'S-1299', competencias: ['2026-11'] } }, '2025-11-01', hoje).codigo).toBe('no_prazo')
+    expect(statusEmpresa({ ...base, passo: { acao: 'em_dia' } }, '2025-11-01', hoje).codigo).toBe('em_dia')
+    expect(statusEmpresa({ ...base, verificada: false, passo: { acao: 'enviar', tipo: 'S-1000' } }, '2025-11-01', hoje).codigo).toBe('nao_verificada')
+    expect(statusEmpresa({ ...base, passo: { acao: 'enviar', tipo: 'S-1000' } }, '2025-11-01', hoje).codigo).toBe('em_atraso')
+    expect(statusEmpresa({ ...base, procuracao: true, passo: { acao: 'corrigir', motivo: 'x' } }, '2025-11-01', hoje).codigo).toBe('procuracao')
+  })
+})

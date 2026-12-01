@@ -281,6 +281,7 @@ export async function consultarLote(amb: Ambiente, protocolo: string) {
 interface LinhaEmpresa extends ConfigEsocial {
   cliente_id: string
   ativo: boolean
+  com_movimento?: boolean
   transmitir_dctfweb: boolean
   cliente: ClienteBase | null
 }
@@ -375,6 +376,19 @@ async function enviar(db: SupabaseClient, emp: EmpresaPronta, amb: Ambiente, eve
   return { recebido, procuracao, r }
 }
 
+/** CNAE principal (7 dígitos) na base pública da Receita (BrasilAPI); null se não conseguir. */
+async function cnaeDaReceita(cnpj: string): Promise<string | null> {
+  try {
+    const r = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${cnpj}`, { headers: { Accept: 'application/json' } })
+    if (!r.ok) return null
+    const d = (await r.json()) as { cnae_fiscal?: number | string }
+    const c = String(d.cnae_fiscal ?? '').replace(/\D/g, '').padStart(7, '0')
+    return /^\d{7}$/.test(c) && c !== '0000000' ? c : null
+  } catch {
+    return null
+  }
+}
+
 /** Faz o próximo passo da empresa: consulta o que está em processamento ou envia o que falta. */
 /** Ambiente escolhido na tela (1 = produção, 2 = produção restrita); sem escolha, o padrão do servidor. */
 export const ambienteEscolhido = (v: unknown): Ambiente => (v === 1 || v === '1' ? 1 : v === 2 || v === '2' ? 2 : ambiente())
@@ -390,6 +404,7 @@ export async function processarEmpresa(db: SupabaseClient, clienteId: string, ho
   if (error) throw error
   if (!cfg) throw new ErroHttp(404, 'Empresa não cadastrada no eSocial sem movimento.')
   if (!cfg.ativo) return { cliente_id: clienteId, acao: 'inativa', mensagem: 'Envio automático desligado para esta empresa.', ok: true }
+  if (cfg.com_movimento) return { cliente_id: clienteId, acao: 'inativa', mensagem: 'Empresa marcada como "com movimento": não entra no envio sem movimento.', ok: true }
   const { empresa, problemas } = empresaEfetiva(cfg, cfg.cliente)
   if (problemas.length) return { cliente_id: clienteId, acao: 'cadastro', mensagem: problemas.join(' '), ok: false }
   const emp: EmpresaPronta = { ...empresa, cliente_id: clienteId }
@@ -429,7 +444,16 @@ export async function processarEmpresa(db: SupabaseClient, clienteId: string, ho
   let eventos: EventoMontado[]
   if (passo.tipo === 'S-1299') eventos = passo.competencias.map((c, i) => montarS1299(emp.cnpj, c, amb, idEvento(emp.cnpj, agora, i + 1), cfg.transmitir_dctfweb))
   else if (passo.tipo === 'S-1000') eventos = [montarS1000(emp, amb, idEvento(emp.cnpj, agora, 1))]
-  else eventos = [montarS1005(emp, amb, idEvento(emp.cnpj, agora, 1))]
+  else {
+    // S-1005 precisa do CNAE preponderante: sem ele no cadastro, busca o CNAE principal na Receita (BrasilAPI)
+    if (!emp.cnae_prep) {
+      const cnae = await cnaeDaReceita(emp.cnpj)
+      if (!cnae) return { cliente_id: clienteId, acao: 'cadastro', mensagem: 'Informe o CNAE preponderante no cadastro (não consegui buscar na Receita).', ok: false }
+      emp.cnae_prep = cnae
+      await db.from('esoc_empresas').update({ cnae_prep: cnae }).eq('cliente_id', clienteId)
+    }
+    eventos = [montarS1005(emp, amb, idEvento(emp.cnpj, agora, 1))]
+  }
 
   const { recebido, procuracao, r } = await enviar(db, emp, amb, eventos)
   const quais = passo.tipo === 'S-1299' ? `S-1299 de ${passo.competencias.map((c) => c.split('-').reverse().join('/')).join(', ')}` : passo.tipo
