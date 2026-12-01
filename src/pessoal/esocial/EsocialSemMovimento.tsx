@@ -41,7 +41,7 @@ type Evento = EventoRegistrado & {
   id: string
   cliente_id: string
   ambiente: number
-  origem: 'api' | 'manual'
+  origem: 'api' | 'manual' | 'existente'
   id_evento: string | null
   protocolo: string | null
   recibo: string | null
@@ -82,8 +82,8 @@ function descreverPasso(p: Passo, procuracao: boolean): { texto: string; cor: st
   return { texto: `Falta ${p.tipo}`, cor: 'analise' }
 }
 
-const COR_STATUS: Record<string, string> = { processado: 'ok', enviado: 'pendente', erro: 'atrasado' }
-const ROTULO_STATUS: Record<string, string> = { processado: 'Processado', enviado: 'Em processamento', erro: 'Recusado' }
+const COR_STATUS: Record<string, string> = { processado: 'ok', enviado: 'pendente', erro: 'atrasado', existente: 'ok' }
+const ROTULO_STATUS: Record<string, string> = { processado: 'Processado', enviado: 'Em processamento', erro: 'Recusado', existente: 'Já no eSocial' }
 
 function baixar(nome: string, dados: Uint8Array | string, tipo: string) {
   const url = URL.createObjectURL(new Blob([dados as BlobPart], { type: tipo }))
@@ -97,10 +97,11 @@ function baixar(nome: string, dados: Uint8Array | string, tipo: string) {
 // -----------------------------------------------------------------------------------------------
 // Cadastro: CNPJ, razão social, abertura, regime e procuração vêm da Base de Clientes
 
-type Rascunho = { cliente_id: string; competencia_inicio: string; class_trib: string; cnae_prep: string; aliq_rat: string; fap: string; ind_porte: boolean; transmitir_dctfweb: boolean; ativo: boolean; observacao: string }
+type Rascunho = { cliente_id: string; tabelas_enviadas: boolean; competencia_inicio: string; class_trib: string; cnae_prep: string; aliq_rat: string; fap: string; ind_porte: boolean; transmitir_dctfweb: boolean; ativo: boolean; observacao: string }
 
 const paraRascunho = (c: Config): Rascunho => ({
   cliente_id: c.cliente_id,
+  tabelas_enviadas: !!c.tabelas_enviadas,
   competencia_inicio: c.competencia_inicio ? mes(c.competencia_inicio) : '',
   class_trib: c.class_trib ?? '',
   cnae_prep: c.cnae_prep,
@@ -114,6 +115,7 @@ const paraRascunho = (c: Config): Rascunho => ({
 
 const paraConfig = (r: Rascunho): Config => ({
   cliente_id: r.cliente_id,
+  tabelas_enviadas: r.tabelas_enviadas,
   competencia_inicio: r.competencia_inicio ? `${r.competencia_inicio}-01` : null,
   class_trib: r.class_trib || null,
   cnae_prep: r.cnae_prep.replace(/\D/g, ''),
@@ -142,7 +144,7 @@ function FormEmpresa({ inicial, clientes, jaCadastrados, onClose, onSalvo }: {
   async function escolher(id: string) {
     const c = clientes.find((x) => x.id === id)
     if (!c?.cnpj) return
-    setR({ cliente_id: c.id, competencia_inicio: '', class_trib: '', cnae_prep: '', aliq_rat: '', fap: '1,0000', ind_porte: false, transmitir_dctfweb: true, ativo: true, observacao: '' })
+    setR({ cliente_id: c.id, tabelas_enviadas: false, competencia_inicio: '', class_trib: '', cnae_prep: '', aliq_rat: '', fap: '1,0000', ind_porte: false, transmitir_dctfweb: true, ativo: true, observacao: '' })
     setErro(null)
     // CNAE principal (e a abertura, se faltar na Base) pela Receita
     setBuscando(true)
@@ -235,6 +237,13 @@ function FormEmpresa({ inicial, clientes, jaCadastrados, onClose, onSalvo }: {
                 <input type="checkbox" checked={r.ind_porte} onChange={(e) => set({ ind_porte: e.target.checked })} /> ME ou EPP fora do Simples (indPorte)
               </label>
             )}
+            <label className="flex items-start gap-2 rounded-xl bg-white p-3 text-sm text-slate-700 ring-1 ring-slate-200/70 sm:col-span-2">
+              <input type="checkbox" className="mt-0.5" checked={r.tabelas_enviadas} onChange={(e) => set({ tabelas_enviadas: e.target.checked })} />
+              <span>
+                <b>Já tem S-1000 e S-1005 no eSocial</b> (enviados por outro sistema): o portal não envia esses dois e vai direto para o S-1299 dos meses que faltam.
+                <span className="block text-xs text-slate-500">Mesmo sem marcar, se o eSocial responder que já existem, o portal reconhece e segue.</span>
+              </span>
+            </label>
             <label className="flex items-center gap-2 text-sm text-slate-700 sm:col-span-2">
               <input type="checkbox" checked={r.transmitir_dctfweb} onChange={(e) => set({ transmitir_dctfweb: e.target.checked })} /> Transmitir a DCTFWeb junto com o S-1299 (transDCTFWeb)
             </label>
@@ -406,7 +415,7 @@ function Historico({ cfg, cli, eventos, ambiente, onClose, onAlterado }: { cfg: 
                 <td className="px-3 py-2 font-semibold whitespace-nowrap">{ev.tipo}{ev.origem === 'manual' && <span className="ml-1 text-xs font-normal text-slate-400">(manual)</span>}</td>
                 <td className="px-3 py-2 tabular-nums">{competenciaBR(ev.competencia)}</td>
                 <td className="px-3 py-2">
-                  <Badge cor={COR_STATUS[ev.status]}>{ev.falta_procuracao ? 'Falta de procuração' : ROTULO_STATUS[ev.status]}{ev.status === 'erro' && ev.resolvido ? ' (liberado)' : ''}</Badge>
+                  <Badge cor={COR_STATUS[ev.status]}>{ev.falta_procuracao ? 'Falta de procuração' : ev.origem === 'existente' ? 'Já existia no eSocial' : ROTULO_STATUS[ev.status]}{ev.status === 'erro' && ev.resolvido ? ' (liberado)' : ''}</Badge>
                 </td>
                 <td className="px-3 py-2 whitespace-nowrap">{formatarData(ev.enviado_em)}</td>
                 <td className="px-3 py-2 text-xs break-all text-slate-600">{ev.recibo ? `Recibo ${ev.recibo}` : ev.protocolo ?? '—'}</td>
@@ -643,10 +652,15 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
         const cli = clientePorId.get(cfg.cliente_id) ?? null
         const { empresa, problemas } = empresaEfetiva(cfg, cli)
         const evs = porEmpresa.get(cfg.cliente_id) ?? []
-        const passo = problemas.length ? null : proximoPasso(empresa.competencia_inicio, evs)
+        const passo = problemas.length ? null : proximoPasso(empresa.competencia_inicio, evs, new Date(), { tabelasJaEnviadas: !!cfg.tabelas_enviadas })
         const procuracaoRecusada = evs.some((x) => x.status === 'erro' && !x.resolvido && x.falta_procuracao)
         const ultimo1299 = evs.filter((x) => x.tipo === 'S-1299' && x.status === 'processado' && x.competencia).map((x) => x.competencia!).sort().at(-1) ?? null
-        const st = (t: TipoEvento) => (evs.find((x) => x.tipo === t && x.status === 'processado') ? 'processado' : evs.find((x) => x.tipo === t)?.status ?? null)
+        const st = (t: TipoEvento) =>
+          cfg.tabelas_enviadas || evs.some((x) => x.tipo === t && x.status === 'processado' && x.origem === 'existente')
+            ? 'existente'
+            : evs.find((x) => x.tipo === t && x.status === 'processado')
+              ? 'processado'
+              : (evs.find((x) => x.tipo === t)?.status ?? null)
         return { cfg, cli, empresa, problemas, passo, procuracaoRecusada, ultimo1299, s1000: st('S-1000'), s1005: st('S-1005') }
       })
       .filter((l) => !termo || (l.cli?.razao_social ?? '').toLowerCase().includes(termo) || (l.cli?.cnpj ?? '').includes(termo.replace(/[./-]/g, '')))
@@ -715,7 +729,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
           </p>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">eSocial sem movimento</h1>
           <p className="mt-1 text-sm text-white/60">
-            S-1000 e S-1005 a partir do mês de abertura e o S-1299 de todos os meses, com a transmissão da DCTFWeb, assinados com o certificado da ASAP. Dados lidos da Base de Clientes.
+            S-1000 e S-1005 a partir do mês de abertura e o S-1299 de todos os meses até o mês anterior, com a transmissão da DCTFWeb, assinados com o certificado da ASAP. Dados lidos da Base de Clientes.
           </p>
         </div>
       </div>
@@ -873,6 +887,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
         <RodadaEnvio
           session={session}
           idsIniciais={rodada}
+          jaTemTabelas={new Set(configs.filter((c) => c.tabelas_enviadas).map((c) => c.cliente_id))}
           nomes={nomes}
           eventos={eventosDoAmbiente}
           ambiente={ambiente}

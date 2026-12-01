@@ -1,10 +1,11 @@
 // Assinatura digital dos eventos do eSocial (XMLDSig enveloped, RSA-SHA256, C14N 1.0), padrão ICP-Brasil.
-// MOS S-1.3, item "Assinatura digital": a Reference aponta para o Id do evento, com as transformações
-// enveloped-signature e C14N, e o certificado vai em KeyInfo/X509Data.
+// MOS S-1.3, item "Assinatura digital": a assinatura é sobre todo o documento XML do evento (Reference com
+// URI vazio — o eSocial recusa URI="#Id" com a ocorrência 142), com as transformações enveloped-signature e
+// C14N, e o certificado vai em KeyInfo/X509Data.
 //
 // Os eventos são montados por nós (eventos.ts) já na forma canônica: sem declaração XML, sem espaços entre tags,
-// sem tags auto-fechadas e só com namespace padrão. Por isso a forma canônica do elemento do evento é o próprio
-// texto com o namespace herdado do <eSocial> escrito nele (C14N inclusivo), sem precisar de um parser de XML.
+// sem tags auto-fechadas e só com namespace padrão. Por isso a forma canônica do documento (sem a assinatura, pela
+// transformação enveloped) é o próprio texto do <eSocial>, sem precisar de um parser de XML.
 import forge from 'node-forge'
 
 const DSIG = 'http://www.w3.org/2000/09/xmldsig#'
@@ -69,20 +70,19 @@ const sha256B64 = (texto: string) => {
   return forge.util.encode64(md.digest().getBytes())
 }
 
-/** Forma canônica (C14N) do elemento do evento: o namespace padrão do <eSocial> passa a ser escrito nele. */
+/** Forma canônica (C14N) do documento do evento, sem a assinatura: o próprio <eSocial>…</eSocial> que montamos. */
 export function canonicoDoEvento(xml: string) {
-  const m = /^<eSocial xmlns="([^"]+)"><(evt\w+) Id="(ID[A-Z0-9]{34})">([\s\S]*)<\/\2><\/eSocial>$/.exec(xml)
+  const m = /^<eSocial xmlns="[^"]+"><(evt\w+) Id="(ID[A-Z0-9]{34})">[\s\S]*<\/\1><\/eSocial>$/.exec(xml)
   if (!m) throw new Error('XML do evento fora do formato esperado.')
-  const [, ns, nome, id, corpo] = m
-  return { id, nome, canonico: `<${nome} xmlns="${ns}" Id="${id}">${corpo}</${nome}>` }
+  return { id: m[2], nome: m[1], canonico: xml }
 }
 
-function signedInfo(id: string, digest: string, comNamespace: boolean) {
+function signedInfo(digest: string, comNamespace: boolean) {
   return (
     `<SignedInfo${comNamespace ? ` xmlns="${DSIG}"` : ''}>` +
     `<CanonicalizationMethod Algorithm="${C14N}"></CanonicalizationMethod>` +
     `<SignatureMethod Algorithm="${RSA_SHA256}"></SignatureMethod>` +
-    `<Reference URI="#${id}"><Transforms><Transform Algorithm="${ENVELOPED}"></Transform><Transform Algorithm="${C14N}"></Transform></Transforms>` +
+    `<Reference URI=""><Transforms><Transform Algorithm="${ENVELOPED}"></Transform><Transform Algorithm="${C14N}"></Transform></Transforms>` +
     `<DigestMethod Algorithm="${SHA256}"></DigestMethod><DigestValue>${digest}</DigestValue></Reference>` +
     `</SignedInfo>`
   )
@@ -90,14 +90,14 @@ function signedInfo(id: string, digest: string, comNamespace: boolean) {
 
 /** Assina o evento (<eSocial>…</eSocial> sem assinatura) e devolve o XML com a <Signature> no fim do <eSocial>. */
 export function assinarEvento(xml: string, cert: Pick<Certificado, 'chave' | 'certB64'>) {
-  const { id, canonico } = canonicoDoEvento(xml)
+  const { canonico } = canonicoDoEvento(xml)
   const digest = sha256B64(canonico)
   // A SignedInfo é assinada na forma canônica, que traz o namespace do <Signature> escrito nela
   const md = forge.md.sha256.create()
-  md.update(signedInfo(id, digest, true), 'utf8')
+  md.update(signedInfo(digest, true), 'utf8')
   const valor = forge.util.encode64(cert.chave.sign(md))
   const assinatura =
-    `<Signature xmlns="${DSIG}">${signedInfo(id, digest, false)}<SignatureValue>${valor}</SignatureValue>` +
+    `<Signature xmlns="${DSIG}">${signedInfo(digest, false)}<SignatureValue>${valor}</SignatureValue>` +
     `<KeyInfo><X509Data><X509Certificate>${cert.certB64}</X509Certificate></X509Data></KeyInfo></Signature>`
   return xml.replace(/<\/eSocial>$/, `${assinatura}</eSocial>`)
 }

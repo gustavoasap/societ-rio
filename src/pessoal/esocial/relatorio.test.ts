@@ -56,6 +56,12 @@ describe('resultado da rodada de envio', () => {
     expect(l.tabelasAgora).toEqual([])
   })
 
+  it('S-1000/S-1005 que o eSocial disse já existirem contam como "já tinham", não como enviados agora', () => {
+    const l = linhaDaRodada(item(), [ev({ id: 'x', tipo: 'S-1000', origem: 'existente' }), ev({ id: 'y', tipo: 'S-1005', origem: 'existente' })])
+    expect(l.tinhaTabelas).toBe(true)
+    expect(l.tabelasAgora).toEqual([])
+  })
+
   it('na fila / em andamento', () => {
     expect(linhaDaRodada(item({ estado: 'rodando', resultado: null }), []).situacao).toBe('rodando')
   })

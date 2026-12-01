@@ -9,6 +9,7 @@ import { DOMParser } from '@xmldom/xmldom'
 import { abrirPfx, assinarEvento } from './assinatura'
 import {
   diasAtraso,
+  jaExisteNoEsocial,
   empresaEfetiva,
   erroDeProcuracao,
   idEvento,
@@ -117,6 +118,10 @@ describe.each([
     expect(validarXsd(assinado.replace('<tpAmb>', '<tpAmb>9').replace('<verProc>', '<campoInexistente>x</campoInexistente><verProc>'), xsd)).not.toBe('ok')
   })
 
+  it('assina o documento inteiro (Reference URI vazio, exigência do eSocial)', () => {
+    expect(assinado).toContain('<Reference URI="">')
+  })
+
   it('a assinatura confere (verificação independente com xml-crypto)', () => {
     expect(assinaturaConfere(assinado)).toBe(true)
   })
@@ -162,10 +167,13 @@ describe('lote', () => {
 })
 
 describe('plano de envio', () => {
-  const hoje = new Date(2026, 11, 1) // dezembro/2026: último mês fechável é novembro
+  const hoje = new Date('2026-12-01T12:00:00-03:00') // dezembro/2026: último mês fechável é novembro
   it('competências', () => {
     expect(ultimaCompetenciaFechavel(hoje)).toBe('2026-11')
-    expect(ultimaCompetenciaFechavel(new Date(2027, 0, 10))).toBe('2026-12')
+    expect(ultimaCompetenciaFechavel(new Date('2027-01-10T12:00:00-03:00'))).toBe('2026-12')
+    // 30/11 às 22h em Brasília já é 01/12 em UTC: ainda vale outubro (novembro não encerrou)
+    expect(ultimaCompetenciaFechavel(new Date('2026-11-30T22:00:00-03:00'))).toBe('2026-10')
+    expect(ultimaCompetenciaFechavel(new Date('2026-12-01T00:30:00-03:00'))).toBe('2026-11')
     expect(mesesEntre('2026-11-01', '2027-02')).toEqual(['2026-11', '2026-12', '2027-01', '2027-02'])
   })
   it('ordem: S-1000 → S-1005 → S-1299 do mês de abertura até o último mês encerrado', () => {
@@ -235,5 +243,23 @@ describe('atraso (MAED)', () => {
     expect(diasAtraso('2026-11', '2026-12-15T18:00:00Z')).toBe(0)
     expect(diasAtraso('2026-11', '2026-12-10')).toBe(0)
     expect(diasAtraso('2026-03', '2026-12-01T10:00:00Z')).toBe(230)
+  })
+})
+
+describe('empresa que já tem S-1000 e S-1005 no eSocial', () => {
+  const hoje = new Date('2026-12-01T12:00:00-03:00')
+  it('vai direto para o S-1299 de todos os meses, até o mês anterior', () => {
+    expect(proximoPasso('2026-09-01', [], hoje, { tabelasJaEnviadas: true })).toEqual({ acao: 'enviar', tipo: 'S-1299', competencias: ['2026-09', '2026-10', '2026-11'] })
+  })
+  it('recusa antiga de S-1000/S-1005 não bloqueia', () => {
+    const t = [{ tipo: 'S-1000' as const, competencia: '2026-09-01', status: 'erro' as const }]
+    expect(proximoPasso('2026-09-01', t, hoje, { tabelasJaEnviadas: true }).acao).toBe('enviar')
+    expect(proximoPasso('2026-09-01', t, hoje).acao).toBe('corrigir')
+  })
+  it('reconhece no retorno quando a informação já existe no eSocial (e não confunde com assinatura/procuração)', () => {
+    expect(jaExisteNoEsocial('Lote processado com erros', [{ codigo: '609', descricao: 'Já existe informação com período de validade conflitante.' }])).toBe(true)
+    expect(jaExisteNoEsocial(null, [{ codigo: '1', descricao: 'O período de apuração já está fechado.' }])).toBe(true)
+    expect(jaExisteNoEsocial('Assinatura inválida.', [{ codigo: '142', descricao: 'Assinatura do evento inválida.' }])).toBe(false)
+    expect(jaExisteNoEsocial(null, [{ codigo: '411', descricao: 'Assinante não possui procuração; já existe vínculo' }])).toBe(false)
   })
 })
