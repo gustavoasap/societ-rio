@@ -3,11 +3,11 @@
 // com reenvio de todas, de uma ou das selecionadas.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { AlertTriangle, CheckCircle2, Clock, Loader2, RotateCcw, Send, ShieldAlert, TimerOff } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Clock, Loader2, RotateCcw, Search, Send, ShieldAlert, TimerOff } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { formatarData, mascaraCnpj } from '../../lib/format'
 import { Badge, Modal } from '../../components/ui'
-import { MENSAGEM_PROCURACAO, prazoS1299 } from './eventos'
+import { MENSAGEM_PROCURACAO, prazoS1299, type Verificacao } from './eventos'
 import { linhaDaRodada, precisaReenviar, type EventoRodada, type ItemRodada, type LinhaRelatorio, type ResultadoProcessamento } from './relatorio'
 
 type EventoComEmpresa = EventoRodada & { cliente_id: string }
@@ -41,11 +41,15 @@ function Secao({ titulo, icone: I, cor, qtd, children, acao }: { titulo: string;
   )
 }
 
-export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, jaTemTabelas, nomes, eventos, ambiente, atualizar, onClose, onVerAtrasos }: {
+export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, modo = 'enviar', verificarAntes = true, jaTemTabelas, nomes, eventos, ambiente, atualizar, onClose, onVerAtrasos }: {
   session: Session
   idsIniciais: string[]
   /** Libera as recusas antigas antes da primeira rodada (botão "Reenviar" da lista) */
   liberarNaPrimeira?: boolean
+  /** 'verificar': só pesquisa no eSocial/DCTFWeb o que já existe, sem enviar */
+  modo?: 'enviar' | 'verificar'
+  /** Pesquisa no eSocial/DCTFWeb antes de enviar (S-1000/S-1005 existentes e meses já fechados) */
+  verificarAntes?: boolean
   /** Empresas marcadas como "já tem S-1000 e S-1005 no eSocial" */
   jaTemTabelas: Set<string>
   nomes: Map<string, { razao_social: string; cnpj: string | null }>
@@ -84,8 +88,28 @@ export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, j
     return r
   }
 
-  async function rodar(ids: string[], liberarErros: boolean) {
+  const [modoAtual, setModoAtual] = useState<'enviar' | 'verificar'>(modo)
+  const [verificacoes, setVerificacoes] = useState<Record<string, Verificacao | { erro: string }>>({})
+
+  async function verificar(id: string) {
+    try {
+      const r = await fetch('/api/esocial-verificar', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clienteId: id, ambiente }),
+      })
+      const d = await r.json().catch(() => ({ erro: `O servidor respondeu ${r.status}.` }))
+      setVerificacoes((m) => ({ ...m, [id]: r.ok ? (d.verificacao as Verificacao) : { erro: d.erro ?? `O servidor respondeu ${r.status}.` } }))
+    } catch (e) {
+      setVerificacoes((m) => ({ ...m, [id]: { erro: e instanceof Error ? e.message : String(e) } }))
+    }
+  }
+
+  async function rodar(ids: string[], liberarErros: boolean, opcoes: { modo?: 'enviar' | 'verificar'; verificar?: boolean } = {}) {
     if (!ids.length) return
+    const modoRodada = opcoes.modo ?? 'enviar'
+    const verificarRodada = opcoes.verificar ?? verificarAntes
+    setModoAtual(modoRodada)
     parar.current = false
     setRodando(true)
     setSel(new Set())
@@ -108,7 +132,10 @@ export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, j
       while (fila.length && !parar.current) {
         const id = fila.shift()!
         atualizarItem(id, { estado: 'rodando' })
-        const resultado = await cadeia(id)
+        // Antes de enviar: o que já existe no eSocial/DCTFWeb vira "já existente" e o envio pula esses passos
+        if (modoRodada === 'verificar' || verificarRodada) await verificar(id)
+        const resultado =
+          modoRodada === 'verificar' ? { cliente_id: id, acao: 'verificado', mensagem: 'Verificado.', ok: true } : await cadeia(id)
         atualizarItem(id, { estado: 'pronto', resultado })
         await atualizar()
       }
@@ -127,7 +154,7 @@ export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, j
   useEffect(() => {
     if (iniciou.current) return
     iniciou.current = true
-    rodar(idsIniciais, liberarNaPrimeira)
+    rodar(idsIniciais, liberarNaPrimeira, { modo })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -144,7 +171,7 @@ export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, j
   const procuracao = linhas.filter((l) => l.situacao === 'procuracao')
   const outros = linhas.filter((l) => l.situacao === 'problema' || l.situacao === 'aguardando')
   const atrasos = linhas.flatMap((l) => l.meses.filter((m) => m.dias > 0).map((m) => ({ ...m, clienteId: l.clienteId })))
-  const emDiaSemEnvio = linhas.filter((l) => l.situacao === 'ok' && !l.meses.length && !l.tabelasAgora.length)
+  const emDiaSemEnvio = modoAtual === 'verificar' ? [] : linhas.filter((l) => l.situacao === 'ok' && !l.meses.length && !l.tabelasAgora.length)
   const pendentes = linhas.filter(precisaReenviar).map((l) => l.clienteId)
   const totalMeses = com1299.reduce((s, l) => s + l.meses.length, 0)
 
@@ -168,7 +195,7 @@ export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, j
 
   return (
     <Modal
-      title="Envio ao eSocial"
+      title={modoAtual === 'verificar' ? 'Verificação no eSocial / DCTFWeb' : 'Envio ao eSocial'}
       subtitulo={`${ordem.length} empresa(s) · ${ambiente === 1 ? 'PRODUÇÃO' : 'Produção restrita (testes)'}`}
       onClose={() => {
         parar.current = true
@@ -181,8 +208,17 @@ export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, j
             <button className="btn-danger" onClick={() => (parar.current = true)}>Parar depois das que estão em andamento</button>
           ) : (
             <>
-              <button className="btn-secondary" disabled={!sel.size} onClick={() => rodar([...sel], true)}><RotateCcw className="h-4 w-4" />Reenviar selecionadas ({sel.size})</button>
-              <button className="btn-primary" disabled={!pendentes.length} onClick={() => rodar(pendentes, true)}><RotateCcw className="h-4 w-4" />Reenviar todas ({pendentes.length})</button>
+              {modoAtual === 'verificar' ? (
+                <button className="btn-primary" disabled={!ordem.length} onClick={() => rodar(ordem, false, { modo: 'enviar', verificar: false })}>
+                  <Send className="h-4 w-4" />
+                  Enviar agora só o que falta ({ordem.length})
+                </button>
+              ) : (
+                <>
+                  <button className="btn-secondary" disabled={!sel.size} onClick={() => rodar([...sel], true)}><RotateCcw className="h-4 w-4" />Reenviar selecionadas ({sel.size})</button>
+                  <button className="btn-primary" disabled={!pendentes.length} onClick={() => rodar(pendentes, true)}><RotateCcw className="h-4 w-4" />Reenviar todas ({pendentes.length})</button>
+                </>
+              )}
             </>
           )}
           <button className="btn-ghost" onClick={() => { parar.current = true; onClose() }}>Fechar</button>
@@ -192,7 +228,7 @@ export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, j
       <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70">
         <div className="flex flex-wrap items-center gap-3 text-sm">
           {rodando ? <Loader2 className="h-5 w-5 animate-spin text-brand-600" /> : <CheckCircle2 className="h-5 w-5 text-emerald-600" />}
-          <span className="font-semibold">{rodando ? `Enviando... ${prontas} de ${linhas.length} concluída(s)` : `Concluído: ${linhas.length} empresa(s)`}</span>
+          <span className="font-semibold">{rodando ? `${modoAtual === 'verificar' ? 'Verificando' : 'Enviando'}... ${prontas} de ${linhas.length} concluída(s)` : `Concluído: ${linhas.length} empresa(s)`}</span>
           <span className="text-slate-500">· {totalMeses} mês(es) de S-1299 enviados · {procuracao.length} sem procuração · {atrasos.length} competência(s) em atraso · {outros.length} com outro problema</span>
         </div>
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100">
@@ -206,6 +242,47 @@ export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, j
           </ul>
         )}
       </div>
+
+      <Secao titulo="Verificação no eSocial / DCTFWeb (o que já existia)" icone={Search} cor="bg-indigo-600" qtd={Object.keys(verificacoes).length}>
+        <ul className="divide-y divide-slate-100">
+          {ordem.filter((id) => verificacoes[id]).map((id) => {
+            const v = verificacoes[id]
+            const marca = (x: boolean | null) => (x === true ? '✓ já existe' : x === false ? '✗ não existe' : '? não verificado')
+            return (
+              <li key={id} className="space-y-1 py-2 text-sm">
+                <div className="font-semibold text-slate-800">{nome(id)} <span className="text-xs font-normal text-slate-500 tabular-nums">{cnpj(id)}</span></div>
+                {'erro' in v ? (
+                  <div className="text-xs text-rose-700">{v.erro}</div>
+                ) : (
+                  <>
+                    <div className="text-xs text-slate-600">S-1000: <b>{marca(v.s1000)}</b> · S-1005: <b>{marca(v.s1005)}</b></div>
+                    {v.fechados.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1 text-xs">
+                        <span className="text-slate-500">Já fechados:</span>
+                        {v.fechados.map((m) => (
+                          <span key={m} className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600 tabular-nums" title={v.fonte[m] === 'dctfweb' ? 'DCTFWeb transmitida' : v.fonte[m] === 'esocial' ? 'S-1299 no eSocial' : 'Enviado pelo portal'}>
+                            {competenciaBR(m)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {v.abertos.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1 text-xs">
+                        <span className="text-slate-500">Em aberto (serão enviados):</span>
+                        {v.abertos.map((m) => <span key={m} className="rounded-full bg-sky-50 px-2 py-0.5 font-semibold text-sky-700 ring-1 ring-sky-200 tabular-nums">{competenciaBR(m)}</span>)}
+                      </div>
+                    )}
+                    {v.naoVerificados.length > 0 && (
+                      <div className="text-xs text-amber-700">Não verificados: {v.naoVerificados.map(competenciaBR).join(', ')} (o envio tenta esses meses; se o eSocial disser que já estão fechados, o portal reconhece)</div>
+                    )}
+                    {v.avisos.map((a, i) => <div key={i} className="text-xs text-amber-700">{a}</div>)}
+                  </>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      </Secao>
 
       <Secao titulo="Não enviadas por falta de procuração" icone={ShieldAlert} cor="bg-rose-600" qtd={procuracao.length}>
         <p className="mb-2 text-xs text-slate-600">{MENSAGEM_PROCURACAO}</p>

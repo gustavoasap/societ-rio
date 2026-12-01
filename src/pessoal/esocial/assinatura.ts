@@ -90,7 +90,17 @@ function signedInfo(digest: string, comNamespace: boolean) {
 
 /** Assina o evento (<eSocial>…</eSocial> sem assinatura) e devolve o XML com a <Signature> no fim do <eSocial>. */
 export function assinarEvento(xml: string, cert: Pick<Certificado, 'chave' | 'certB64'>) {
-  const { canonico } = canonicoDoEvento(xml)
+  canonicoDoEvento(xml)
+  return assinarDocumento(xml, cert)
+}
+
+/**
+ * Assina um documento <eSocial>…</eSocial> inteiro (Reference URI vazio), como os eventos e as consultas ao
+ * eSocial (ex.: Consulta aos Identificadores dos Eventos). O XML precisa estar na forma canônica (montado por nós).
+ */
+export function assinarDocumento(xml: string, cert: Pick<Certificado, 'chave' | 'certB64'>) {
+  if (!/^<eSocial xmlns="[^"]+">[\s\S]*<\/eSocial>$/.test(xml)) throw new Error('XML fora do formato esperado.')
+  const canonico = xml
   const digest = sha256B64(canonico)
   // A SignedInfo é assinada na forma canônica, que traz o namespace do <Signature> escrito nela
   const md = forge.md.sha256.create()

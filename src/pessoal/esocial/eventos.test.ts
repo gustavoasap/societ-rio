@@ -307,3 +307,29 @@ describe('MAED', () => {
     expect(lerMaedDoRecibo('RECIBO DE ENTREGA ... declaração entregue no prazo').encontrada).toBe(false)
   })
 })
+
+describe('consulta aos identificadores dos eventos (eSocial)', () => {
+  it.each([
+    ['S-1000 (tabela)', async () => (await import('./eventos')).montarConsultaTabela(empresa.cnpj, 'S-1000'), 'consulta/ConsultaIdentificadoresEventosTabela-v1_0_0.xsd'],
+    ['S-1005 (tabela, chave do estabelecimento)', async () => (await import('./eventos')).montarConsultaTabela(empresa.cnpj, 'S-1005'), 'consulta/ConsultaIdentificadoresEventosTabela-v1_0_0.xsd'],
+    ['S-1299 (empregador, por competência)', async () => (await import('./eventos')).montarConsultaEmpregador(empresa.cnpj, 'S-1299', '2026-09-01'), 'consulta/ConsultaIdentificadoresEventosEmpregador-v1_0_0.xsd'],
+  ])('%s: assinada, valida no XSD oficial e a assinatura confere', async (_n, montar, xsd) => {
+    const { assinarDocumento } = await import('./assinatura')
+    const xml = await montar()
+    const assinado = assinarDocumento(xml, cert)
+    if (temXmllint) expect(validarXsd(assinado, xsd)).toBe('ok')
+    expect(assinaturaConfere(assinado)).toBe(true)
+  })
+  it('conteúdo: raiz do CNPJ, chave do S-1005 e competência do S-1299', async () => {
+    const { montarConsultaTabela, montarConsultaEmpregador } = await import('./eventos')
+    expect(montarConsultaTabela(empresa.cnpj, 'S-1005')).toContain('<nrInsc>12345678</nrInsc></ideEmpregador><consultaEvtsTabela><tpEvt>S-1005</tpEvt><chEvt>tpInsc=1;nrInsc=12345678000195</chEvt>')
+    expect(montarConsultaTabela(empresa.cnpj, 'S-1000')).not.toContain('chEvt')
+    expect(montarConsultaEmpregador(empresa.cnpj, 'S-1299', '2026-09-01')).toContain('<tpEvt>S-1299</tpEvt><perApur>2026-09</perApur>')
+  })
+  it('não consulta do dia 1 ao 7 (horário de Brasília)', async () => {
+    const { consultaEsocialBloqueada } = await import('./eventos')
+    expect(consultaEsocialBloqueada(new Date('2026-12-01T12:00:00-03:00'))).toBe(true)
+    expect(consultaEsocialBloqueada(new Date('2026-12-07T23:00:00-03:00'))).toBe(true)
+    expect(consultaEsocialBloqueada(new Date('2026-12-08T09:00:00-03:00'))).toBe(false)
+  })
+})
