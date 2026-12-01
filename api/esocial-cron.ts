@@ -9,8 +9,15 @@ export async function GET(req: Request) {
     if (!process.env.CRON_SECRET || req.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) return json({ erro: 'Não autorizado.' }, 401)
     if (process.env.ESOCIAL_CRON_ATIVO !== '1') return json({ ativo: false })
     const db = clienteServico()
-    const { data, error } = await db.from('esoc_empresas').select('cliente_id').eq('ativo', true).eq('com_movimento', false).order('atualizado_em')
+    const { data: todas, error } = await db
+      .from('esoc_empresas')
+      .select('cliente_id, cliente:adm_clientes(regime_tributario)')
+      .eq('ativo', true)
+      .eq('com_movimento', false)
+      .order('atualizado_em')
     if (error) throw error
+    // MEI fica fora do envio automático (dispensado de informar a ausência de movimento, salvo se já enviou com movimento)
+    const data = (todas ?? []).filter((e) => (e.cliente as unknown as { regime_tributario: string | null } | null)?.regime_tributario !== 'mei')
     const resultados: Resultado[] = []
     const inicio = Date.now()
     for (const { cliente_id } of data ?? []) {
