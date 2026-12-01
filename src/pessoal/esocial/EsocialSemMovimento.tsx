@@ -607,7 +607,32 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
   const [aba, setAba] = useState<'empresas' | 'atrasos'>('empresas')
   const [certAberto, setCertAberto] = useState(false)
 
-  const ambiente = servidor?.ambiente ?? 2
+  // Ambiente escolhido na tela para ver e enviar (lembrado neste navegador); sem escolha, o padrão do servidor
+  const [escolhaAmbiente, setEscolhaAmbiente] = useState<1 | 2 | null>(() => {
+    try {
+      const v = localStorage.getItem('esocial-ambiente')
+      return v === '1' ? 1 : v === '2' ? 2 : null
+    } catch {
+      return null
+    }
+  })
+  const ambiente: 1 | 2 = escolhaAmbiente ?? servidor?.ambiente ?? 2
+  const escolherAmbiente = (a: 1 | 2) => {
+    setEscolhaAmbiente(a)
+    try {
+      localStorage.setItem('esocial-ambiente', String(a))
+    } catch {
+      // sem armazenamento: vale só nesta visita
+    }
+  }
+  // Envio para a produção oficial pede confirmação
+  const [confirmarProducao, setConfirmarProducao] = useState<{ ids: string[]; liberar: boolean } | null>(null)
+  const iniciarRodada = (ids: string[], liberar: boolean) => {
+    if (!ids.length) return
+    if (ambiente === 1) return setConfirmarProducao({ ids, liberar })
+    setLiberarNaRodada(liberar)
+    setRodada(ids)
+  }
 
   const ambienteRef = useRef(2)
   useEffect(() => {
@@ -756,7 +781,23 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
       <main className="relative -mt-12 w-full max-w-none space-y-5 px-3 pb-10 sm:px-4 md:px-6 lg:px-8">
         <div className={`flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 text-sm shadow-sm ring-1 ${ambiente === 1 ? 'bg-rose-50 text-rose-800 ring-rose-200' : 'bg-amber-50 text-amber-900 ring-amber-200'}`}>
           <ShieldCheck className="h-5 w-5 shrink-0" />
-          <span className="font-bold">{ambiente === 1 ? 'PRODUÇÃO (envios com valor legal)' : 'Produção restrita (testes, sem valor legal)'}</span>
+          <div className="inline-flex overflow-hidden rounded-xl bg-white/70 p-0.5 ring-1 ring-black/10" role="group" aria-label="Ambiente do eSocial">
+            <button
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${ambiente === 2 ? 'bg-amber-500 text-white shadow' : 'text-slate-600 hover:bg-white'}`}
+              onClick={() => escolherAmbiente(2)}
+              aria-pressed={ambiente === 2}
+            >
+              Produção restrita (testes)
+            </button>
+            <button
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${ambiente === 1 ? 'bg-rose-600 text-white shadow' : 'text-slate-600 hover:bg-white'}`}
+              onClick={() => escolherAmbiente(1)}
+              aria-pressed={ambiente === 1}
+            >
+              Produção oficial
+            </button>
+          </div>
+          <span className="font-bold">{ambiente === 1 ? 'Envios com valor legal' : 'Testes, sem valor legal'}</span>
           {servidor?.certificado && (
             <span>
               · Certificado da ASAP: {servidor.certificado.titular ?? mascaraCnpj(servidor.certificado.cnpj ?? '')} · válido até {formatarData(servidor.certificado.validade)}
@@ -806,10 +847,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
             <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200/70">
               <input className="input min-w-60 flex-1" placeholder="Buscar empresa ou CNPJ" value={busca} onChange={(e) => setBusca(e.target.value)} />
               <button className="btn-secondary" onClick={carregar} title="Atualizar"><RefreshCw className="h-4 w-4" /></button>
-              <button className="btn-secondary" onClick={() => {
-                  setLiberarNaRodada(false)
-                  setRodada([...selecionadas])
-                }} disabled={!podeEnviar || !selecionadas.size}>
+              <button className="btn-secondary" onClick={() => iniciarRodada([...selecionadas], false)} disabled={!podeEnviar || !selecionadas.size}>
                 <Play className="h-4 w-4" />
                 Enviar selecionadas ({selecionadas.size})
               </button>
@@ -862,11 +900,8 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
                           <button
                             className="btn-primary btn-sm"
                             disabled={!podeEnviar || !cfg.ativo}
-                            onClick={() => {
-                              // Travada por recusa: o botão é "Reenviar" e libera a recusa antiga antes de tentar de novo
-                              setLiberarNaRodada(passo?.acao === 'corrigir')
-                              setRodada([cfg.cliente_id])
-                            }}
+                            // Travada por recusa: o botão é "Reenviar" e libera a recusa antiga antes de tentar de novo
+                            onClick={() => iniciarRodada([cfg.cliente_id], passo?.acao === 'corrigir')}
                             title={passo?.acao === 'em_dia' ? 'Em dia: confere e envia só se faltar algo' : undefined}
                           >
                             <Send className="h-4 w-4" />
@@ -909,6 +944,42 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
         />
       )}
       {certAberto && <CertificadoEscritorio session={session} atual={servidor?.certificado ?? null} onClose={() => setCertAberto(false)} onSalvo={lerStatus} />}
+      {confirmarProducao && (
+        <Modal
+          title="Enviar para a PRODUÇÃO oficial?"
+          subtitulo="Os eventos terão valor legal"
+          onClose={() => setConfirmarProducao(null)}
+          largura="max-w-lg"
+          footer={
+            <>
+              <button className="btn-secondary" onClick={() => setConfirmarProducao(null)}>Cancelar</button>
+              <button
+                className="btn-danger"
+                onClick={() => {
+                  setLiberarNaRodada(confirmarProducao.liberar)
+                  setRodada(confirmarProducao.ids)
+                  setConfirmarProducao(null)
+                }}
+              >
+                Sim, enviar para a produção
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-2 rounded-2xl bg-white p-4 text-sm text-slate-700 ring-1 ring-slate-200/70">
+            <p>
+              Você vai enviar <b>{confirmarProducao.ids.length} empresa(s)</b> para o eSocial <b>oficial</b>:
+            </p>
+            <ul className="list-disc space-y-1 pl-5">
+              {confirmarProducao.ids.slice(0, 8).map((id) => (
+                <li key={id}>{clientePorId.get(id)?.razao_social ?? id}</li>
+              ))}
+              {confirmarProducao.ids.length > 8 && <li>e mais {confirmarProducao.ids.length - 8}</li>}
+            </ul>
+            <p>Os S-1299 transmitem as DCTFWeb; os enviados depois do dia 15 do mês seguinte geram MAED. Confira o cadastro ("Já tem S-1000 e S-1005" e "S-1299 já enviados até") antes de continuar.</p>
+          </div>
+        </Modal>
+      )}
       {rodada && (
         <RodadaEnvio
           session={session}
