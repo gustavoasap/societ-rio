@@ -77,20 +77,25 @@ function chaveCripto() {
   return createHash('sha256').update(k).digest()
 }
 
-/** Criptografa {pfx, senha} para guardar no banco (AES-256-GCM; a chave só existe no servidor). */
-export function cifrarCertificado(pfxBase64: string, senha: string) {
+/** Criptografa um objeto para guardar no banco (AES-256-GCM; a chave só existe no servidor). */
+export function cifrarJson(obj: unknown) {
   const iv = randomBytes(12)
   const c = createCipheriv('aes-256-gcm', chaveCripto(), iv)
-  const dados = Buffer.concat([c.update(JSON.stringify({ pfx: pfxBase64, senha }), 'utf8'), c.final(), c.getAuthTag()])
+  const dados = Buffer.concat([c.update(JSON.stringify(obj), 'utf8'), c.final(), c.getAuthTag()])
   return { iv: iv.toString('base64'), cifrado: dados.toString('base64') }
 }
 
-function decifrarCertificado(iv: string, cifrado: string): { pfx: string; senha: string } {
+export function decifrarJson<T>(iv: string, cifrado: string): T {
   const buf = Buffer.from(cifrado, 'base64')
   const d = createDecipheriv('aes-256-gcm', chaveCripto(), Buffer.from(iv, 'base64'))
   d.setAuthTag(buf.subarray(buf.length - 16))
   return JSON.parse(Buffer.concat([d.update(buf.subarray(0, buf.length - 16)), d.final()]).toString('utf8'))
 }
+
+/** Criptografa {pfx, senha} do certificado para guardar no banco. */
+export const cifrarCertificado = (pfxBase64: string, senha: string) => cifrarJson({ pfx: pfxBase64, senha })
+
+const decifrarCertificado = (iv: string, cifrado: string) => decifrarJson<{ pfx: string; senha: string }>(iv, cifrado)
 
 /** Carrega o certificado do escritório: o cadastrado pelo portal ou, se não houver, o das variáveis de ambiente. */
 export async function prepararCertificado(db: SupabaseClient) {

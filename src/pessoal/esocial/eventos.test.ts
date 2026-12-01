@@ -290,3 +290,20 @@ describe('S-1299 já enviados por outro sistema', () => {
     expect(proximoPasso('2025-11-01', [], hoje, { tabelasJaEnviadas: true, s1299EnviadosAte: '2026-11-01' })).toEqual({ acao: 'em_dia' })
   })
 })
+
+describe('MAED', () => {
+  it('estimativa da multa mínima pelo regime', async () => {
+    const { multaMinimaEstimada } = await import('./eventos')
+    expect(multaMinimaEstimada('simples')).toBe(100)
+    expect(multaMinimaEstimada('mei')).toBe(20)
+    expect(multaMinimaEstimada('presumido')).toBe(200)
+  })
+  it('lê a notificação da MAED no texto do recibo (valor, vencimento e número)', async () => {
+    const { lerMaedDoRecibo } = await import('./eventos')
+    const texto =
+      'RECIBO DE ENTREGA DCTFWeb ... Período de apuração 09/2026 ... Por ter sido entregue fora do prazo, ensejou a aplicação de Multa por Atraso na Entrega da DCTFWeb (MAED). ' +
+      'Notificação de Lançamento nº 2026/123456789 Valor da multa: R$ 100,00 Data de vencimento: 05/01/2027'
+    expect(lerMaedDoRecibo(texto)).toMatchObject({ encontrada: true, valor: 100, vencimento: '2027-01-05', notificacao: '2026/123456789' })
+    expect(lerMaedDoRecibo('RECIBO DE ENTREGA ... declaração entregue no prazo').encontrada).toBe(false)
+  })
+})

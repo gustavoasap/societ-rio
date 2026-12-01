@@ -1,5 +1,6 @@
 // GET /api/esocial-status: ambiente e certificado do escritório em uso (sem expor a chave).
 import { ambiente, clienteDoUsuario, erroResposta, json, prepararCertificado } from './_lib/esocial.js'
+import { credenciaisIntegra } from './_lib/integra.js'
 
 export async function GET(req: Request) {
   try {
@@ -14,7 +15,13 @@ export async function GET(req: Request) {
     } catch (e) {
       problema = e instanceof Error ? e.message : String(e)
     }
-    return json({ ambiente: ambiente(), certificado: cert, problema, cron: process.env.ESOCIAL_CRON_ATIVO === '1', admin: admin === true, chave: !!process.env.ESOCIAL_CHAVE_CERT })
+    let integra = false
+    try {
+      integra = !!(await credenciaisIntegra(db))
+    } catch {
+      integra = false
+    }
+    return json({ integra, ambiente: ambiente(), certificado: cert, problema, cron: process.env.ESOCIAL_CRON_ATIVO === '1', admin: admin === true, chave: !!process.env.ESOCIAL_CHAVE_CERT })
   } catch (e) {
     return erroResposta(e)
   }
