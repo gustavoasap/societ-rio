@@ -71,6 +71,8 @@ export interface ConfigCmv {
   vinculos?: Vinculo[]
   /** Produtos fora do cálculo (chaveProdutoVendido): ex.: vendidos sem entrada prevista. Saem do CMV e da receita. */
   produtosExcluidos?: string[]
+  /** Itens de nota editados à mão ("meia nota"): chaveItem → quantidade e valor unitário considerados. Valem só no mês. */
+  ajustesItens?: Record<string, AjusteItem>
   /** Notas deste mês levadas para outra competência (chaveNota → AAAA-MM de destino). */
   notasMovidas?: Record<string, string>
 }
@@ -138,6 +140,7 @@ export function normalizarConfig(c: Partial<ConfigCmv> | null | undefined, regim
     deduzir: manual && c?.deduzir ? c.deduzir : base.deduzir,
     deduzirManual: manual,
     vinculos: c?.vinculos ?? [],
+    ajustesItens: c?.ajustesItens ?? {},
     produtosExcluidos: c?.produtosExcluidos ?? [],
     notasMovidas: c?.notasMovidas ?? {},
   }
@@ -168,6 +171,36 @@ export function notasForaPorCfop(movimento: MovCmv[], cfg: ConfigCmv): Map<strin
 
 export const chaveParceiro = (m: Pick<MovCmv, 'doc' | 'nome'>) => (m.doc ? m.doc : `NOME:${m.nome.trim().toUpperCase()}`)
 export const chaveNota = (m: Pick<MovCmv, 't' | 'nota' | 'doc' | 'nome'>) => (m.nota ? `${m.t}|${m.nota}|${chaveParceiro(m)}` : '')
+
+// ---------------------------------------------------------------- Ajuste manual de itens da nota ("meia nota")
+
+export interface AjusteItem {
+  /** quantidade considerada */
+  qtd: number
+  /** valor unitário considerado (custo de compra por unidade, antes dos créditos) */
+  unit: number
+}
+
+/** Identifica o item dentro da nota (CFOP × NCM × produto × unidade). */
+export const chaveItem = (m: MovCmv) => {
+  const kn = chaveNota(m)
+  return kn ? `${kn}|${m.cfop}|${m.ncm}|${m.cod ?? m.desc}|${m.un}` : ''
+}
+
+/** Item com a quantidade/valor unitário editados (impostos e valor contábil acompanham na mesma proporção do custo). */
+export function ajustarItem(m: MovCmv, cfg: ConfigCmv): MovCmv {
+  const a = cfg.ajustesItens?.[chaveItem(m)]
+  if (!a) return m
+  const custo = Math.round(a.qtd * a.unit * 100) / 100
+  const f = m.custo ? custo / m.custo : m.qtd ? a.qtd / m.qtd : 0
+  return { ...m, qtd: a.qtd, custo, icms: m.icms * f, pis: m.pis * f, cofins: m.cofins * f, valor: m.valor * f }
+}
+
+export const aplicarAjustes = (movimento: MovCmv[], cfg: ConfigCmv) =>
+  cfg.ajustesItens && Object.keys(cfg.ajustesItens).length ? movimento.map((m) => ajustarItem(m, cfg)) : movimento
+
+/** Nota com algum item editado? */
+export const notaAjustada = (chave: string, cfg: ConfigCmv) => Object.keys(cfg.ajustesItens ?? {}).some((k) => k.startsWith(`${chave}|`))
 
 /** Custo da linha, tirando os impostos recuperáveis escolhidos. */
 export function custoLiquido(m: MovCmv, cfg: ConfigCmv) {
@@ -261,7 +294,8 @@ const vazio = (ncm: string): LinhaCmv => ({
 })
 
 /** Calcula o CMV por NCM. */
-export function calcularCmv(movimento: MovCmv[], estoqueInicial: EstoqueNcm[], cfg: ConfigCmv): ResultadoCmv {
+export function calcularCmv(movOriginal: MovCmv[], estoqueInicial: EstoqueNcm[], cfg: ConfigCmv): ResultadoCmv {
+  const movimento = aplicarAjustes(movOriginal, cfg)
   const porNcm = new Map<string, LinhaCmv>()
   const linha = (ncm: string) => {
     let l = porNcm.get(ncm)
@@ -509,10 +543,13 @@ export interface ResumoNota {
   veioDe: string | null
   /** fora porque um CFOP da nota foi marcado como "Não considerar" */
   foraPorCfop: string | null
+  /** algum item com quantidade/valor editado à mão */
+  ajustada: boolean
 }
 
 /** Notas de compra (entradas) e de devolução de compra (saídas), para marcar as que não entram no CMV. */
-export function resumoNotas(movimento: MovCmv[], cfg: ConfigCmv): ResumoNota[] {
+export function resumoNotas(movOriginal: MovCmv[], cfg: ConfigCmv): ResumoNota[] {
+  const movimento = aplicarAjustes(movOriginal, cfg)
   const fora = new Set(cfg.notasExcluidas)
   const porCfop = notasForaPorCfop(movimento, cfg)
   const m = new Map<string, ResumoNota>()
@@ -543,6 +580,7 @@ export function resumoNotas(movimento: MovCmv[], cfg: ConfigCmv): ResumoNota[] {
         movidaPara: cfg.notasMovidas?.[k] ?? null,
         veioDe: x.arq.startsWith(ARQ_MOVIDA) ? x.arq.slice(ARQ_MOVIDA.length) : null,
         foraPorCfop: porCfop.get(k) ?? null,
+        ajustada: notaAjustada(k, cfg),
       } as ResumoNota)
     r.itens += x.n
     r.qtd += x.qtd
@@ -695,7 +733,8 @@ export interface ProdutoComprado {
 }
 
 /** Produtos comprados do mês (e NCMs do estoque inicial) para escolher os componentes do vínculo. */
-export function produtosComprados(movimento: MovCmv[], estoque: EstoqueNcm[], cfg: ConfigCmv): ProdutoComprado[] {
+export function produtosComprados(movOriginal: MovCmv[], estoque: EstoqueNcm[], cfg: ConfigCmv): ProdutoComprado[] {
+  const movimento = aplicarAjustes(movOriginal, cfg)
   const m = new Map<string, ProdutoComprado>()
   for (const x of movimento) {
     if (tratamentoCfop(x.cfop, cfg) !== 'compra') continue

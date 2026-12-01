@@ -467,7 +467,9 @@ export function RelatorioMensal({ empresa, d, sujo, onVoltar }: { empresa: Empre
             <tbody>
               {notas.map((x) => (
                 <tr key={x.chave} className={x.excluida || x.movidaPara || x.foraPorCfop ? 'text-slate-400' : ''}>
-                  <td className={tdL}>{x.foraPorCfop ? `Fora (CFOP ${x.foraPorCfop})` : x.movidaPara ? `Em ${mesCurto(x.movidaPara)}` : x.excluida ? 'Desconsiderada' : x.veioDe ? `Veio de ${mesCurto(x.veioDe)}` : 'Considerada'}</td>
+                  <td className={tdL}>{x.foraPorCfop ? `Fora (CFOP ${x.foraPorCfop})` : x.movidaPara ? `Em ${mesCurto(x.movidaPara)}` : x.excluida ? 'Desconsiderada' : x.veioDe ? `Veio de ${mesCurto(x.veioDe)}` : 'Considerada'}
+                    {x.ajustada && !x.excluida && !x.foraPorCfop && !x.movidaPara ? ' · ajustada à mão' : ''}
+                  </td>
                   <td className={tdL}>{x.tratamento === 'compra' ? 'Compra' : 'Dev. compra'}</td>
                   <td className={tdL}>{x.data ? x.data.split('-').reverse().join('/') : '—'}</td>
                   <td className={`${tdL} font-mono`}>{x.nota}</td>
