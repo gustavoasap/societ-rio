@@ -589,6 +589,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
   const [historico, setHistorico] = useState<string | null>(null)
   const [selecionadas, setSelecionadas] = useState<Set<string>>(new Set())
   const [rodada, setRodada] = useState<string[] | null>(null)
+  const [liberarNaRodada, setLiberarNaRodada] = useState(false)
   const [busca, setBusca] = useState('')
   const [aba, setAba] = useState<'empresas' | 'atrasos'>('empresas')
   const [certAberto, setCertAberto] = useState(false)
@@ -787,7 +788,10 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
             <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200/70">
               <input className="input min-w-60 flex-1" placeholder="Buscar empresa ou CNPJ" value={busca} onChange={(e) => setBusca(e.target.value)} />
               <button className="btn-secondary" onClick={carregar} title="Atualizar"><RefreshCw className="h-4 w-4" /></button>
-              <button className="btn-secondary" onClick={() => setRodada([...selecionadas])} disabled={!podeEnviar || !selecionadas.size}>
+              <button className="btn-secondary" onClick={() => {
+                  setLiberarNaRodada(false)
+                  setRodada([...selecionadas])
+                }} disabled={!podeEnviar || !selecionadas.size}>
                 <Play className="h-4 w-4" />
                 Enviar selecionadas ({selecionadas.size})
               </button>
@@ -840,7 +844,11 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
                           <button
                             className="btn-primary btn-sm"
                             disabled={!podeEnviar || !cfg.ativo}
-                            onClick={() => setRodada([cfg.cliente_id])}
+                            onClick={() => {
+                              // Travada por recusa: o botão é "Reenviar" e libera a recusa antiga antes de tentar de novo
+                              setLiberarNaRodada(passo?.acao === 'corrigir')
+                              setRodada([cfg.cliente_id])
+                            }}
                             title={passo?.acao === 'em_dia' ? 'Em dia: confere e envia só se faltar algo' : undefined}
                           >
                             <Send className="h-4 w-4" />
@@ -887,6 +895,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
         <RodadaEnvio
           session={session}
           idsIniciais={rodada}
+          liberarNaPrimeira={liberarNaRodada}
           jaTemTabelas={new Set(configs.filter((c) => c.tabelas_enviadas).map((c) => c.cliente_id))}
           nomes={nomes}
           eventos={eventosDoAmbiente}
