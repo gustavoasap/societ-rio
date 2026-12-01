@@ -20,6 +20,7 @@ import {
   empresaEfetiva,
   mes,
   prazoS1299,
+  proximoMes,
   proximoPasso,
   type ClienteBase,
   type ConfigEsocial,
@@ -97,11 +98,12 @@ function baixar(nome: string, dados: Uint8Array | string, tipo: string) {
 // -----------------------------------------------------------------------------------------------
 // Cadastro: CNPJ, razão social, abertura, regime e procuração vêm da Base de Clientes
 
-type Rascunho = { cliente_id: string; tabelas_enviadas: boolean; competencia_inicio: string; class_trib: string; cnae_prep: string; aliq_rat: string; fap: string; ind_porte: boolean; transmitir_dctfweb: boolean; ativo: boolean; observacao: string }
+type Rascunho = { cliente_id: string; tabelas_enviadas: boolean; s1299_enviados_ate: string; competencia_inicio: string; class_trib: string; cnae_prep: string; aliq_rat: string; fap: string; ind_porte: boolean; transmitir_dctfweb: boolean; ativo: boolean; observacao: string }
 
 const paraRascunho = (c: Config): Rascunho => ({
   cliente_id: c.cliente_id,
   tabelas_enviadas: !!c.tabelas_enviadas,
+  s1299_enviados_ate: c.s1299_enviados_ate ? mes(c.s1299_enviados_ate) : '',
   competencia_inicio: c.competencia_inicio ? mes(c.competencia_inicio) : '',
   class_trib: c.class_trib ?? '',
   cnae_prep: c.cnae_prep,
@@ -116,6 +118,7 @@ const paraRascunho = (c: Config): Rascunho => ({
 const paraConfig = (r: Rascunho): Config => ({
   cliente_id: r.cliente_id,
   tabelas_enviadas: r.tabelas_enviadas,
+  s1299_enviados_ate: r.tabelas_enviadas && r.s1299_enviados_ate ? `${r.s1299_enviados_ate}-01` : null,
   competencia_inicio: r.competencia_inicio ? `${r.competencia_inicio}-01` : null,
   class_trib: r.class_trib || null,
   cnae_prep: r.cnae_prep.replace(/\D/g, ''),
@@ -144,7 +147,7 @@ function FormEmpresa({ inicial, clientes, jaCadastrados, onClose, onSalvo }: {
   async function escolher(id: string) {
     const c = clientes.find((x) => x.id === id)
     if (!c?.cnpj) return
-    setR({ cliente_id: c.id, tabelas_enviadas: false, competencia_inicio: '', class_trib: '', cnae_prep: '', aliq_rat: '', fap: '1,0000', ind_porte: false, transmitir_dctfweb: true, ativo: true, observacao: '' })
+    setR({ cliente_id: c.id, tabelas_enviadas: false, s1299_enviados_ate: '', competencia_inicio: '', class_trib: '', cnae_prep: '', aliq_rat: '', fap: '1,0000', ind_porte: false, transmitir_dctfweb: true, ativo: true, observacao: '' })
     setErro(null)
     // CNAE principal (e a abertura, se faltar na Base) pela Receita
     setBuscando(true)
@@ -244,6 +247,16 @@ function FormEmpresa({ inicial, clientes, jaCadastrados, onClose, onSalvo }: {
                 <span className="block text-xs text-slate-500">Mesmo sem marcar, se o eSocial responder que já existem, o portal reconhece e segue.</span>
               </span>
             </label>
+            {r.tabelas_enviadas && (
+              <Field label="S-1299 já enviados (fechados) até" className="sm:col-span-2">
+                <input className="input" type="month" value={r.s1299_enviados_ate} onChange={(e) => set({ s1299_enviados_ate: e.target.value })} />
+                <span className="mt-1 block text-xs text-slate-500">
+                  {r.s1299_enviados_ate
+                    ? `O portal envia só a partir de ${competenciaBR(proximoMes(r.s1299_enviados_ate))}, até o mês anterior ao do envio.`
+                    : 'Vazio: o portal considera todos os meses desde o início em aberto.'}
+                </span>
+              </Field>
+            )}
             <label className="flex items-center gap-2 text-sm text-slate-700 sm:col-span-2">
               <input type="checkbox" checked={r.transmitir_dctfweb} onChange={(e) => set({ transmitir_dctfweb: e.target.checked })} /> Transmitir a DCTFWeb junto com o S-1299 (transDCTFWeb)
             </label>
@@ -653,9 +666,14 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
         const cli = clientePorId.get(cfg.cliente_id) ?? null
         const { empresa, problemas } = empresaEfetiva(cfg, cli)
         const evs = porEmpresa.get(cfg.cliente_id) ?? []
-        const passo = problemas.length ? null : proximoPasso(empresa.competencia_inicio, evs, new Date(), { tabelasJaEnviadas: !!cfg.tabelas_enviadas })
+        const passo = problemas.length
+          ? null
+          : proximoPasso(empresa.competencia_inicio, evs, new Date(), { tabelasJaEnviadas: !!cfg.tabelas_enviadas, s1299EnviadosAte: cfg.s1299_enviados_ate ?? null })
         const procuracaoRecusada = evs.some((x) => x.status === 'erro' && !x.resolvido && x.falta_procuracao)
-        const ultimo1299 = evs.filter((x) => x.tipo === 'S-1299' && x.status === 'processado' && x.competencia).map((x) => x.competencia!).sort().at(-1) ?? null
+        const ultimo1299 =
+          [...evs.filter((x) => x.tipo === 'S-1299' && x.status === 'processado' && x.competencia).map((x) => x.competencia!), ...(cfg.tabelas_enviadas && cfg.s1299_enviados_ate ? [cfg.s1299_enviados_ate] : [])]
+            .sort()
+            .at(-1) ?? null
         const st = (t: TipoEvento) =>
           cfg.tabelas_enviadas || evs.some((x) => x.tipo === t && x.status === 'processado' && x.origem === 'existente')
             ? 'existente'
