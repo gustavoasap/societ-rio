@@ -5,7 +5,9 @@
 //  2) PREENCHER: repete a aula com os dados de outra empresa. Para ANTES de transmitir/enviar.
 //  3) Sempre: quando aparece um número de viabilidade (ex.: SPN2633893093), oferece lançar no portal.
 (() => {
-  if (window.__cristina) return; window.__cristina = true;
+  // Se já tem uma Cristina viva nesta página, não roda duas. Uma cópia "órfã" (de antes de atualizar a extensão) não conta.
+  if (window.__cristina && typeof window.__cristinaViva === "function" && window.__cristinaViva()) return;
+  window.__cristina = true;
   const TOPO = window.top === window;
   const PROIBIDOS = /transmitir|enviar|protocolar|finalizar|concluir pedido|confirmar envio|assinar|pagar|gerar (guia|darf|boleto)/i;
   const REGEX_VIAB = /\b([A-Z]{3}\d{10})\b/;
@@ -16,12 +18,25 @@
   const digits = (v) => String(v ?? "").replace(/\D/g, "");
   const norm = (v) => String(v ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
   const pagina = () => location.host + location.pathname.toLowerCase();
+  // Depois de atualizar/recarregar a extensão, esta cópia fica órfã: ela para em silêncio
+  // (a extensão nova se injeta de novo nas abas abertas e continua o trabalho).
+  let morta = false;
+  const viva = () => { try { return !morta && !!(chrome.runtime && chrome.runtime.id); } catch (_) { return false; } };
+  window.__cristinaViva = viva;
+  const nunca = () => new Promise(() => {});
+  function morrer() {
+    if (morta) return; morta = true;
+    try { clearInterval(timerNumero); } catch (_) {}
+    try { document.removeEventListener("change", onChange, true); document.removeEventListener("click", onClick, true); } catch (_) {}
+    try { const pn = document.getElementById("cristina-painel"); if (pn) pn.remove(); } catch (_) {}
+  }
   const store = {
-    get: (k) => new Promise((r) => chrome.storage.local.get(k, r)),
-    set: (o) => new Promise((r) => chrome.storage.local.set(o, r))
+    get: (k) => { if (!viva()) { morrer(); return nunca(); } return new Promise((r) => { try { chrome.storage.local.get(k, r); } catch (_) { morrer(); } }); },
+    set: (o) => { if (!viva()) { morrer(); return nunca(); } return new Promise((r) => { try { chrome.storage.local.set(o, r); } catch (_) { morrer(); } }); }
   };
   function msg(m) {
-    return new Promise((res) => { try { chrome.runtime.sendMessage(m, (r) => { void chrome.runtime.lastError; res(r || { ok: false }); }); } catch (_) { res({ ok: false, error: "extensão recarregada: atualize a página" }); } });
+    if (!viva()) { morrer(); return nunca(); }
+    return new Promise((res) => { try { chrome.runtime.sendMessage(m, (r) => { void chrome.runtime.lastError; res(r || { ok: false }); }); } catch (_) { morrer(); } });
   }
   async function waitFor(fn, ms = 12000, step = 250) {
     const t0 = Date.now();
@@ -540,12 +555,12 @@
         const prox = etapas.findIndex((e, i) => i > job.passo && e.aqui());
         if (prox > job.passo && etapas.slice(job.passo, prox).every((e) => e.nav)) { job.passo = prox; await store.set({ job }); continue; }
         if (TOPO) { mostrarPainel(`Viabilidade de <b>${esc(job.processo.razao)}</b><br>Etapa ${job.passo + 1}/${etapas.length}: ${esc(et.nome)}<br><small>Esperando a tela certa (faça o login gov.br se pedir).</small><br><button id="cr-parar">Parar</button>`);
-          chrome.storage.local.set({ robo: { tabId: await meuTab(), etapa: `${job.passo + 1}/${etapas.length} ${et.nome}`, esperando: true, url: location.host + location.pathname } }); }
+          store.set({ robo: { tabId: await meuTab(), etapa: `${job.passo + 1}/${etapas.length} ${et.nome}`, esperando: true, url: location.host + location.pathname } }); }
         const bp = document.getElementById("cr-parar"); if (bp) bp.onclick = async () => { await msg({ type: "parar" }); esconderPainel(); };
         return; // outra aba/página continua
       }
       mostrarPainel(`Viabilidade de <b>${esc(job.processo.razao)}</b><br>Etapa ${job.passo + 1}/${etapas.length}: ${esc(et.nome)}<br><button id="cr-parar">Parar</button>`);
-      chrome.storage.local.set({ robo: { tabId: await meuTab(), etapa: `${job.passo + 1}/${etapas.length} ${et.nome}`, esperando: false, url: location.host + location.pathname } });
+      store.set({ robo: { tabId: await meuTab(), etapa: `${job.passo + 1}/${etapas.length} ${et.nome}`, esperando: false, url: location.host + location.pathname } });
       const bp = document.getElementById("cr-parar"); if (bp) bp.onclick = async () => { await msg({ type: "parar" }); esconderPainel(); };
       try {
         if (et.nav) { job.passo++; job.log = avisos; job.ultimoNav = Date.now(); await store.set({ job }); await et.fn(); await sleep(1500); }
@@ -603,5 +618,5 @@
   });
   chrome.runtime.onMessage.addListener((m) => { if (m.type === "acordar") iniciar(); });
   iniciar();
-  setInterval(procurarNumero, 3000);
+  var timerNumero = setInterval(() => { if (!viva()) return morrer(); procurarNumero().catch(() => {}); }, 3000);
 })();

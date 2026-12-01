@@ -388,6 +388,13 @@ async function vigiarParada() {
     avisar("Cristina precisa de você", e.login ? `Faça o login no gov.br na aba do Redesim para eu fazer ${e.razao}.` : `Estou esperando a tela certa para ${e.razao} (${e.etapa}). Veja o painel rosa na aba do Redesim.`, "cristina-parada");
   }
 }
+// Ao instalar/atualizar: coloca a Cristina nova nas abas que já estavam abertas (sem precisar de F5)
+chrome.runtime.onInstalled.addListener(async () => {
+  const extras = (await chrome.scripting.getRegisteredContentScripts()).flatMap((s) => s.matches || []);
+  const padroes = ["https://*.sp.gov.br/*", "https://*.receita.fazenda.gov.br/*", "https://*.redesim.gov.br/*", ...extras];
+  const abas = await chrome.tabs.query({ url: padroes });
+  for (const t of abas) { try { await chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files: ["content.js"] }); } catch (_) {} }
+});
 // Se o Redesim abrir a próxima tela numa aba nova (a partir da aba do robô), o trabalho muda junto
 chrome.tabs.onCreated.addListener(async (tab) => {
   if (!tab.openerTabId) return;
