@@ -16,6 +16,7 @@ import { request } from 'node:https'
 import { rootCertificates } from 'node:tls'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { abrirPfx, assinarEvento, type Certificado } from '../../src/pessoal/esocial/assinatura.js'
+import { deSerpro } from '../../src/lib/cnpj.js'
 import {
   GRUPO,
   MENSAGEM_PROCURACAO,
@@ -377,17 +378,41 @@ async function enviar(db: SupabaseClient, emp: EmpresaPronta, amb: Ambiente, eve
   return { recebido, procuracao, r }
 }
 
-/** CNAE principal (7 dígitos) na base pública da Receita (BrasilAPI); null se não conseguir. */
-async function cnaeDaReceita(cnpj: string): Promise<string | null> {
+const sete = (v: unknown) => {
+  const c = String(v ?? '').split(' - ')[0].replace(/\D/g, '').padStart(7, '0').slice(0, 7)
+  return /^\d{7}$/.test(c) && c !== '0000000' ? c : null
+}
+
+async function json200(url: string): Promise<Record<string, unknown> | null> {
   try {
-    const r = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${cnpj}`, { headers: { Accept: 'application/json' } })
-    if (!r.ok) return null
-    const d = (await r.json()) as { cnae_fiscal?: number | string }
-    const c = String(d.cnae_fiscal ?? '').replace(/\D/g, '').padStart(7, '0')
-    return /^\d{7}$/.test(c) && c !== '0000000' ? c : null
+    const r = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) })
+    return r.ok ? ((await r.json()) as Record<string, unknown>) : null
   } catch {
     return null
   }
+}
+
+/**
+ * CNAE principal (7 dígitos) da Receita, tentando em ordem: Serpro (pela função do portal, dados atualizados —
+ * pega empresas abertas há pouco), Minha Receita, BrasilAPI e CNPJ.ws (bases abertas, atualização mensal).
+ */
+async function cnaeDaReceita(db: SupabaseClient, cnpj: string): Promise<string | null> {
+  try {
+    const { data } = await db.functions.invoke('cnpj-serpro', { body: { cnpj } })
+    if (data?.configurado && data?.dados) {
+      const c = sete(deSerpro(data.dados).atividadePrincipal)
+      if (c) return c
+    }
+  } catch {
+    // Serpro indisponível ou não contratado: segue para as bases abertas
+  }
+  const minha = await json200(`https://minhareceita.org/${cnpj}`)
+  if (sete(minha?.cnae_fiscal)) return sete(minha?.cnae_fiscal)
+  const brasil = await json200(`https://brasilapi.com.br/api/cnpj/v1/${cnpj}`)
+  if (sete(brasil?.cnae_fiscal)) return sete(brasil?.cnae_fiscal)
+  const ws = await json200(`https://publica.cnpj.ws/cnpj/${cnpj}`)
+  const est = (ws?.estabelecimento ?? {}) as { atividade_principal?: { id?: string; subclasse?: string } }
+  return sete(est.atividade_principal?.subclasse ?? est.atividade_principal?.id)
 }
 
 /** Faz o próximo passo da empresa: consulta o que está em processamento ou envia o que falta. */
@@ -449,8 +474,8 @@ export async function processarEmpresa(db: SupabaseClient, clienteId: string, ho
   else {
     // S-1005 precisa do CNAE preponderante: sem ele no cadastro, busca o CNAE principal na Receita (BrasilAPI)
     if (!emp.cnae_prep) {
-      const cnae = await cnaeDaReceita(emp.cnpj)
-      if (!cnae) return { cliente_id: clienteId, acao: 'cadastro', mensagem: 'Informe o CNAE preponderante no cadastro (não consegui buscar na Receita).', ok: false }
+      const cnae = await cnaeDaReceita(db, emp.cnpj)
+      if (!cnae) return { cliente_id: clienteId, acao: 'cadastro', mensagem: 'Não achei o CNAE na Receita (Serpro e bases abertas). Informe o CNAE preponderante no cadastro da empresa (lápis) e reenvie.', ok: false }
       emp.cnae_prep = cnae
       await db.from('esoc_empresas').update({ cnae_prep: cnae }).eq('cliente_id', clienteId)
     }
