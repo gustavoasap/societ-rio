@@ -396,6 +396,7 @@ export async function processarEmpresa(db: SupabaseClient, clienteId: string, ho
   if (e2) throw e2
   const passo = proximoPasso(emp.competencia_inicio, (evs ?? []) as (LinhaEvento & { falta_procuracao: boolean })[], hoje, {
     tabelasJaEnviadas: !!cfg.tabelas_enviadas,
+    s1299EnviadosAte: cfg.s1299_enviados_ate ?? null,
   })
   if (passo.acao === 'em_dia') return { cliente_id: clienteId, acao: 'em_dia', mensagem: 'Tudo enviado até o último mês encerrado.', ok: true }
   if (passo.acao === 'aguardar') return { cliente_id: clienteId, acao: 'aguardar', mensagem: passo.motivo, ok: true }

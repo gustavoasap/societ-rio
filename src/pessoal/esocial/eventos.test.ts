@@ -261,5 +261,26 @@ describe('empresa que já tem S-1000 e S-1005 no eSocial', () => {
     expect(jaExisteNoEsocial(null, [{ codigo: '1', descricao: 'O período de apuração já está fechado.' }])).toBe(true)
     expect(jaExisteNoEsocial('Assinatura inválida.', [{ codigo: '142', descricao: 'Assinatura do evento inválida.' }])).toBe(false)
     expect(jaExisteNoEsocial(null, [{ codigo: '411', descricao: 'Assinante não possui procuração; já existe vínculo' }])).toBe(false)
+    // Caso real (produção restrita, 01/12/2026): falta o S-1000; a ação sugerida fala em "já foi enviado"
+    expect(
+      jaExisteNoEsocial('Conteudo do evento inválido.', [
+        { codigo: '130', descricao: 'É necessário existir informação cadastral do empregador para o período.\nAção Sugerida: Verificar se já foi enviado um evento de cadastramento do empregador.' },
+      ]),
+    ).toBe(false)
+    expect(jaExisteNoEsocial(null, [{ codigo: '999', descricao: 'Dado inválido.\nAção Sugerida: verifique se já existe o evento.' }])).toBe(false)
+  })
+})
+
+describe('S-1299 já enviados por outro sistema', () => {
+  const hoje = new Date('2026-12-01T12:00:00-03:00')
+  it('envia só os meses depois do informado (ex.: até 08/2026 → setembro, outubro e novembro)', () => {
+    expect(proximoPasso('2025-11-01', [], hoje, { tabelasJaEnviadas: true, s1299EnviadosAte: '2026-08-01' })).toEqual({
+      acao: 'enviar',
+      tipo: 'S-1299',
+      competencias: ['2026-09', '2026-10', '2026-11'],
+    })
+  })
+  it('informado até o mês anterior: em dia', () => {
+    expect(proximoPasso('2025-11-01', [], hoje, { tabelasJaEnviadas: true, s1299EnviadosAte: '2026-11-01' })).toEqual({ acao: 'em_dia' })
   })
 })

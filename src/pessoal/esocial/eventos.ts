@@ -213,7 +213,12 @@ export type Passo =
  * do mês de abertura até o último mês encerrado. Enquanto houver lote em processamento, aguarda; com evento
  * recusado (e não liberado), para.
  */
-export function proximoPasso(inicio: string, todos: EventoRegistrado[], hoje = new Date(), { tabelasJaEnviadas = false } = {}): Passo {
+export function proximoPasso(
+  inicio: string,
+  todos: EventoRegistrado[],
+  hoje = new Date(),
+  { tabelasJaEnviadas = false, s1299EnviadosAte = null as string | null } = {},
+): Passo {
   // Empresa que já tem S-1000 e S-1005 no eSocial (outro sistema): esses eventos não são enviados nem bloqueiam
   const eventos = tabelasJaEnviadas ? todos.filter((e) => e.tipo === 'S-1299') : todos
   const processado = (t: TipoEvento) => tabelasJaEnviadas || eventos.some((e) => e.tipo === t && e.status === 'processado')
@@ -226,7 +231,9 @@ export function proximoPasso(inicio: string, todos: EventoRegistrado[], hoje = n
   const feitas = new Set(eventos.filter((e) => e.tipo === 'S-1299' && e.status === 'processado' && e.competencia).map((e) => mes(e.competencia!)))
   const ultima = ultimaCompetenciaFechavel(hoje)
   if (mes(inicio) > ultima) return { acao: 'em_dia' }
-  const faltam = mesesEntre(inicio, ultima).filter((m) => !feitas.has(m))
+  // Meses já fechados por outro sistema (até o informado no cadastro) não são enviados
+  const corte = s1299EnviadosAte ? mes(s1299EnviadosAte) : null
+  const faltam = mesesEntre(inicio, ultima).filter((m) => !feitas.has(m) && (!corte || m > corte))
   if (!faltam.length) return { acao: 'em_dia' }
   return { acao: 'enviar', tipo: 'S-1299', competencias: faltam.slice(0, 50) }
 }
@@ -245,6 +252,8 @@ export interface ClienteBase {
 
 /** Configuração própria do eSocial (esoc_empresas). Vazio = usa o que está na Base de Clientes. */
 export interface ConfigEsocial {
+  /** Último S-1299 já transmitido por outro sistema (AAAA-MM-01): o portal envia só os meses seguintes */
+  s1299_enviados_ate?: string | null
   /** Já tem S-1000 e S-1005 no eSocial (enviados por outro sistema): vai direto para o S-1299 */
   tabelas_enviadas?: boolean
   competencia_inicio: string | null
@@ -298,10 +307,13 @@ export function erroDeProcuracao(desc: string | null | undefined, ocorrencias: O
  * competência já fechada por outro sistema)? Nesse caso o passo está cumprido e o envio segue para o próximo.
  */
 export function jaExisteNoEsocial(desc: string | null | undefined, ocorrencias: OcorrenciaRetorno[] = []) {
-  const textos = [desc ?? '', ...ocorrencias.map((o) => o.descricao)]
-  if (textos.some((t) => /assinatura|certificado|procura[cç][aã]o|assinante/i.test(t))) return false
+  // Só o texto da ocorrência, nunca a "Ação Sugerida" (ex.: a 130 sugere "verificar se já foi enviado" o S-1000,
+  // o que é justamente o contrário: falta o cadastro do empregador no período)
+  const textos = [desc ?? '', ...ocorrencias.map((o) => o.descricao.split(/a[cç][aã]o sugerida/i)[0])]
+  if (ocorrencias.some((o) => o.codigo === '130')) return false
+  if (textos.some((t) => /assinatura|certificado|procura[cç][aã]o|assinante|necess[aá]rio existir/i.test(t))) return false
   return textos.some((t) =>
-    /j[aá] (existe|consta|cadastrad|foi (enviad|informad|fechad|transmitid))|j[aá] est[aá] fechad|per[ií]odo de validade (conflitante|concomitante|sobrepost|coincidente)|duplicidade|mesmo identificador|registro duplicado/i.test(t),
+    /j[aá] existe|j[aá] est[aá] fechad|per[ií]odo de apura[cç][aã]o (j[aá] )?(est[aá] )?fechad|per[ií]odo de validade (conflitante|concomitante|sobrepost|coincidente)|duplicidade|registro duplicado/i.test(t),
   )
 }
 
