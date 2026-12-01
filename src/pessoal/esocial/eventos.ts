@@ -10,6 +10,9 @@
 export const VERSAO_LEIAUTE = 'v_S_01_03_00'
 export const VER_PROC = 'PortalASAP-1.0'
 
+/** FAP enviado no S-1005 quando o cadastro não informa outro (empresas sem movimento: 1,0000) */
+export const FAP_PADRAO = 1
+
 const NS = (evt: string) => `http://www.esocial.gov.br/schema/evt/${evt}/${VERSAO_LEIAUTE}`
 
 /** 1 = Produção; 2 = Produção restrita (testes, sem valor jurídico). */
@@ -31,7 +34,7 @@ export interface EmpresaEsocial {
   cnae_prep: string
   /** Alíquota RAT 1, 2 ou 3 (Anexo V do Decreto 3.048/1999). Vazia: o grupo aliqGilrat não é enviado. */
   aliq_rat: number | null
-  /** FAP (0,5000 a 2,0000). Só vai junto com o RAT. */
+  /** FAP (0,5000 a 2,0000). Vazio: 1,0000. Sempre enviado. */
   fap: number | null
   /** ME/EPP fora do Simples (classTrib 99): indPorte = S */
   ind_porte: boolean
@@ -141,10 +144,10 @@ export function montarS1000(e: EmpresaEsocial, amb: Ambiente, id: string): Event
 /** S-1005 – Tabela de Estabelecimentos (a matriz, com validade a partir do mês de abertura). */
 export function montarS1005(e: EmpresaEsocial, amb: Ambiente, id: string): EventoMontado {
   const ini = mes(e.competencia_inicio)
-  const rat =
-    e.aliq_rat !== null
-      ? `<aliqGilrat>${tag('aliqRat', e.aliq_rat)}${e.fap !== null ? tag('fap', e.fap.toFixed(4)) : ''}</aliqGilrat>`
-      : ''
+  // FAP sempre enviado (o eSocial recusa o S-1005 sem ele: ocorrência 1801 "O FAP do estabelecimento não foi
+  // localizado na base", teste real de 01/12/2026). Padrão 1,0000; o RAT vai só se informado no cadastro.
+  const fap = e.fap ?? FAP_PADRAO
+  const rat = `<aliqGilrat>${e.aliq_rat !== null ? tag('aliqRat', e.aliq_rat) : ''}${tag('fap', fap.toFixed(4))}</aliqGilrat>`
   const xml =
     `<eSocial xmlns="${NS('evtTabEstab')}"><evtTabEstab Id="${id}">` +
     `<ideEvento>${tag('tpAmb', amb)}${tag('procEmi', 1)}${tag('verProc', VER_PROC)}</ideEvento>` +

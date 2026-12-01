@@ -123,7 +123,7 @@ const paraConfig = (r: Rascunho): Config => ({
   class_trib: r.class_trib || null,
   cnae_prep: r.cnae_prep.replace(/\D/g, ''),
   aliq_rat: r.aliq_rat ? Number(r.aliq_rat) : null,
-  fap: r.aliq_rat && r.fap.trim() ? Number(r.fap.replace(',', '.')) : null,
+  fap: r.fap.trim() ? Number(r.fap.replace(',', '.')) : null,
   ind_porte: r.ind_porte,
   transmitir_dctfweb: r.transmitir_dctfweb,
   ativo: r.ativo,
@@ -232,8 +232,8 @@ function FormEmpresa({ inicial, clientes, jaCadastrados, onClose, onSalvo }: {
             <Field label="RAT (Anexo V do Decreto 3.048/1999)">
               <Select value={r.aliq_rat} onChange={(v) => set({ aliq_rat: v })} vazio="Não informar" opcoes={[{ value: '1', label: '1% - risco leve' }, { value: '2', label: '2% - risco médio' }, { value: '3', label: '3% - risco grave' }]} />
             </Field>
-            <Field label="FAP (só vai junto com o RAT)">
-              <input className="input tabular-nums" value={r.fap} onChange={(e) => set({ fap: e.target.value })} placeholder="1,0000" disabled={!r.aliq_rat} />
+            <Field label="FAP (vazio = 1,0000)">
+              <input className="input tabular-nums" value={r.fap} onChange={(e) => set({ fap: e.target.value })} placeholder="1,0000" />
             </Field>
             {(r.class_trib || sugerida) === '99' && (
               <label className="flex items-center gap-2 text-sm text-slate-700 sm:col-span-2">
