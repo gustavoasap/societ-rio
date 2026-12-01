@@ -7,7 +7,7 @@ import { AlertTriangle, CheckCircle2, Clock, Loader2, RotateCcw, Send, ShieldAle
 import { supabase } from '../../lib/supabase'
 import { formatarData, mascaraCnpj } from '../../lib/format'
 import { Badge, Modal } from '../../components/ui'
-import { MENSAGEM_PROCURACAO, MULTA_MINIMA_SEM_MOVIMENTO, prazoS1299 } from './eventos'
+import { MENSAGEM_PROCURACAO, prazoS1299 } from './eventos'
 import { linhaDaRodada, precisaReenviar, type EventoRodada, type ItemRodada, type LinhaRelatorio, type ResultadoProcessamento } from './relatorio'
 
 type EventoComEmpresa = EventoRodada & { cliente_id: string }
@@ -243,7 +243,7 @@ export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, j
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="text-left text-xs font-semibold text-slate-500">
-              <tr><th className="py-1 pr-3">Empresa</th><th className="py-1 pr-3">Competência</th><th className="py-1 pr-3">Prazo</th><th className="py-1 pr-3 text-right">Dias de atraso</th><th className="py-1 text-right">Multa mínima</th></tr>
+              <tr><th className="py-1 pr-3">Empresa</th><th className="py-1 pr-3">Competência</th><th className="py-1 pr-3">Prazo</th><th className="py-1 pr-3 text-right">Dias de atraso</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {atrasos.map((a) => (
@@ -252,7 +252,6 @@ export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, j
                   <td className="py-1.5 pr-3 tabular-nums">{competenciaBR(a.competencia)}</td>
                   <td className="py-1.5 pr-3 tabular-nums">{formatarData(prazoS1299(a.competencia))}</td>
                   <td className="py-1.5 pr-3 text-right tabular-nums">{a.dias}</td>
-                  <td className="py-1.5 text-right tabular-nums">R$ {MULTA_MINIMA_SEM_MOVIMENTO.toFixed(2).replace('.', ',')}</td>
                 </tr>
               ))}
             </tbody>

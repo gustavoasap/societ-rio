@@ -11,10 +11,12 @@ import { gerarXlsxAbas } from '../../lib/planilha'
 import { Badge, Field, Modal, Select } from '../../components/ui'
 import { BuscaCliente } from '../../components/BuscaCliente'
 import { RodadaEnvio } from './RodadaEnvio'
+import { base64ParaBytes, textoDoPdf } from './pdfTexto'
 import {
   CLASSIFICACOES,
   MENSAGEM_PROCURACAO,
-  MULTA_MINIMA_SEM_MOVIMENTO,
+  lerMaedDoRecibo,
+  multaMinimaEstimada,
   classTribPorRegime,
   diasAtraso,
   empresaEfetiva,
@@ -54,11 +56,15 @@ type Evento = EventoRegistrado & {
   maed_paga: boolean
   maed_paga_em: string | null
   maed_observacao: string | null
+  maed_vencimento: string | null
+  maed_notificacao: string | null
+  maed_consultado_em: string | null
+  maed_trecho: string | null
   enviado_em: string
   processado_em: string | null
 }
 
-type StatusServidor = { ambiente: 1 | 2; certificado: { cnpj: string | null; titular: string | null; validade: string } | null; problema: string | null; cron: boolean; admin?: boolean; chave?: boolean }
+type StatusServidor = { ambiente: 1 | 2; certificado: { cnpj: string | null; titular: string | null; validade: string } | null; problema: string | null; cron: boolean; admin?: boolean; chave?: boolean; integra?: boolean }
 
 const competenciaBR = (c: string | null) => (c ? `${c.slice(5, 7)}/${c.slice(0, 4)}` : '—')
 
@@ -282,7 +288,27 @@ function FormEmpresa({ inicial, clientes, jaCadastrados, onClose, onSalvo }: {
 // -----------------------------------------------------------------------------------------------
 // Certificado do escritório: enviado pelo portal (funciona no celular), guardado criptografado no servidor
 
-function CertificadoEscritorio({ session, atual, onClose, onSalvo }: { session: Session; atual: StatusServidor['certificado']; onClose: () => void; onSalvo: () => void }) {
+function CertificadoEscritorio({ session, atual, integra, onClose, onSalvo }: { session: Session; atual: StatusServidor['certificado']; integra: boolean; onClose: () => void; onSalvo: () => void }) {
+  const [chave, setChave] = useState('')
+  const [segredo, setSegredo] = useState('')
+  const [salvandoIntegra, setSalvandoIntegra] = useState(false)
+
+  async function salvarIntegra() {
+    setSalvandoIntegra(true)
+    setErro(null)
+    try {
+      await chamarApi(session, '/api/integra-credenciais', { consumerKey: chave, consumerSecret: segredo })
+      setChave('')
+      setSegredo('')
+      setOk('Credenciais do Integra Contador salvas.')
+      onSalvo()
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSalvandoIntegra(false)
+    }
+  }
+
   const [arquivo, setArquivo] = useState<File | null>(null)
   const [senha, setSenha] = useState('')
   const [salvando, setSalvando] = useState(false)
@@ -337,6 +363,23 @@ function CertificadoEscritorio({ session, atual, onClose, onSalvo }: { session: 
       <p className="text-xs text-slate-500">
         O servidor confere se o arquivo abre com a senha e se está válido, e guarda os dois criptografados. A senha não fica aberta no banco e não volta para a tela. Para trocar (certificado renovado), é só enviar o novo.
       </p>
+      <div className="space-y-3 rounded-2xl bg-white p-4 ring-1 ring-slate-200/70">
+        <div className="text-sm font-bold text-slate-800">
+          Integra Contador (Serpro) <span className={`ml-1 text-xs font-semibold ${integra ? 'text-emerald-700' : 'text-slate-500'}`}>{integra ? '· configurado' : '· não configurado'}</span>
+        </div>
+        <p className="text-xs text-slate-500">Usado para puxar o recibo da DCTFWeb com a notificação da MAED. A autenticação usa o certificado da ASAP acima.</p>
+        <Field label="Consumer Key">
+          <input className="input" autoComplete="off" value={chave} onChange={(e) => setChave(e.target.value)} />
+        </Field>
+        <Field label="Consumer Secret">
+          <input className="input" type="password" autoComplete="off" value={segredo} onChange={(e) => setSegredo(e.target.value)} />
+        </Field>
+        <div className="flex justify-end">
+          <button className="btn-secondary btn-sm" onClick={salvarIntegra} disabled={!chave.trim() || !segredo.trim() || salvandoIntegra}>
+            {salvandoIntegra ? 'Salvando...' : integra ? 'Trocar credenciais' : 'Salvar credenciais'}
+          </button>
+        </div>
+      </div>
       {ok && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{ok}</div>}
       {erro && <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{erro}</div>}
     </Modal>
@@ -461,9 +504,37 @@ function Historico({ cfg, cli, eventos, ambiente, onClose, onAlterado }: { cfg: 
 
 type Atraso = { ev: Evento; cli: Cliente | null; prazo: string; dias: number }
 
-function LinhaAtraso({ a, onAlterado }: { a: Atraso; onAlterado: () => void }) {
+type Puxada = { estado: 'puxando' | 'ok' | 'sem_maed' | 'erro'; mensagem?: string; pdf?: string }
+
+/** Busca o recibo da DCTFWeb no Integra Contador, lê a notificação da MAED e grava no evento. */
+async function puxarMaed(session: Session, a: Atraso): Promise<Puxada> {
+  try {
+    const r = await chamarApi<{ pdf: string }>(session, '/api/integra-recibo', { eventoId: a.ev.id })
+    const texto = await textoDoPdf(base64ParaBytes(r.pdf))
+    const m = lerMaedDoRecibo(texto)
+    if (!m.encontrada) return { estado: 'sem_maed', mensagem: 'O recibo não traz notificação de MAED.', pdf: r.pdf }
+    const { error } = await supabase
+      .from('esoc_eventos')
+      .update({
+        ...(m.valor !== null ? { maed_valor: m.valor } : {}),
+        maed_vencimento: m.vencimento,
+        maed_notificacao: m.notificacao,
+        maed_trecho: m.trecho,
+      })
+      .eq('id', a.ev.id)
+    if (error) return { estado: 'erro', mensagem: error.message, pdf: r.pdf }
+    return { estado: 'ok', mensagem: m.valor === null ? 'MAED encontrada, mas sem valor legível: confira no recibo.' : undefined, pdf: r.pdf }
+  } catch (e) {
+    return { estado: 'erro', mensagem: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+function LinhaAtraso({ a, puxada, podePuxar, onPuxar, onAlterado }: { a: Atraso; puxada?: Puxada; podePuxar: boolean; onPuxar: () => void; onAlterado: () => void }) {
   const [valor, setValor] = useState(a.ev.maed_valor === null ? '' : moedaDigitada(String(a.ev.maed_valor).replace('.', ',')))
   const [erro, setErro] = useState<string | null>(null)
+  useEffect(() => {
+    setValor(a.ev.maed_valor === null ? '' : moedaDigitada(String(a.ev.maed_valor).replace('.', ',')))
+  }, [a.ev.maed_valor])
 
   async function gravar(campos: Partial<Evento>) {
     const { error } = await supabase.from('esoc_eventos').update(campos).eq('id', a.ev.id)
@@ -472,18 +543,17 @@ function LinhaAtraso({ a, onAlterado }: { a: Atraso; onAlterado: () => void }) {
   }
 
   return (
-    <tr className={a.ev.maed_paga ? 'opacity-60' : ''}>
+    <tr className={`align-top ${a.ev.maed_paga ? 'opacity-60' : ''}`}>
       <td className="px-3 py-2">
         <div className="font-semibold text-slate-800">{a.cli?.razao_social ?? '—'}</div>
         <div className="text-xs text-slate-500 tabular-nums">{mascaraCnpj(a.cli?.cnpj ?? '')}</div>
         {erro && <div className="text-xs text-rose-700">{erro}</div>}
+        {puxada?.mensagem && <div className={`text-xs ${puxada.estado === 'erro' ? 'text-rose-700' : 'text-slate-500'}`}>{puxada.mensagem}</div>}
       </td>
       <td className="px-3 py-2 tabular-nums">{competenciaBR(a.ev.competencia)}</td>
-      <td className="px-3 py-2 tabular-nums">{formatarData(a.prazo)}</td>
-      <td className="px-3 py-2 tabular-nums">{formatarData(a.ev.enviado_em)}</td>
+      <td className="px-3 py-2 tabular-nums whitespace-nowrap">{formatarData(a.prazo)} · {formatarData(a.ev.enviado_em)}</td>
       <td className="px-3 py-2 text-right tabular-nums">{a.dias}</td>
-      <td className="px-3 py-2 text-xs break-all text-slate-600">{a.ev.recibo ?? '—'}</td>
-      <td className="px-3 py-2 text-right tabular-nums">{formatarMoeda(MULTA_MINIMA_SEM_MOVIMENTO)}</td>
+      <td className="px-3 py-2 text-right tabular-nums">{formatarMoeda(multaMinimaEstimada(a.cli?.regime_tributario))}</td>
       <td className="px-3 py-2">
         <input
           className="input w-28 tabular-nums"
@@ -497,6 +567,26 @@ function LinhaAtraso({ a, onAlterado }: { a: Atraso; onAlterado: () => void }) {
             if (v !== a.ev.maed_valor) gravar({ maed_valor: v })
           }}
         />
+        {(a.ev.maed_vencimento || a.ev.maed_notificacao) && (
+          <div className="mt-1 text-xs text-slate-500">
+            {a.ev.maed_vencimento && <>Vence {formatarData(a.ev.maed_vencimento)}</>}
+            {a.ev.maed_notificacao && <> · Notif. {a.ev.maed_notificacao}</>}
+          </div>
+        )}
+      </td>
+      <td className="px-3 py-2 whitespace-nowrap">
+        <div className="flex flex-col items-start gap-1">
+          <button className="btn-secondary btn-sm" disabled={!podePuxar || puxada?.estado === 'puxando'} onClick={onPuxar} title="Buscar o recibo da DCTFWeb pelo Integra Contador e ler a MAED">
+            <Download className="h-4 w-4" />
+            {puxada?.estado === 'puxando' ? 'Puxando...' : a.ev.maed_consultado_em ? 'Puxar de novo' : 'Puxar da DCTFWeb'}
+          </button>
+          {puxada?.pdf && (
+            <button className="btn-ghost btn-sm" onClick={() => window.open(URL.createObjectURL(new Blob([base64ParaBytes(puxada.pdf!) as BlobPart], { type: 'application/pdf' })), '_blank')}>
+              <FileCode className="h-4 w-4" />
+              Ver recibo
+            </button>
+          )}
+        </div>
       </td>
       <td className="px-3 py-2 whitespace-nowrap">
         <label className="flex items-center gap-2">
@@ -512,11 +602,28 @@ function LinhaAtraso({ a, onAlterado }: { a: Atraso; onAlterado: () => void }) {
   )
 }
 
-function ListaAtrasos({ atrasos, onAlterado }: { atrasos: Atraso[]; onAlterado: () => void }) {
+function ListaAtrasos({ session, atrasos, ambiente, integra, onAlterado }: { session: Session; atrasos: Atraso[]; ambiente: number; integra: boolean; onAlterado: () => void }) {
   const [soAPagar, setSoAPagar] = useState(true)
+  const [puxadas, setPuxadas] = useState<Record<string, Puxada>>({})
+  const [puxandoTodas, setPuxandoTodas] = useState(false)
   const lista = atrasos.filter((a) => !soAPagar || !a.ev.maed_paga)
   const aPagar = atrasos.filter((a) => !a.ev.maed_paga)
-  const totalAPagar = aPagar.reduce((s, a) => s + (a.ev.maed_valor ?? MULTA_MINIMA_SEM_MOVIMENTO), 0)
+  const totalAPagar = aPagar.reduce((s, a) => s + (a.ev.maed_valor ?? multaMinimaEstimada(a.cli?.regime_tributario)), 0)
+  const podePuxar = ambiente === 1 && integra
+
+  async function puxar(a: Atraso) {
+    setPuxadas((m) => ({ ...m, [a.ev.id]: { estado: 'puxando' } }))
+    const r = await puxarMaed(session, a)
+    setPuxadas((m) => ({ ...m, [a.ev.id]: r }))
+    return r
+  }
+
+  async function puxarTodas() {
+    setPuxandoTodas(true)
+    for (const a of lista.filter((x) => !x.ev.maed_paga)) await puxar(a)
+    setPuxandoTodas(false)
+    onAlterado()
+  }
 
   function exportar() {
     const arq = gerarXlsxAbas([
@@ -529,9 +636,11 @@ function ListaAtrasos({ atrasos, onAlterado }: { atrasos: Atraso[]; onAlterado: 
           { titulo: 'Prazo', tipo: 'data', largura: 12 },
           { titulo: 'Transmitida em', tipo: 'data', largura: 14 },
           { titulo: 'Dias de atraso', tipo: 'numero', largura: 13 },
-          { titulo: 'Recibo', largura: 26 },
+          { titulo: 'Recibo eSocial', largura: 26 },
           { titulo: 'Multa mínima estimada', tipo: 'moeda', largura: 18 },
           { titulo: 'Valor da MAED', tipo: 'moeda', largura: 15 },
+          { titulo: 'Vencimento da MAED', tipo: 'data', largura: 15 },
+          { titulo: 'Notificação', largura: 22 },
           { titulo: 'Situação', largura: 12 },
           { titulo: 'Paga em', tipo: 'data', largura: 12 },
         ],
@@ -543,8 +652,10 @@ function ListaAtrasos({ atrasos, onAlterado }: { atrasos: Atraso[]; onAlterado: 
           a.ev.enviado_em.slice(0, 10),
           a.dias,
           a.ev.recibo ?? '',
-          MULTA_MINIMA_SEM_MOVIMENTO,
+          multaMinimaEstimada(a.cli?.regime_tributario),
           a.ev.maed_valor,
+          a.ev.maed_vencimento,
+          a.ev.maed_notificacao ?? '',
           a.ev.maed_paga ? 'Paga' : 'A pagar',
           a.ev.maed_paga_em,
         ]),
@@ -558,31 +669,41 @@ function ListaAtrasos({ atrasos, onAlterado }: { atrasos: Atraso[]; onAlterado: 
       <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-3 text-sm shadow-sm ring-1 ring-slate-200/70">
         <span><b>{atrasos.length}</b> competência(s) transmitida(s) em atraso · <b>{aPagar.length}</b> MAED a pagar · estimado <b>{formatarMoeda(totalAPagar)}</b></span>
         <label className="ml-auto flex items-center gap-2"><input type="checkbox" checked={soAPagar} onChange={(e) => setSoAPagar(e.target.checked)} /> Só as não pagas</label>
+        <button className="btn-primary btn-sm" onClick={puxarTodas} disabled={!podePuxar || puxandoTodas || !lista.some((a) => !a.ev.maed_paga)}>
+          <Download className="h-4 w-4" />
+          {puxandoTodas ? 'Puxando...' : 'Puxar MAED de todas'}
+        </button>
         <button className="btn-secondary btn-sm" onClick={exportar} disabled={!lista.length}><Download className="h-4 w-4" />Excel</button>
       </div>
+      {!podePuxar && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+          {ambiente !== 1
+            ? 'Puxar a MAED só funciona na produção oficial: na produção restrita não existe DCTFWeb de verdade.'
+            : 'Para puxar a MAED, cadastre as credenciais do Integra Contador em "Trocar certificado" (só administradores).'}
+        </div>
+      )}
       <div className="overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-500">
             <tr>
               <th className="px-3 py-2">Empresa</th>
               <th className="px-3 py-2">Competência</th>
-              <th className="px-3 py-2">Prazo</th>
-              <th className="px-3 py-2">Transmitida em</th>
+              <th className="px-3 py-2">Prazo · transmitida</th>
               <th className="px-3 py-2 text-right">Dias de atraso</th>
-              <th className="px-3 py-2">Recibo</th>
-              <th className="px-3 py-2 text-right">Multa mínima</th>
+              <th className="px-3 py-2 text-right">Multa estimada</th>
               <th className="px-3 py-2">Valor da MAED</th>
+              <th className="px-3 py-2">DCTFWeb</th>
               <th className="px-3 py-2">Pagamento</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {lista.map((a) => <LinhaAtraso key={a.ev.id} a={a} onAlterado={onAlterado} />)}
-            {!lista.length && <tr><td colSpan={9} className="px-3 py-8 text-center text-slate-400">Nenhuma competência transmitida em atraso{soAPagar ? ' com MAED a pagar' : ''}.</td></tr>}
+            {lista.map((a) => <LinhaAtraso key={a.ev.id} a={a} puxada={puxadas[a.ev.id]} podePuxar={podePuxar} onPuxar={() => puxar(a).then(onAlterado)} onAlterado={onAlterado} />)}
+            {!lista.length && <tr><td colSpan={8} className="px-3 py-8 text-center text-slate-400">Nenhuma competência transmitida em atraso{soAPagar ? ' com MAED a pagar' : ''}.</td></tr>}
           </tbody>
         </table>
       </div>
       <p className="text-xs text-slate-500">
-        Prazo: dia 15 do mês seguinte à competência (MOS S-1.3; IN RFB 2.005/2021) — confira quando o dia 15 cair em fim de semana ou feriado. A MAED (multa por atraso na entrega da DCTFWeb) é emitida pela Receita na própria DCTFWeb (Consultar declarações → MAED) com o DARF; multa mínima de R$ 200,00 para declaração sem movimento (Lei 10.426/2002, art. 7º, § 3º, I). Informe o valor da MAED emitida e marque quando pagar.
+        Prazo: dia 15 do mês seguinte à competência (MOS S-1.3; IN RFB 2.005/2021) — confira quando o dia 15 cair em fim de semana ou feriado. "Puxar da DCTFWeb" busca, pelo Integra Contador, o recibo de entrega da declaração e lê a Notificação de Lançamento da MAED (valor, vencimento e número): confira no "Ver recibo". O DARF da MAED continua sendo emitido no e-CAC (o serviço do Serpro para isso ainda não está em produção). Multa mínima: R$ 200,00 sem movimento (Lei 8.212/1991, art. 32-A, § 3º, I), com redução de 50% para ME/EPP do Simples e de 90% para o MEI (LC 123/2006, art. 38-B).
       </p>
     </div>
   )
@@ -646,7 +767,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
         supabase.from('esoc_empresas').select('*'),
         supabase
           .from('esoc_eventos')
-          .select('id, cliente_id, tipo, competencia, ambiente, status, origem, resolvido, falta_procuracao, id_evento, protocolo, recibo, cd_resposta, desc_resposta, ocorrencias, maed_valor, maed_paga, maed_paga_em, maed_observacao, enviado_em, processado_em')
+          .select('id, cliente_id, tipo, competencia, ambiente, status, origem, resolvido, falta_procuracao, id_evento, protocolo, recibo, cd_resposta, desc_resposta, ocorrencias, maed_valor, maed_paga, maed_paga_em, maed_observacao, maed_vencimento, maed_notificacao, maed_consultado_em, maed_trecho, enviado_em, processado_em')
           .order('enviado_em', { ascending: false }),
         supabase.from('adm_clientes').select('id, codigo, razao_social, cnpj, data_abertura, regime_tributario, procuracao, status').order('razao_social'),
       ]),
@@ -841,7 +962,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
         </div>
 
         {aba === 'atrasos' ? (
-          <ListaAtrasos atrasos={atrasos} onAlterado={carregar} />
+          <ListaAtrasos session={session} atrasos={atrasos} ambiente={ambiente} integra={!!servidor?.integra} onAlterado={carregar} />
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200/70">
@@ -927,7 +1048,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
         )}
 
         <p className="text-xs text-slate-500">
-          Base legal: Decreto 8.373/2014 (eSocial); Manual de Orientação do eSocial S-1.3 (S-1000, S-1005 e S-1299); IN RFB 2.005/2021 (DCTFWeb), com a redação da IN RFB 2.237/2024; Lei 10.426/2002, art. 7º (MAED).
+          Base legal: Decreto 8.373/2014 (eSocial); Manual de Orientação do eSocial S-1.3 (S-1000, S-1005 e S-1299); IN RFB 2.005/2021 (DCTFWeb), com a redação da IN RFB 2.237/2024; Lei 8.212/1991, art. 32-A, e LC 123/2006, art. 38-B (MAED).
         </p>
       </main>
 
@@ -943,7 +1064,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
           }}
         />
       )}
-      {certAberto && <CertificadoEscritorio session={session} atual={servidor?.certificado ?? null} onClose={() => setCertAberto(false)} onSalvo={lerStatus} />}
+      {certAberto && <CertificadoEscritorio session={session} atual={servidor?.certificado ?? null} integra={!!servidor?.integra} onClose={() => setCertAberto(false)} onSalvo={lerStatus} />}
       {confirmarProducao && (
         <Modal
           title="Enviar para a PRODUÇÃO oficial?"

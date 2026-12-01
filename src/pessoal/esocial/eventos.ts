@@ -343,11 +343,57 @@ export function diasAtraso(competencia: string, dataEnvio: string) {
 }
 
 /**
- * Multa por atraso na entrega da DCTFWeb sem movimento (MAED): mínimo de R$ 200,00 (Lei 10.426/2002, art. 7º,
- * § 3º, I). A redução de 50% do § 2º, I (entrega antes de procedimento de ofício) não leva abaixo do mínimo.
- * É uma estimativa: o valor a pagar é o da MAED emitida na DCTFWeb.
+ * Multa por atraso na entrega da DCTFWeb (MAED): mínimo de R$ 200,00 na declaração sem movimento (Lei 8.212/1991,
+ * art. 32-A, § 3º, I), com redução de 50% para ME/EPP do Simples Nacional e de 90% para o MEI (LC 123/2006,
+ * art. 38-B; Manual da DCTFWeb). É estimativa: o valor a pagar é o da Notificação de Lançamento da MAED.
  */
 export const MULTA_MINIMA_SEM_MOVIMENTO = 200
+
+/** Multa mínima estimada pelo regime da Base de Clientes. */
+export function multaMinimaEstimada(regime: string | null | undefined) {
+  if (regime === 'mei') return 20
+  if (regime === 'simples') return 100
+  return MULTA_MINIMA_SEM_MOVIMENTO
+}
+
+export interface MaedLida {
+  /** Achou menção à MAED / multa por atraso no recibo */
+  encontrada: boolean
+  valor: number | null
+  vencimento: string | null
+  notificacao: string | null
+  /** Trecho do recibo onde a MAED aparece (para conferência) */
+  trecho: string | null
+}
+
+const numeroBR = (v: string) => Number(v.replace(/\./g, '').replace(',', '.'))
+const dataISO = (d: string) => {
+  const [dd, mm, aa] = d.split('/')
+  return `${aa}-${mm}-${dd}`
+}
+
+/**
+ * Lê a notificação da MAED no texto do recibo de entrega da DCTFWeb (Integra Contador, CONSRECIBO32). O layout do
+ * recibo não é publicado: procura "MAED"/"Multa por Atraso" e, a partir daí, o primeiro valor em R$, a data de
+ * vencimento e o número da notificação. Sempre conferir com o PDF.
+ */
+export function lerMaedDoRecibo(texto: string): MaedLida {
+  const t = texto.replace(/\s+/g, ' ')
+  const i = t.search(/MAED|multa por atraso|notifica[cç][aã]o de lan[cç]amento/i)
+  if (i < 0) return { encontrada: false, valor: null, vencimento: null, notificacao: null, trecho: null }
+  const trecho = t.slice(Math.max(0, i - 80), i + 600)
+  const depois = t.slice(i, i + 1200)
+  const valor = /(?:valor[^0-9R$]{0,40})?R\$\s*([\d.]+,\d{2})/i.exec(depois)?.[1]
+  const venc = /vencimento[^0-9]{0,30}(\d{2}\/\d{2}\/\d{4})/i.exec(depois)?.[1] ?? /(\d{2}\/\d{2}\/\d{4})/.exec(/pag(?:ar|amento)[^.]{0,80}/i.exec(depois)?.[0] ?? '')?.[1]
+  const notif = /notifica[cç][aã]o[^0-9]{0,40}(\d[\d./-]{5,})/i.exec(depois)?.[1]
+  return {
+    encontrada: true,
+    valor: valor ? numeroBR(valor) : null,
+    vencimento: venc ? dataISO(venc) : null,
+    notificacao: notif ?? null,
+    trecho,
+  }
+}
 
 /** Sugestão de classificação tributária pelo regime da Base de Clientes (Tabela 08 do eSocial). */
 export function classTribPorRegime(regime: string | null | undefined) {
