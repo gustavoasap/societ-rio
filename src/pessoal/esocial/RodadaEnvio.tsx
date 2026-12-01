@@ -15,11 +15,11 @@ type EventoComEmpresa = EventoRodada & { cliente_id: string }
 const competenciaBR = (c: string) => `${c.slice(5, 7)}/${c.slice(0, 4)}`
 const SIMULTANEAS = 3
 
-async function chamarProcessar(session: Session, clienteId: string): Promise<ResultadoProcessamento> {
+async function chamarProcessar(session: Session, clienteId: string, ambiente: number): Promise<ResultadoProcessamento> {
   const r = await fetch('/api/esocial-processar', {
     method: 'POST',
     headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ clienteId }),
+    body: JSON.stringify({ clienteId, ambiente }),
   })
   const d = await r.json().catch(() => ({ erro: `O servidor respondeu ${r.status}.` }))
   if (!r.ok) throw new Error(d.erro ?? `O servidor respondeu ${r.status}.`)
@@ -74,7 +74,7 @@ export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, j
     let r: ResultadoProcessamento = { cliente_id: id, acao: 'falha', mensagem: 'Não processado.', ok: false }
     for (let i = 0; i < 20 && !parar.current; i++) {
       try {
-        r = await chamarProcessar(session, id)
+        r = await chamarProcessar(session, id, ambiente)
       } catch (e) {
         return { cliente_id: id, acao: 'falha', mensagem: e instanceof Error ? e.message : String(e), ok: false }
       }

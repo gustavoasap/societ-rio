@@ -371,8 +371,10 @@ async function enviar(db: SupabaseClient, emp: EmpresaPronta, amb: Ambiente, eve
 }
 
 /** Faz o próximo passo da empresa: consulta o que está em processamento ou envia o que falta. */
-export async function processarEmpresa(db: SupabaseClient, clienteId: string, hoje = new Date()): Promise<Resultado> {
-  const amb = ambiente()
+/** Ambiente escolhido na tela (1 = produção, 2 = produção restrita); sem escolha, o padrão do servidor. */
+export const ambienteEscolhido = (v: unknown): Ambiente => (v === 1 || v === '1' ? 1 : v === 2 || v === '2' ? 2 : ambiente())
+
+export async function processarEmpresa(db: SupabaseClient, clienteId: string, hoje = new Date(), amb: Ambiente = ambiente()): Promise<Resultado> {
   await prepararCertificado(db)
   // Dados da empresa sempre lidos da Base de Clientes (CNPJ, abertura, regime) + configuração do eSocial
   const { data: cfg, error } = await db
