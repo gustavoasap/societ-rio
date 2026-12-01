@@ -67,6 +67,8 @@ type Evento = EventoRegistrado & {
   maed_notificacao: string | null
   maed_consultado_em: string | null
   maed_trecho: string | null
+  /** Marcado como "Não gera multa" (ex.: DCTFWeb sem movimento não obrigatória): ignorado nos atrasos */
+  maed_nao_gera: boolean
   enviado_em: string
   processado_em: string | null
 }
@@ -561,7 +563,7 @@ function LinhaAtraso({ a, puxada, podePuxar, onPuxar, onAlterado }: { a: Atraso;
   }
 
   return (
-    <tr className={`align-top ${a.ev.maed_paga ? 'opacity-60' : ''}`}>
+    <tr className={`align-top ${a.ev.maed_paga || a.ev.maed_nao_gera ? 'opacity-60' : ''}`}>
       <td className="px-3 py-2">
         <div className="font-semibold text-slate-800">{a.cli?.razao_social ?? '—'}</div>
         <div className="text-xs text-slate-500 tabular-nums">{mascaraCnpj(a.cli?.cnpj ?? '')}</div>
@@ -615,6 +617,10 @@ function LinhaAtraso({ a, puxada, podePuxar, onPuxar, onAlterado }: { a: Atraso;
             <span className="text-xs text-slate-500">A pagar</span>
           )}
         </label>
+        <label className="mt-1 flex items-center gap-2 text-xs text-slate-600" title="DCTFWeb sem movimento não obrigatória (em geral só a primeira competência sem movimento é exigida): some da lista e dos totais">
+          <input type="checkbox" checked={a.ev.maed_nao_gera} onChange={(e) => gravar({ maed_nao_gera: e.target.checked })} />
+          Não gera multa
+        </label>
       </td>
     </tr>
   )
@@ -622,10 +628,18 @@ function LinhaAtraso({ a, puxada, podePuxar, onPuxar, onAlterado }: { a: Atraso;
 
 function ListaAtrasos({ session, atrasos, ambiente, integra, onAlterado }: { session: Session; atrasos: Atraso[]; ambiente: number; integra: boolean; onAlterado: () => void }) {
   const [soAPagar, setSoAPagar] = useState(true)
+  const [empresaFiltro, setEmpresaFiltro] = useState('')
+  const [mostrarNaoGera, setMostrarNaoGera] = useState(false)
+  // "Não gera multa" é ignorado (some da lista e dos totais), a não ser que peça para mostrar
+  const validos = atrasos.filter((a) => !a.ev.maed_nao_gera)
+  const ignorados = atrasos.length - validos.length
+  const empresas = [...new Map(atrasos.map((a) => [a.ev.cliente_id, a.cli?.razao_social ?? '—'])).entries()].sort((x, y) => x[1].localeCompare(y[1]))
   const [puxadas, setPuxadas] = useState<Record<string, Puxada>>({})
   const [puxandoTodas, setPuxandoTodas] = useState(false)
-  const lista = atrasos.filter((a) => !soAPagar || !a.ev.maed_paga)
-  const aPagar = atrasos.filter((a) => !a.ev.maed_paga)
+  const lista = (mostrarNaoGera ? atrasos : validos)
+    .filter((a) => !empresaFiltro || a.ev.cliente_id === empresaFiltro)
+    .filter((a) => !soAPagar || !a.ev.maed_paga || a.ev.maed_nao_gera)
+  const aPagar = validos.filter((a) => !a.ev.maed_paga && (!empresaFiltro || a.ev.cliente_id === empresaFiltro))
   const totalAPagar = aPagar.reduce((s, a) => s + (a.ev.maed_valor ?? multaMinimaEstimada(a.cli?.regime_tributario)), 0)
   const podePuxar = ambiente === 1 && integra
 
@@ -638,7 +652,7 @@ function ListaAtrasos({ session, atrasos, ambiente, integra, onAlterado }: { ses
 
   async function puxarTodas() {
     setPuxandoTodas(true)
-    for (const a of lista.filter((x) => !x.ev.maed_paga)) await puxar(a)
+    for (const a of lista.filter((x) => !x.ev.maed_paga && !x.ev.maed_nao_gera)) await puxar(a)
     setPuxandoTodas(false)
     onAlterado()
   }
@@ -661,6 +675,7 @@ function ListaAtrasos({ session, atrasos, ambiente, integra, onAlterado }: { ses
           { titulo: 'Notificação', largura: 22 },
           { titulo: 'Situação', largura: 12 },
           { titulo: 'Paga em', tipo: 'data', largura: 12 },
+          { titulo: 'Não gera multa', largura: 14 },
         ],
         linhas: lista.map((a) => [
           a.cli?.razao_social ?? '',
@@ -676,6 +691,7 @@ function ListaAtrasos({ session, atrasos, ambiente, integra, onAlterado }: { ses
           a.ev.maed_notificacao ?? '',
           a.ev.maed_paga ? 'Paga' : 'A pagar',
           a.ev.maed_paga_em,
+          a.ev.maed_nao_gera ? 'Sim' : '',
         ]),
       },
     ])
@@ -685,9 +701,18 @@ function ListaAtrasos({ session, atrasos, ambiente, integra, onAlterado }: { ses
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-3 text-sm shadow-sm ring-1 ring-slate-200/70">
-        <span><b>{atrasos.length}</b> competência(s) transmitida(s) em atraso · <b>{aPagar.length}</b> MAED a pagar · estimado <b>{formatarMoeda(totalAPagar)}</b></span>
+        <span>
+          <b>{validos.length}</b> competência(s) em atraso · <b>{aPagar.length}</b> MAED a pagar · estimado <b>{formatarMoeda(totalAPagar)}</b>
+          {ignorados > 0 && <span className="text-slate-500"> · {ignorados} marcada(s) "Não gera multa"</span>}
+        </span>
+        <div className="w-64">
+          <Select value={empresaFiltro} onChange={setEmpresaFiltro} vazio={`Todas as empresas (${empresas.length})`} opcoes={empresas.map(([id, nome]) => ({ value: id, label: nome }))} />
+        </div>
         <label className="ml-auto flex items-center gap-2"><input type="checkbox" checked={soAPagar} onChange={(e) => setSoAPagar(e.target.checked)} /> Só as não pagas</label>
-        <button className="btn-primary btn-sm" onClick={puxarTodas} disabled={!podePuxar || puxandoTodas || !lista.some((a) => !a.ev.maed_paga)}>
+        {ignorados > 0 && (
+          <label className="flex items-center gap-2"><input type="checkbox" checked={mostrarNaoGera} onChange={(e) => setMostrarNaoGera(e.target.checked)} /> Mostrar "Não gera multa"</label>
+        )}
+        <button className="btn-primary btn-sm" onClick={puxarTodas} disabled={!podePuxar || puxandoTodas || !lista.some((a) => !a.ev.maed_paga && !a.ev.maed_nao_gera)}>
           <Download className="h-4 w-4" />
           {puxandoTodas ? 'Puxando...' : 'Puxar MAED de todas'}
         </button>
@@ -711,7 +736,7 @@ function ListaAtrasos({ session, atrasos, ambiente, integra, onAlterado }: { ses
               <th className="px-3 py-2 text-right">Multa estimada</th>
               <th className="px-3 py-2">Valor da MAED</th>
               <th className="px-3 py-2">DCTFWeb</th>
-              <th className="px-3 py-2">Pagamento</th>
+              <th className="px-3 py-2">Pagamento / multa</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -827,7 +852,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
         supabase.from('esoc_empresas').select('*'),
         supabase
           .from('esoc_eventos')
-          .select('id, cliente_id, tipo, competencia, ambiente, status, origem, resolvido, falta_procuracao, id_evento, protocolo, recibo, cd_resposta, desc_resposta, ocorrencias, maed_valor, maed_paga, maed_paga_em, maed_observacao, maed_vencimento, maed_notificacao, maed_consultado_em, maed_trecho, enviado_em, processado_em')
+          .select('id, cliente_id, tipo, competencia, ambiente, status, origem, resolvido, falta_procuracao, id_evento, protocolo, recibo, cd_resposta, desc_resposta, ocorrencias, maed_valor, maed_paga, maed_paga_em, maed_observacao, maed_vencimento, maed_notificacao, maed_consultado_em, maed_trecho, maed_nao_gera, enviado_em, processado_em')
           .order('enviado_em', { ascending: false }),
         supabase.from('adm_clientes').select('id, codigo, razao_social, cnpj, data_abertura, regime_tributario, procuracao, status').order('razao_social'),
       ]),
@@ -952,7 +977,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
       emAtraso: n('em_atraso'),
       naoVerificadas: n('nao_verificada'),
       problemas: n('procuracao') + n('recusada') + n('cadastro'),
-      maedAPagar: atrasos.filter((a) => !a.ev.maed_paga).length,
+      maedAPagar: atrasos.filter((a) => !a.ev.maed_paga && !a.ev.maed_nao_gera).length,
     }
   }, [todasLinhas, atrasos])
 
