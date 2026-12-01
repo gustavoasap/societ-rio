@@ -41,9 +41,11 @@ function Secao({ titulo, icone: I, cor, qtd, children, acao }: { titulo: string;
   )
 }
 
-export function RodadaEnvio({ session, idsIniciais, jaTemTabelas, nomes, eventos, ambiente, atualizar, onClose, onVerAtrasos }: {
+export function RodadaEnvio({ session, idsIniciais, liberarNaPrimeira = false, jaTemTabelas, nomes, eventos, ambiente, atualizar, onClose, onVerAtrasos }: {
   session: Session
   idsIniciais: string[]
+  /** Libera as recusas antigas antes da primeira rodada (botão "Reenviar" da lista) */
+  liberarNaPrimeira?: boolean
   /** Empresas marcadas como "já tem S-1000 e S-1005 no eSocial" */
   jaTemTabelas: Set<string>
   nomes: Map<string, { razao_social: string; cnpj: string | null }>
@@ -125,7 +127,7 @@ export function RodadaEnvio({ session, idsIniciais, jaTemTabelas, nomes, eventos
   useEffect(() => {
     if (iniciou.current) return
     iniciou.current = true
-    rodar(idsIniciais, false)
+    rodar(idsIniciais, liberarNaPrimeira)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

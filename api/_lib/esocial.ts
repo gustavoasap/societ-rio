@@ -392,7 +392,7 @@ export async function processarEmpresa(db: SupabaseClient, clienteId: string, ho
   if (pend.aguardando)
     return { cliente_id: clienteId, acao: 'aguardar', mensagem: 'Lote ainda em processamento no eSocial. Consulte de novo em instantes.', ok: true }
 
-  const { data: evs, error: e2 } = await db.from('esoc_eventos').select('id, id_evento, tipo, competencia, status, resolvido, falta_procuracao, protocolo, ambiente').eq('cliente_id', clienteId).eq('ambiente', amb)
+  const { data: evs, error: e2 } = await db.from('esoc_eventos').select('id, id_evento, tipo, competencia, status, resolvido, falta_procuracao, protocolo, ambiente, desc_resposta, ocorrencias, enviado_em').eq('cliente_id', clienteId).eq('ambiente', amb)
   if (e2) throw e2
   const passo = proximoPasso(emp.competencia_inicio, (evs ?? []) as (LinhaEvento & { falta_procuracao: boolean })[], hoje, {
     tabelasJaEnviadas: !!cfg.tabelas_enviadas,
@@ -401,7 +401,20 @@ export async function processarEmpresa(db: SupabaseClient, clienteId: string, ho
   if (passo.acao === 'aguardar') return { cliente_id: clienteId, acao: 'aguardar', mensagem: passo.motivo, ok: true }
   if (passo.acao === 'corrigir') {
     const procuracao = (evs ?? []).some((e) => e.status === 'erro' && !e.resolvido && e.falta_procuracao)
-    return { cliente_id: clienteId, acao: procuracao ? 'procuracao' : 'corrigir', mensagem: procuracao ? MENSAGEM_PROCURACAO : passo.motivo, ok: false }
+    if (procuracao) return { cliente_id: clienteId, acao: 'procuracao', mensagem: MENSAGEM_PROCURACAO, ok: false }
+    // Mostra a ocorrência do eSocial (código e texto) da recusa que está travando, e quando foi
+    const recusa = (evs ?? [])
+      .filter((e) => e.status === 'erro' && !e.resolvido && (!cfg.tabelas_enviadas || e.tipo === 'S-1299'))
+      .sort((a, b) => String(b.enviado_em).localeCompare(String(a.enviado_em)))[0]
+    const ocs = ((recusa?.ocorrencias ?? []) as Ocorrencia[]).filter((o) => o.tipo !== '2')
+    const detalhe = ocs.length ? ocs.map((o) => `${o.codigo} - ${o.descricao}`).join(' | ') : (recusa?.desc_resposta ?? '')
+    const quando = recusa?.enviado_em ? new Date(recusa.enviado_em as string).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : ''
+    return {
+      cliente_id: clienteId,
+      acao: 'corrigir',
+      mensagem: `${recusa?.tipo ?? 'Evento'} recusado pelo eSocial${quando ? ` em ${quando}` : ''}: ${detalhe || 'veja o Histórico'}. Corrija se preciso e toque em Reenviar.`,
+      ok: false,
+    }
   }
 
   const agora = new Date()
