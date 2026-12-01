@@ -45,6 +45,9 @@ export interface EmpresaEsocial {
 
 export const soDigitosCnpj = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, '')
 
+/** Matriz: ordem do CNPJ (posições 9 a 12) igual a 0001. Por enquanto só as matrizes entram no eSocial sem movimento. */
+export const ehMatriz = (cnpj: string | null | undefined) => !!cnpj && soDigitosCnpj(cnpj).slice(8, 12) === '0001'
+
 /** Raiz do CNPJ (8 primeiros caracteres): é como o empregador PJ se identifica no eSocial. */
 export const raizCnpj = (cnpj: string) => soDigitosCnpj(cnpj).slice(0, 8)
 
