@@ -403,7 +403,7 @@ async function assumirAba(tabId) {
   if (job.tabId === tabId) return true;
   let url = null;
   try { url = (await chrome.tabs.get(job.tabId)).url || ""; } catch (_) { url = null; }
-  const foraDoRedesim = url !== null && !/^https:\/\/(vreredesim|www\.jucesp)\.sp\.gov\.br\//i.test(url);
+  const foraDoRedesim = url !== null && !/^https:\/\/[^/]*\.sp\.gov\.br\//i.test(url); // VRE, JUCESP, Portal Facilita…
   const parada = !!(robo && robo.tabId === job.tabId && robo.esperando);
   if (url === null || foraDoRedesim || parada) {
     job.tabId = tabId; await chrome.storage.local.set({ job, avisoParada: null });

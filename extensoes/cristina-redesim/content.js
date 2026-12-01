@@ -380,11 +380,17 @@
   function etapasAbertura(D, avisos, auto) {
     const v = (k) => D[k] || "";
     const pg = (re) => () => re.test(location.host + location.pathname.toLowerCase());
-    const noColetor = pg(/jucesp\.sp\.gov\.br\/integradorpaulista\/viabilidade\/coletor/);
+    // Reconhece a tela pelo endereço OU pelo que tem nela (o endereço pode mudar, ex.: Portal Facilita)
+    const tem = (fn) => { try { return !!fn(); } catch (_) { return false; } };
+    const botaoVis = (re, sel = "button,a,input[type=button]") => [...document.querySelectorAll(sel)].some((x) => vis(x) && re.test(textoDe(x)));
+    // Botão "Finalizar Solicitação": pelo id antigo ou pelo texto (no Portal Facilita fica na tela "Resumo da Solicitação")
+    const botaoFinalizar = () => byId("btnFinalizar") || [...document.querySelectorAll("button,a,input[type=button],input[type=submit]")].find((x) => vis(x) && /^Finalizar Solicita[cç][aã]o$/i.test(textoDe(x))) || null;
+    const noColetor = () => pg(/jucesp\.sp\.gov\.br\/integradorpaulista\/viabilidade\/coletor/)() ||
+      tem(() => document.getElementById("Step2_EnquadramentoId") || document.getElementById("Step3_NomeEmpresarial") || botaoFinalizar());
     return [
-      { nome: "Abrir Viabilidade no VRE", nav: true, aqui: pg(/vreredesim\.sp\.gov\.br\/integrador/), fn: () => clicarTexto(/^Viabilidade$/i) },
-      { nome: "Nova Viabilidade", nav: true, aqui: pg(/jucesp\.sp\.gov\.br\/integradorpaulista\/?$/), fn: () => clicarTexto(/^Nova Viabilidade/i, "a,button") },
-      { nome: "Evento 101 (abertura)", nav: true, aqui: pg(/viabilidade\/iniciarcoleta/), fn: async () => {
+      { nome: "Abrir Viabilidade no VRE", nav: true, aqui: () => pg(/vreredesim\.sp\.gov\.br\/integrador/)() || (!noColetor() && botaoVis(/^Viabilidade$/i) && !botaoVis(/^Nova Viabilidade/i, "a,button")), fn: () => clicarTexto(/^Viabilidade$/i) },
+      { nome: "Nova Viabilidade", nav: true, aqui: () => pg(/jucesp\.sp\.gov\.br\/integradorpaulista\/?$/)() || botaoVis(/^Nova Viabilidade/i, "a,button"), fn: () => clicarTexto(/^Nova Viabilidade/i, "a,button") },
+      { nome: "Evento 101 (abertura)", nav: true, aqui: () => pg(/viabilidade\/iniciarcoleta/)() || tem(() => document.getElementById("Step1_Eventos_0__Checked")), fn: async () => {
           const el = await campoId("Step1_Eventos_0__Checked");
           if (!/^101\b/.test(limpaRotulo(rotuloDe(el)))) throw new Error("o evento 101 mudou de lugar na tela");
           if (!el.checked) el.click(); await sleep(300); await clicarTexto(/^Avan[cç]ar$/i);
@@ -471,19 +477,20 @@
           await marcarId("Step3_DeclaroCiencia_Checked", true);
           await preencherId("Step3_NomeEmpresarial", v("razao_sem_acento"));
           await preencherId("Step3_ObjetoSocial", v("objeto_social"));
-          const fin = byId("btnFinalizar"); if (fin) { fin.scrollIntoView({ block: "center" }); fin.style.outline = "4px solid #ad1457"; }
+          const fin = botaoFinalizar(); if (fin) { fin.scrollIntoView({ block: "center" }); fin.style.outline = "4px solid #ad1457"; }
         } },
       // ---- Só com "Finalizar e lançar o número sozinha" ligado (popup). Assinar/pagar/gerar guia: nunca.
       ...(auto ? [
         { nome: "Finalizar Solicitação", nav: true, aqui: noColetor, fn: async () => {
-            const fin = await campoId("btnFinalizar");
+            const fin = await waitFor(botaoFinalizar, 20000);
+            if (!fin) throw new Error("não achei o botão “Finalizar Solicitação” na tela");
             const { job: j } = await store.get("job");
             j.antes = numerosNaTela(); j.errosAntes = errosNaTela(); await store.set({ job: j });
             await msg({ type: "aceitarConfirm" }); // "Deseja realmente finalizar?" do navegador -> Sim
             fin.scrollIntoView({ block: "center" }); fin.click();
             await confirmarModal(4000);
           } },
-        { nome: "Pegar o número e lançar no portal", aqui: pg(/jucesp\.sp\.gov\.br|vreredesim\.sp\.gov\.br/), fn: async () => {
+        { nome: "Pegar o número e lançar no portal", aqui: () => /\.sp\.gov\.br$/i.test(location.host), fn: async () => {
             const { job: j } = await store.get("job");
             const antes = new Set(j.antes || []), errosAntes = new Set(j.errosAntes || []);
             let numero = null, erro = null;
