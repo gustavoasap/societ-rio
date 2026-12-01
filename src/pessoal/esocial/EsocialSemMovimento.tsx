@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { AlertTriangle, CheckCircle2, Clock, Download, FileCode, History, House, LogOut, Pencil, Play, Plus, RefreshCw, Send, ShieldCheck, TimerOff } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
@@ -10,6 +10,7 @@ import { consultarSerpro } from '../../lib/cnpjSerpro'
 import { gerarXlsxAbas } from '../../lib/planilha'
 import { Badge, Field, Modal, Select } from '../../components/ui'
 import { BuscaCliente } from '../../components/BuscaCliente'
+import { RodadaEnvio } from './RodadaEnvio'
 import {
   CLASSIFICACOES,
   MENSAGEM_PROCURACAO,
@@ -57,8 +58,6 @@ type Evento = EventoRegistrado & {
 }
 
 type StatusServidor = { ambiente: 1 | 2; certificado: { cnpj: string | null; titular: string | null; validade: string } | null; problema: string | null; cron: boolean }
-
-type Resultado = { cliente_id: string; acao: string; mensagem: string; ok: boolean }
 
 const competenciaBR = (c: string | null) => (c ? `${c.slice(5, 7)}/${c.slice(0, 4)}` : '—')
 
@@ -515,14 +514,20 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
   const [erro, setErro] = useState<string | null>(null)
   const [editando, setEditando] = useState<Config | 'nova' | null>(null)
   const [historico, setHistorico] = useState<string | null>(null)
-  const [processando, setProcessando] = useState<Set<string>>(new Set())
-  const [mensagens, setMensagens] = useState<Record<string, Resultado>>({})
+  const [selecionadas, setSelecionadas] = useState<Set<string>>(new Set())
+  const [rodada, setRodada] = useState<string[] | null>(null)
   const [busca, setBusca] = useState('')
   const [aba, setAba] = useState<'empresas' | 'atrasos'>('empresas')
 
   const ambiente = servidor?.ambiente ?? 2
 
-  const carregar = useCallback(async () => {
+  const ambienteRef = useRef(2)
+  useEffect(() => {
+    ambienteRef.current = ambiente
+  }, [ambiente])
+
+  /** Recarrega tudo e devolve os eventos do ambiente atual (usado pela rodada de envio). */
+  const carregar = useCallback(async (): Promise<Evento[]> => {
     const [e, ev, c] = await comRetentativa(() =>
       Promise.all([
         supabase.from('esoc_empresas').select('*'),
@@ -538,6 +543,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
     setEventos((ev.data as Evento[]) ?? [])
     setClientes((c.data as Cliente[]) ?? [])
     setCarregando(false)
+    return ((ev.data as Evento[]) ?? []).filter((x) => x.ambiente === ambienteRef.current)
   }, [])
 
   useEffect(() => {
@@ -591,45 +597,17 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
     }
   }, [linhas, atrasos])
 
-  /** Processa a empresa e continua sozinho enquanto o lote estiver em processamento ou houver próximo passo. */
-  async function processar(clienteId: string) {
-    setProcessando((s) => new Set(s).add(clienteId))
-    try {
-      for (let i = 0; i < 15; i++) {
-        const { resultados } = await chamarApi<{ resultados: Resultado[] }>(session, '/api/esocial-processar', { clienteId })
-        const r = resultados[0]
-        setMensagens((m) => ({ ...m, [clienteId]: r }))
-        await carregar()
-        if (!r || !['enviado', 'aguardar'].includes(r.acao)) break
-        await new Promise((ok) => setTimeout(ok, 6000))
-      }
-    } catch (e) {
-      setMensagens((m) => ({ ...m, [clienteId]: { cliente_id: clienteId, acao: 'falha', mensagem: e instanceof Error ? e.message : String(e), ok: false } }))
-    } finally {
-      setProcessando((s) => {
-        const n = new Set(s)
-        n.delete(clienteId)
-        return n
-      })
-    }
-  }
-
-  async function processarTodas() {
-    setProcessando((s) => new Set([...s, 'todas']))
-    try {
-      const { resultados } = await chamarApi<{ resultados: Resultado[] }>(session, '/api/esocial-processar', { todas: true })
-      setMensagens((m) => ({ ...m, ...Object.fromEntries(resultados.map((r) => [r.cliente_id, r])) }))
-      await carregar()
-    } catch (e) {
-      setErro(e instanceof Error ? e.message : String(e))
-    } finally {
-      setProcessando((s) => {
-        const n = new Set(s)
-        n.delete('todas')
-        return n
-      })
-    }
-  }
+  const visiveis = linhas.map((l) => l.cfg.cliente_id)
+  const todasMarcadas = visiveis.length > 0 && visiveis.every((id) => selecionadas.has(id))
+  const marcar = (id: string) =>
+    setSelecionadas((s) => {
+      const n = new Set(s)
+      if (n.has(id)) n.delete(id)
+      else n.add(id)
+      return n
+    })
+  const marcarTodas = () => setSelecionadas(todasMarcadas ? new Set() : new Set(visiveis))
+  const nomes = useMemo(() => new Map(clientes.map((c) => [c.id, { razao_social: c.razao_social, cnpj: c.cnpj }])), [clientes])
 
   const cfgHistorico = configs.find((c) => c.cliente_id === historico)
   const podeEnviar = !!servidor?.certificado && !servidor.problema
@@ -712,9 +690,9 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
             <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200/70">
               <input className="input min-w-60 flex-1" placeholder="Buscar empresa ou CNPJ" value={busca} onChange={(e) => setBusca(e.target.value)} />
               <button className="btn-secondary" onClick={carregar} title="Atualizar"><RefreshCw className="h-4 w-4" /></button>
-              <button className="btn-secondary" onClick={processarTodas} disabled={!podeEnviar || processando.has('todas')}>
+              <button className="btn-secondary" onClick={() => setRodada([...selecionadas])} disabled={!podeEnviar || !selecionadas.size}>
                 <Play className="h-4 w-4" />
-                {processando.has('todas') ? 'Processando...' : 'Processar todas'}
+                Enviar selecionadas ({selecionadas.size})
               </button>
               <button className="btn-primary" onClick={() => setEditando('nova')}><Plus className="h-4 w-4" />Adicionar empresa</button>
             </div>
@@ -723,6 +701,9 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
               <table className="w-full text-sm">
                 <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-500">
                   <tr>
+                    <th className="w-10 px-4 py-3">
+                      <input type="checkbox" checked={todasMarcadas} onChange={marcarTodas} aria-label="Selecionar todas" title="Selecionar todas" />
+                    </th>
                     <th className="px-4 py-3">Empresa</th>
                     <th className="px-4 py-3">Início</th>
                     <th className="px-4 py-3">Procuração (Base)</th>
@@ -736,17 +717,17 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
                 <tbody className="divide-y divide-slate-100">
                   {linhas.map(({ cfg, cli, empresa, problemas, passo, procuracaoRecusada, ultimo1299, s1000, s1005 }) => {
                     const d = passo ? descreverPasso(passo, procuracaoRecusada) : { texto: 'Cadastro incompleto', cor: 'atrasado' }
-                    const msg = mensagens[cfg.cliente_id]
-                    const rodando = processando.has(cfg.cliente_id)
                     const procBase = cli?.procuracao ?? 'pendente'
                     return (
                       <tr key={cfg.cliente_id} className={cfg.ativo ? '' : 'opacity-50'}>
+                        <td className="px-4 py-3">
+                          <input type="checkbox" checked={selecionadas.has(cfg.cliente_id)} onChange={() => marcar(cfg.cliente_id)} aria-label={`Selecionar ${cli?.razao_social ?? ''}`} />
+                        </td>
                         <td className="px-4 py-3">
                           <div className="font-semibold text-slate-800">{cli?.razao_social ?? '—'}</div>
                           <div className="text-xs text-slate-500 tabular-nums">{mascaraCnpj(cli?.cnpj ?? '')}{!cfg.ativo && ' · envio desligado'}</div>
                           {problemas.length > 0 && <div className="mt-1 text-xs text-rose-700">{problemas.join(' ')}</div>}
                           {procuracaoRecusada && <div className="mt-1 text-xs font-medium text-rose-700">{MENSAGEM_PROCURACAO}</div>}
-                          {msg && !(procuracaoRecusada && msg.acao === 'procuracao') && <div className={`mt-1 text-xs ${msg.ok ? 'text-slate-500' : 'text-rose-700'}`}>{msg.mensagem}</div>}
                         </td>
                         <td className="px-4 py-3 tabular-nums">{competenciaBR(empresa.competencia_inicio || null)}</td>
                         <td className="px-4 py-3">
@@ -761,11 +742,12 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
                         <td className="px-4 py-3 text-right whitespace-nowrap">
                           <button
                             className="btn-primary btn-sm"
-                            disabled={!podeEnviar || rodando || !cfg.ativo || !passo || passo.acao === 'em_dia' || passo.acao === 'corrigir'}
-                            onClick={() => processar(cfg.cliente_id)}
+                            disabled={!podeEnviar || !cfg.ativo}
+                            onClick={() => setRodada([cfg.cliente_id])}
+                            title={passo?.acao === 'em_dia' ? 'Em dia: confere e envia só se faltar algo' : undefined}
                           >
                             <Send className="h-4 w-4" />
-                            {rodando ? 'Enviando...' : passo?.acao === 'aguardar' ? 'Consultar' : 'Enviar'}
+                            {passo?.acao === 'aguardar' ? 'Consultar' : passo?.acao === 'corrigir' ? 'Reenviar' : 'Enviar'}
                           </button>
                           <button className="icon-btn" title="Histórico" onClick={() => setHistorico(cfg.cliente_id)}><History className="h-4 w-4" /></button>
                           <button className="icon-btn" title="Editar" onClick={() => setEditando(cfg)}><Pencil className="h-4 w-4" /></button>
@@ -775,7 +757,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
                   })}
                   {!linhas.length && (
                     <tr>
-                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
                         {carregando ? 'Carregando...' : 'Nenhuma empresa cadastrada. Clique em "Adicionar empresa".'}
                       </td>
                     </tr>
@@ -800,6 +782,24 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
           onSalvo={() => {
             setEditando(null)
             carregar()
+          }}
+        />
+      )}
+      {rodada && (
+        <RodadaEnvio
+          session={session}
+          idsIniciais={rodada}
+          nomes={nomes}
+          eventos={eventosDoAmbiente}
+          ambiente={ambiente}
+          atualizar={carregar}
+          onClose={() => {
+            setRodada(null)
+            setSelecionadas(new Set())
+          }}
+          onVerAtrasos={() => {
+            setRodada(null)
+            setAba('atrasos')
           }}
         />
       )}
