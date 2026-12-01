@@ -186,15 +186,24 @@ async function dadosProcesso(id) {
 }
 
 // Lança o número da viabilidade no portal e põe o status "Em análise"
+// Status do card quando entra o número da viabilidade — mesma regra do portal (statusAutomatico em src/types.ts):
+// número informado → "Em andamento"; "Ainda não pagou o caução" e "Desistiu" só mudam à mão.
+const STATUS_SO_A_MAO = ["aguardando_caucao", "desistiu"];
+function statusComNumero(statusAtual) { return STATUS_SO_A_MAO.includes(statusAtual) ? statusAtual : "andamento"; }
+
 async function salvarViabilidade(id, numero) {
   const n = String(numero || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (!/^[A-Z]{3}\d{10}$/.test(n)) throw new Error("Número inválido: são 3 letras + 10 números (ex.: SPN2633893093).");
+  const atual = await rest(`soc_processos?select=status&id=eq.${encodeURIComponent(id)}`);
+  if (!atual || !atual[0]) throw new Error("Processo não encontrado no portal.");
+  const status = statusComNumero(atual[0].status);
   await rest(`soc_processos?id=eq.${encodeURIComponent(id)}`, {
     method: "PATCH", headers: { Prefer: "return=minimal" },
-    body: JSON.stringify({ numero_viabilidade: n, status_viabilidade: "em_analise", updated_at: new Date().toISOString() })
+    body: JSON.stringify({ numero_viabilidade: n, status_viabilidade: "em_analise", status, updated_at: new Date().toISOString() })
   });
-  const r = await rest(`soc_processos?select=numero_viabilidade&id=eq.${encodeURIComponent(id)}`);
+  const r = await rest(`soc_processos?select=numero_viabilidade,status&id=eq.${encodeURIComponent(id)}`);
   if (!r || !r[0] || r[0].numero_viabilidade !== n) throw new Error("Não consegui confirmar o número no portal (verifique se você tem acesso ao Societário).");
+  if (r[0].status !== status) throw new Error(`Lancei o número ${n}, mas o status do card não mudou para Em andamento. Mude à mão no portal.`);
   return n;
 }
 
