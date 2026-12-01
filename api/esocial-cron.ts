@@ -11,13 +11,14 @@ export async function GET(req: Request) {
     const db = clienteServico()
     const { data: todas, error } = await db
       .from('esoc_empresas')
-      .select('cliente_id, cliente:adm_clientes(regime_tributario)')
+      .select('cliente_id, desenquadramento_mei, cliente:adm_clientes(regime_tributario)')
       .eq('ativo', true)
       .eq('com_movimento', false)
       .order('atualizado_em')
     if (error) throw error
     // MEI fica fora do envio automático (dispensado de informar a ausência de movimento, salvo se já enviou com movimento)
-    const data = (todas ?? []).filter((e) => (e.cliente as unknown as { regime_tributario: string | null } | null)?.regime_tributario !== 'mei')
+    // (ex-MEI com desenquadramento informado entra normalmente)
+    const data = (todas ?? []).filter((e) => !!e.desenquadramento_mei || (e.cliente as unknown as { regime_tributario: string | null } | null)?.regime_tributario !== 'mei')
     const resultados: Resultado[] = []
     const inicio = Date.now()
     for (const { cliente_id } of data ?? []) {

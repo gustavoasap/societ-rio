@@ -260,6 +260,8 @@ export interface ClienteBase {
 
 /** Configuração própria do eSocial (esoc_empresas). Vazio = usa o que está na Base de Clientes. */
 export interface ConfigEsocial {
+  /** Saiu do MEI para o Simples (desenquadramento): o eSocial começa nesse mês, como Simples (classTrib 01) */
+  desenquadramento_mei?: string | null
   /** Último S-1299 já transmitido por outro sistema (AAAA-MM-01): o portal envia só os meses seguintes */
   s1299_enviados_ate?: string | null
   /** Já tem S-1000 e S-1005 no eSocial (enviados por outro sistema): vai direto para o S-1299 */
@@ -280,12 +282,15 @@ export function empresaEfetiva(cfg: ConfigEsocial, cli: ClienteBase | null): { e
   const problemas: string[] = []
   if (!cli) problemas.push('Empresa não encontrada na Base de Clientes.')
   else if (!cli.cnpj) problemas.push('Empresa sem CNPJ na Base de Clientes.')
-  const inicio = cfg.competencia_inicio ?? (cli?.data_abertura ? `${mes(cli.data_abertura)}-01` : '')
+  // Início: o informado no eSocial; senão o desenquadramento do MEI; senão a abertura da Base de Clientes
+  const inicio =
+    cfg.competencia_inicio ?? (cfg.desenquadramento_mei ? `${mes(cfg.desenquadramento_mei)}-01` : cli?.data_abertura ? `${mes(cli.data_abertura)}-01` : '')
   if (!inicio) problemas.push('Sem data de abertura na Base de Clientes: informe o mês de início.')
   const empresa: EmpresaEsocial = {
     cnpj: cli?.cnpj ?? '',
     competencia_inicio: inicio,
-    class_trib: cfg.class_trib ?? classTribPorRegime(cli?.regime_tributario),
+    // Ex-MEI desenquadrado: Simples Nacional (01), mesmo que a Base ainda diga MEI
+    class_trib: cfg.class_trib ?? (cfg.desenquadramento_mei && cli?.regime_tributario === 'mei' ? '01' : classTribPorRegime(cli?.regime_tributario)),
     cnae_prep: cfg.cnae_prep,
     aliq_rat: cfg.aliq_rat,
     fap: cfg.fap,
@@ -319,9 +324,11 @@ export function jaExisteNoEsocial(desc: string | null | undefined, ocorrencias: 
   // o que é justamente o contrário: falta o cadastro do empregador no período)
   const textos = [desc ?? '', ...ocorrencias.map((o) => o.descricao.split(/a[cç][aã]o sugerida/i)[0])]
   if (ocorrencias.some((o) => o.codigo === '130')) return false
+  // 620: "A folha de pagamento do período AAAA-MM já foi fechada" — o S-1299 daquele mês já existe
+  if (ocorrencias.some((o) => o.codigo === '620')) return true
   if (textos.some((t) => /assinatura|certificado|procura[cç][aã]o|assinante|necess[aá]rio existir/i.test(t))) return false
   return textos.some((t) =>
-    /j[aá] existe|j[aá] est[aá] fechad|per[ií]odo de apura[cç][aã]o (j[aá] )?(est[aá] )?fechad|per[ií]odo de validade (conflitante|concomitante|sobrepost|coincidente)|duplicidade|registro duplicado/i.test(t),
+    /j[aá] existe|j[aá] est[aá] fechad|j[aá] foi fechad|per[ií]odo de apura[cç][aã]o (j[aá] )?(est[aá] )?fechad|per[ií]odo de validade (conflitante|concomitante|sobrepost|coincidente)|duplicidade|registro duplicado/i.test(t),
   )
 }
 
@@ -554,4 +561,16 @@ export function statusEmpresa(
   const abertos = passo.tipo === 'S-1299' ? passo.competencias : mesesEntre(inicio, ultimaCompetenciaFechavel(hoje))
   const vencidos = abertos.filter((m) => prazoS1299(m) < hojeISO).length
   return vencidos ? { codigo: 'em_atraso', mesesAtraso: vencidos } : { codigo: 'no_prazo', mesesAtraso: 0 }
+}
+
+/**
+ * Ocorrência 174 do S-1000/S-1005 ("A data de ocorrência do evento 'DD/MM/AAAA' deve ser igual ou posterior ao
+ * início da obrigatoriedade deste evento 'DD/MM/AAAA' para o empregador"): devolve o mês do início da
+ * obrigatoriedade (AAAA-MM-01) para ajustar o início no eSocial e reenviar.
+ */
+export function inicioObrigatoriedade(ocorrencias: OcorrenciaRetorno[] = []): string | null {
+  const o = ocorrencias.find((x) => x.codigo === '174')
+  const datas = o ? [...o.descricao.matchAll(/(\d{2})\/(\d{2})\/(\d{4})/g)] : []
+  const d = datas.at(-1)
+  return d ? `${d[3]}-${d[2]}-01` : null
 }

@@ -124,11 +124,12 @@ function baixar(nome: string, dados: Uint8Array | string, tipo: string) {
 // -----------------------------------------------------------------------------------------------
 // Cadastro: CNPJ, razão social, abertura, regime e procuração vêm da Base de Clientes
 
-type Rascunho = { cliente_id: string; tabelas_enviadas: boolean; s1299_enviados_ate: string; competencia_inicio: string; class_trib: string; cnae_prep: string; aliq_rat: string; fap: string; ind_porte: boolean; transmitir_dctfweb: boolean; ativo: boolean; observacao: string }
+type Rascunho = { cliente_id: string; desenquadramento_mei: string; tabelas_enviadas: boolean; s1299_enviados_ate: string; competencia_inicio: string; class_trib: string; cnae_prep: string; aliq_rat: string; fap: string; ind_porte: boolean; transmitir_dctfweb: boolean; ativo: boolean; observacao: string }
 
 const paraRascunho = (c: Config): Rascunho => ({
   cliente_id: c.cliente_id,
   tabelas_enviadas: !!c.tabelas_enviadas,
+  desenquadramento_mei: c.desenquadramento_mei ? mes(c.desenquadramento_mei) : '',
   s1299_enviados_ate: c.s1299_enviados_ate ? mes(c.s1299_enviados_ate) : '',
   competencia_inicio: c.competencia_inicio ? mes(c.competencia_inicio) : '',
   class_trib: c.class_trib ?? '',
@@ -144,6 +145,7 @@ const paraRascunho = (c: Config): Rascunho => ({
 const paraConfig = (r: Rascunho): Config => ({
   cliente_id: r.cliente_id,
   tabelas_enviadas: r.tabelas_enviadas,
+  desenquadramento_mei: r.desenquadramento_mei ? `${r.desenquadramento_mei}-01` : null,
   s1299_enviados_ate: r.tabelas_enviadas && r.s1299_enviados_ate ? `${r.s1299_enviados_ate}-01` : null,
   competencia_inicio: r.competencia_inicio ? `${r.competencia_inicio}-01` : null,
   class_trib: r.class_trib || null,
@@ -173,7 +175,7 @@ function FormEmpresa({ inicial, clientes, jaCadastrados, onClose, onSalvo }: {
   async function escolher(id: string) {
     const c = clientes.find((x) => x.id === id)
     if (!c?.cnpj) return
-    setR({ cliente_id: c.id, tabelas_enviadas: false, s1299_enviados_ate: '', competencia_inicio: '', class_trib: '', cnae_prep: '', aliq_rat: '', fap: '1,0000', ind_porte: false, transmitir_dctfweb: true, ativo: true, observacao: '' })
+    setR({ cliente_id: c.id, desenquadramento_mei: '', tabelas_enviadas: false, s1299_enviados_ate: '', competencia_inicio: '', class_trib: '', cnae_prep: '', aliq_rat: '', fap: '1,0000', ind_porte: false, transmitir_dctfweb: true, ativo: true, observacao: '' })
     setErro(null)
     // CNAE principal (e a abertura, se faltar na Base) pela Receita
     setBuscando(true)
@@ -238,10 +240,26 @@ function FormEmpresa({ inicial, clientes, jaCadastrados, onClose, onSalvo }: {
             <p className="text-xs text-slate-500 sm:col-span-4">Esses dados são lidos da Base de Clientes a cada envio: se mudar lá, o eSocial usa o valor novo.</p>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
+            {(cli.regime_tributario === 'mei' || r.desenquadramento_mei) && (
+              <Field label="Saiu do MEI para o Simples em (desenquadramento)" className="sm:col-span-2">
+                <input className="input" type="month" value={r.desenquadramento_mei} onChange={(e) => set({ desenquadramento_mei: e.target.value })} />
+                <span className="mt-1 block text-xs text-slate-500">
+                  {r.desenquadramento_mei
+                    ? 'O eSocial começa neste mês, como Simples Nacional (classificação 01), e a empresa não fica oculta em "Desconsiderar MEI".'
+                    : 'Preencha se a empresa saiu do MEI: o envio passa a valer a partir do desenquadramento.'}
+                </span>
+              </Field>
+            )}
             <Field label="Mês de início no eSocial">
               <input className="input" type="month" value={r.competencia_inicio} onChange={(e) => set({ competencia_inicio: e.target.value })} />
               <span className="mt-1 block text-xs text-slate-500">
-                {r.competencia_inicio ? 'Informado aqui (prevalece sobre a Base).' : cli.data_abertura ? `Vazio: usa a abertura da Base (${competenciaBR(cli.data_abertura)}).` : 'Sem abertura na Base: informe o mês.'}
+                {r.competencia_inicio
+                  ? 'Informado aqui (prevalece sobre a Base e o desenquadramento).'
+                  : r.desenquadramento_mei
+                    ? `Vazio: usa o desenquadramento do MEI (${competenciaBR(`${r.desenquadramento_mei}-01`)}).`
+                    : cli.data_abertura
+                      ? `Vazio: usa a abertura da Base (${competenciaBR(cli.data_abertura)}).`
+                      : 'Sem abertura na Base: informe o mês.'}
               </span>
             </Field>
             <Field label={buscando ? 'CNAE preponderante (consultando a Receita...)' : 'CNAE preponderante (7 dígitos)'}>
@@ -787,6 +805,9 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
   const [busca, setBusca] = useState('')
   const [aba, setAba] = useState<'sem' | 'com' | 'atrasos'>('sem')
   const [filtroStatus, setFiltroStatus] = useState<CodigoStatus | ''>('')
+  // Filtro por evento: "S-1000:erro" = S-1000 recusado, etc.
+  const [filtroEvento, setFiltroEvento] = useState('')
+  const [motivo, setMotivo] = useState<{ clienteId: string; tipo?: TipoEvento } | null>(null)
   // MEI fora da lista (regime "MEI" na Base de Clientes); lembrado neste navegador
   const [desconsiderarMei, setDesconsiderarMei] = useState(() => {
     try {
@@ -924,7 +945,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
     return configs
       .filter((cfg) => {
         const cli = clientePorId.get(cfg.cliente_id)
-        return cli?.status !== 'encerrado' && ehMatriz(cli?.cnpj) && !(desconsiderarMei && cli?.regime_tributario === 'mei')
+        return cli?.status !== 'encerrado' && ehMatriz(cli?.cnpj) && !(desconsiderarMei && cli?.regime_tributario === 'mei' && !cfg.desenquadramento_mei)
       })
       .map((cfg) => {
         const cli = clientePorId.get(cfg.cliente_id) ?? null
@@ -946,12 +967,25 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
               : (evs.find((x) => x.tipo === t)?.status ?? null)
         const verificada = evs.length > 0 || !!cfg.tabelas_enviadas || (!!cfg.verificado_em && cfg.verificacao?.ambiente === ambiente)
         const status = statusEmpresa({ problemas, passo, verificada, procuracao: procuracaoRecusada }, empresa.competencia_inicio || '2000-01-01')
-        return { cfg, cli, empresa, problemas, passo, procuracaoRecusada, ultimo1299, s1000: st('S-1000'), s1005: st('S-1005'), status }
+        // Recusas em aberto (não liberadas) por evento, para o filtro e o "ver motivo"
+        const recusas = evs.filter((x) => x.status === 'erro' && !x.resolvido)
+        const situacaoEvento = (t: TipoEvento) =>
+          recusas.some((x) => x.tipo === t)
+            ? 'erro'
+            : t === 'S-1299'
+              ? evs.some((x) => x.tipo === t && x.status === 'enviado')
+                ? 'enviado'
+                : evs.some((x) => x.tipo === t && x.status === 'processado')
+                  ? 'processado'
+                  : 'nenhum'
+              : (st(t) ?? 'nenhum')
+        const eventosSit: Record<string, string> = { 'S-1000': situacaoEvento('S-1000'), 'S-1005': situacaoEvento('S-1005'), 'S-1299': situacaoEvento('S-1299') }
+        return { cfg, cli, empresa, problemas, passo, procuracaoRecusada, ultimo1299, s1000: st('S-1000'), s1005: st('S-1005'), status, recusas, eventosSit }
       })
       .sort((a, b) => (a.cli?.razao_social ?? '').localeCompare(b.cli?.razao_social ?? ''))
   }, [configs, clientePorId, porEmpresa, ambiente, desconsiderarMei])
   const meisOcultos = useMemo(
-    () => (desconsiderarMei ? configs.filter((c) => clientePorId.get(c.cliente_id)?.regime_tributario === 'mei' && ehMatriz(clientePorId.get(c.cliente_id)?.cnpj)).length : 0),
+    () => (desconsiderarMei ? configs.filter((c) => !c.desenquadramento_mei && clientePorId.get(c.cliente_id)?.regime_tributario === 'mei' && ehMatriz(clientePorId.get(c.cliente_id)?.cnpj)).length : 0),
     [configs, clientePorId, desconsiderarMei],
   )
 
@@ -965,8 +999,23 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
     const termo = busca.trim().toLowerCase()
     return daAba
       .filter((l) => aba === 'com' || !filtroStatus || l.status.codigo === filtroStatus)
+      .filter((l) => {
+        if (aba === 'com' || !filtroEvento) return true
+        const [t, sit] = filtroEvento.split(':')
+        const atual = l.eventosSit[t]
+        return sit === 'feito' ? atual === 'processado' || atual === 'existente' : atual === sit
+      })
       .filter((l) => !termo || (l.cli?.razao_social ?? '').toLowerCase().includes(termo) || (l.cli?.cnpj ?? '').includes(termo.replace(/[./-]/g, '')))
-  }, [daAba, filtroStatus, busca, aba])
+  }, [daAba, filtroStatus, filtroEvento, busca, aba])
+  const contagemEvento = useMemo(() => {
+    const m: Record<string, number> = {}
+    for (const l of daAba)
+      for (const [t, sit] of Object.entries(l.eventosSit)) {
+        m[`${t}:${sit}`] = (m[`${t}:${sit}`] ?? 0) + 1
+        if (sit === 'processado' || sit === 'existente') m[`${t}:feito`] = (m[`${t}:feito`] ?? 0) + 1
+      }
+    return m
+  }, [daAba])
 
   async function marcarMovimento(clienteId: string, comMovimento: boolean) {
     const { error } = await supabase.from('esoc_empresas').update({ com_movimento: comMovimento }).eq('cliente_id', clienteId)
@@ -1132,6 +1181,25 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
                   />
                 </div>
               )}
+              {aba === 'sem' && (
+                <div className="w-56">
+                  <Select
+                    value={filtroEvento}
+                    onChange={setFiltroEvento}
+                    vazio="Todos os eventos"
+                    opcoes={(['S-1000', 'S-1005', 'S-1299'] as const).flatMap((t) =>
+                      (
+                        [
+                          ['erro', 'recusado'],
+                          ['feito', 'aceito / já no eSocial'],
+                          ['enviado', 'em processamento'],
+                          ['nenhum', 'não enviado'],
+                        ] as const
+                      ).map(([sit, rot]) => ({ value: `${t}:${sit}`, label: `${t} ${rot} (${contagemEvento[`${t}:${sit}`] ?? 0})` })),
+                    )}
+                  />
+                </div>
+              )}
               <label className="flex items-center gap-2 text-sm text-slate-700" title="MEI (regime na Base de Clientes) fica fora da lista, da verificação e do envio">
                 <input type="checkbox" checked={desconsiderarMei} onChange={(e) => mudarDesconsiderarMei(e.target.checked)} />
                 Desconsiderar MEI{meisOcultos ? ` (${meisOcultos})` : ''}
@@ -1181,7 +1249,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {linhas.map(({ cfg, cli, empresa, problemas, passo, procuracaoRecusada, ultimo1299, s1000, s1005, status }) => {
+                  {linhas.map(({ cfg, cli, empresa, problemas, passo, procuracaoRecusada, ultimo1299, s1000, s1005, status, recusas, eventosSit }) => {
                     const d = {
                       texto: status.codigo === 'em_atraso' ? `Em atraso (${status.mesesAtraso} ${status.mesesAtraso > 1 ? 'meses' : 'mês'})` : passo && status.codigo === 'no_prazo' ? descreverPasso(passo, false).texto : ROTULO_STATUS_EMPRESA[status.codigo],
                       cor: COR_STATUS_EMPRESA[status.codigo],
@@ -1205,10 +1273,40 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
                             {procuracaoRecusada ? 'Recusada pelo eSocial' : ROTULO_PROCURACAO[procBase] ?? procBase}
                           </Badge>
                         </td>
-                        <td className="px-4 py-3">{s1000 ? <Badge cor={COR_STATUS[s1000]}>{ROTULO_STATUS[s1000]}</Badge> : '—'}</td>
-                        <td className="px-4 py-3">{s1005 ? <Badge cor={COR_STATUS[s1005]}>{ROTULO_STATUS[s1005]}</Badge> : '—'}</td>
-                        <td className="px-4 py-3 tabular-nums">{competenciaBR(ultimo1299)}</td>
-                        <td className="px-4 py-3"><Badge cor={d.cor}>{d.texto}</Badge></td>
+                        {(['S-1000', 'S-1005'] as const).map((t) => {
+                          const sit = eventosSit[t] === 'erro' ? 'erro' : t === 'S-1000' ? s1000 : s1005
+                          return (
+                            <td key={t} className="px-4 py-3">
+                              {sit === 'erro' ? (
+                                <button className="cursor-pointer" title="Ver o motivo da recusa" onClick={() => setMotivo({ clienteId: cfg.cliente_id, tipo: t })}>
+                                  <Badge cor="atrasado">{procuracaoRecusada && recusas.some((x) => x.tipo === t && x.falta_procuracao) ? 'Falta de procuração' : 'Recusado'} · ver motivo</Badge>
+                                </button>
+                              ) : sit ? (
+                                <Badge cor={COR_STATUS[sit]}>{ROTULO_STATUS[sit]}</Badge>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                          )
+                        })}
+                        <td className="px-4 py-3 tabular-nums">
+                          {competenciaBR(ultimo1299)}
+                          {eventosSit['S-1299'] === 'erro' && (
+                            <button className="mt-1 block cursor-pointer" title="Ver o motivo da recusa" onClick={() => setMotivo({ clienteId: cfg.cliente_id, tipo: 'S-1299' })}>
+                              <Badge cor="atrasado">S-1299 recusado · ver motivo</Badge>
+                            </button>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          {recusas.length ? (
+                            <button className="cursor-pointer" title="Ver o motivo da recusa" onClick={() => setMotivo({ clienteId: cfg.cliente_id })}>
+                              <Badge cor={d.cor}>{d.texto} · ver motivo</Badge>
+                            </button>
+                          ) : (
+                            <Badge cor={d.cor}>{d.texto}</Badge>
+                          )}
+                          {cfg.desenquadramento_mei && <div className="mt-1 text-xs text-slate-500">Ex-MEI · Simples desde {competenciaBR(cfg.desenquadramento_mei)}</div>}
+                        </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap">
                           <button
                             className="btn-primary btn-sm"
@@ -1321,6 +1419,55 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
           }}
         />
       )}
+      {motivo && (() => {
+        const l = todasLinhas.find((x) => x.cfg.cliente_id === motivo.clienteId)
+        if (!l) return null
+        const lista = l.recusas.filter((x) => !motivo.tipo || x.tipo === motivo.tipo)
+        return (
+          <Modal
+            title="Motivo da recusa"
+            subtitulo={`${l.cli?.razao_social ?? ''} · ${mascaraCnpj(l.cli?.cnpj ?? '')}${motivo.tipo ? ` · ${motivo.tipo}` : ''}`}
+            onClose={() => setMotivo(null)}
+            largura="max-w-3xl"
+            footer={
+              <>
+                <button className="btn-secondary" onClick={() => { setHistorico(l.cfg.cliente_id); setMotivo(null) }}>
+                  <History className="h-4 w-4" />
+                  Histórico completo
+                </button>
+                <button className="btn-primary" disabled={!podeEnviar} onClick={() => { setMotivo(null); iniciarRodada([l.cfg.cliente_id], true) }}>
+                  <Send className="h-4 w-4" />
+                  Reenviar
+                </button>
+              </>
+            }
+          >
+            {lista.some((x) => x.falta_procuracao) && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">{MENSAGEM_PROCURACAO}</div>
+            )}
+            <ul className="space-y-2">
+              {lista.map((ev) => (
+                <li key={ev.id} className="rounded-2xl bg-white p-4 text-sm ring-1 ring-slate-200/70">
+                  <div className="font-semibold text-slate-800">
+                    {ev.tipo}
+                    {ev.competencia ? ` · ${competenciaBR(ev.competencia)}` : ''}
+                    <span className="ml-2 text-xs font-normal text-slate-500">recusado em {formatarData(ev.processado_em ?? ev.enviado_em)}</span>
+                  </div>
+                  {ev.cd_resposta !== null && <div className="text-xs text-slate-500">{ev.cd_resposta} - {ev.desc_resposta}</div>}
+                  {(ev.ocorrencias ?? []).map((o, i) => (
+                    <div key={i} className={`mt-1 ${o.tipo === '2' ? 'text-amber-700' : 'text-rose-700'}`}>
+                      <b>{o.codigo}</b>: {o.descricao}
+                      {o.localizacao && <div className="text-xs text-slate-400">{o.localizacao}</div>}
+                    </div>
+                  ))}
+                </li>
+              ))}
+              {!lista.length && <li className="text-sm text-slate-500">Nenhuma recusa em aberto.</li>}
+            </ul>
+            <p className="text-xs text-slate-500">"Reenviar" libera estas recusas e tenta de novo. Corrija antes o que a ocorrência pede (cadastro, procuração no e-CAC etc.).</p>
+          </Modal>
+        )
+      })()}
       {cfgHistorico && (
         <Historico
           cfg={cfgHistorico}
