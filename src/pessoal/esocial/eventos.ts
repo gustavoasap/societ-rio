@@ -125,8 +125,9 @@ export function montarS1000(e: EmpresaEsocial, amb: Ambiente, id: string): Event
     // Desoneração da folha: 0 = não aplicável (obrigatório 0 para o Simples Nacional)
     tag('indDesFolha', 0) +
     (classTrib === '99' && e.ind_porte ? tag('indPorte', 'S') : '') +
-    // Registro eletrônico de empregados: 0 = não optou
-    tag('indOptRegEletron', 0) +
+    // Registro eletrônico de empregados: sempre 1 = optou (o eSocial recusa o 0 — ocorrência 2 "O campo não pode
+    // ser preenchido" no teste real de 01/12/2026; registro de empregados pelo eSocial, Portaria MTP 671/2021)
+    tag('indOptRegEletron', 1) +
     '</infoCadastro>'
   const xml =
     `<eSocial xmlns="${NS('evtInfoEmpregador')}"><evtInfoEmpregador Id="${id}">` +
