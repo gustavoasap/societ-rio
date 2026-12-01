@@ -409,3 +409,53 @@ export const CLASSIFICACOES = [
   { value: '04', label: '04 - MEI' },
   { value: '99', label: '99 - Pessoa jurídica em geral (Presumido / Real)' },
 ]
+
+// -----------------------------------------------------------------------------------------------
+// Consulta aos Identificadores dos Eventos (Manual do Desenvolvedor, seção 7.7): o que já tem recibo no eSocial,
+// enviado por qualquer sistema. Mensagens assinadas como os eventos (assinarDocumento).
+
+const NS_CONSULTA_TABELA = 'http://www.esocial.gov.br/schema/consulta/identificadores-eventos/tabela/v1_0_0'
+const NS_CONSULTA_EMPREGADOR = 'http://www.esocial.gov.br/schema/consulta/identificadores-eventos/empregador/v1_0_0'
+
+/** S-1000 (sem chave) e S-1005 (chave tpInsc=1;nrInsc=CNPJ) — eventos de tabela. */
+export function montarConsultaTabela(cnpj: string, tpEvt: 'S-1000' | 'S-1005') {
+  const chave = tpEvt === 'S-1005' ? tag('chEvt', `tpInsc=1;nrInsc=${soDigitosCnpj(cnpj)}`) : ''
+  return (
+    `<eSocial xmlns="${NS_CONSULTA_TABELA}"><consultaIdentificadoresEvts>` +
+    ideEmpregador(cnpj) +
+    `<consultaEvtsTabela>${tag('tpEvt', tpEvt)}${chave}</consultaEvtsTabela>` +
+    `</consultaIdentificadoresEvts></eSocial>`
+  )
+}
+
+/** S-1299 de uma competência (AAAA-MM) — eventos do empregador. */
+export function montarConsultaEmpregador(cnpj: string, tpEvt: 'S-1299', competencia: string) {
+  return (
+    `<eSocial xmlns="${NS_CONSULTA_EMPREGADOR}"><consultaIdentificadoresEvts>` +
+    ideEmpregador(cnpj) +
+    `<consultaEvtsEmpregador>${tag('tpEvt', tpEvt)}${tag('perApur', mes(competencia))}</consultaEvtsEmpregador>` +
+    `</consultaIdentificadoresEvts></eSocial>`
+  )
+}
+
+/** A consulta ao eSocial não funciona do dia 1 ao 7 de cada mês (horário de Brasília). */
+export function consultaEsocialBloqueada(hoje = new Date()) {
+  const dia = Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', day: '2-digit' }).format(hoje))
+  return dia <= 7
+}
+
+/** Resultado da verificação de uma empresa antes do envio. */
+export interface Verificacao {
+  /** true = já existe no eSocial; false = não existe; null = não verificado */
+  s1000: boolean | null
+  s1005: boolean | null
+  /** Competências (AAAA-MM) já fechadas (S-1299 / DCTFWeb transmitida) */
+  fechados: string[]
+  /** Competências confirmadas em aberto */
+  abertos: string[]
+  /** Competências que não deu para verificar (limite diário, dias 1 a 7, falha) */
+  naoVerificados: string[]
+  avisos: string[]
+  /** De onde veio cada mês fechado */
+  fonte: Record<string, 'esocial' | 'dctfweb' | 'portal'>
+}

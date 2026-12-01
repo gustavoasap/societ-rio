@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { AlertTriangle, CheckCircle2, Clock, Download, FileCode, History, House, KeyRound, LogOut, Pencil, Play, Plus, RefreshCw, Send, ShieldCheck, TimerOff } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Clock, Download, FileCode, History, House, KeyRound, LogOut, Search, Pencil, Play, Plus, RefreshCw, Send, ShieldCheck, TimerOff } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { Link } from '../../lib/rotas'
 import { comRetentativa } from '../../lib/retentar'
@@ -35,6 +35,7 @@ type Cliente = ClienteBase & { id: string; codigo: number; status: string }
 
 type Config = ConfigEsocial & {
   cliente_id: string
+  verificado_em?: string | null
   transmitir_dctfweb: boolean
   ativo: boolean
   observacao: string | null
@@ -723,6 +724,23 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
   const [historico, setHistorico] = useState<string | null>(null)
   const [selecionadas, setSelecionadas] = useState<Set<string>>(new Set())
   const [rodada, setRodada] = useState<string[] | null>(null)
+  const [modoRodada, setModoRodada] = useState<'enviar' | 'verificar'>('enviar')
+  // Verificar no eSocial/DCTFWeb antes de enviar (lembrado neste navegador)
+  const [verificarAntes, setVerificarAntes] = useState(() => {
+    try {
+      return localStorage.getItem('esocial-verificar-antes') !== '0'
+    } catch {
+      return true
+    }
+  })
+  const mudarVerificarAntes = (v: boolean) => {
+    setVerificarAntes(v)
+    try {
+      localStorage.setItem('esocial-verificar-antes', v ? '1' : '0')
+    } catch {
+      // sem armazenamento: vale só nesta visita
+    }
+  }
   const [liberarNaRodada, setLiberarNaRodada] = useState(false)
   const [busca, setBusca] = useState('')
   const [aba, setAba] = useState<'empresas' | 'atrasos'>('empresas')
@@ -750,8 +768,16 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
   const [confirmarProducao, setConfirmarProducao] = useState<{ ids: string[]; liberar: boolean } | null>(null)
   const iniciarRodada = (ids: string[], liberar: boolean) => {
     if (!ids.length) return
+    setModoRodada('enviar')
     if (ambiente === 1) return setConfirmarProducao({ ids, liberar })
     setLiberarNaRodada(liberar)
+    setRodada(ids)
+  }
+  /** Só pesquisa no eSocial/DCTFWeb o que já existe (sem enviar); o pop-up oferece "Enviar agora só o que falta". */
+  const iniciarVerificacao = (ids: string[]) => {
+    if (!ids.length) return
+    setModoRodada('verificar')
+    setLiberarNaRodada(false)
     setRodada(ids)
   }
 
@@ -968,6 +994,14 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
             <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200/70">
               <input className="input min-w-60 flex-1" placeholder="Buscar empresa ou CNPJ" value={busca} onChange={(e) => setBusca(e.target.value)} />
               <button className="btn-secondary" onClick={carregar} title="Atualizar"><RefreshCw className="h-4 w-4" /></button>
+              <label className="flex items-center gap-2 text-sm text-slate-700" title="Antes de enviar, pesquisa no eSocial e na DCTFWeb o que já existe e envia só o que falta">
+                <input type="checkbox" checked={verificarAntes} onChange={(e) => mudarVerificarAntes(e.target.checked)} />
+                Verificar antes de enviar
+              </label>
+              <button className="btn-secondary" onClick={() => iniciarVerificacao([...selecionadas])} disabled={!podeEnviar || !selecionadas.size}>
+                <Search className="h-4 w-4" />
+                Verificar selecionadas ({selecionadas.size})
+              </button>
               <button className="btn-secondary" onClick={() => iniciarRodada([...selecionadas], false)} disabled={!podeEnviar || !selecionadas.size}>
                 <Play className="h-4 w-4" />
                 Enviar selecionadas ({selecionadas.size})
@@ -1005,6 +1039,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
                           <div className="font-semibold text-slate-800">{cli?.razao_social ?? '—'}</div>
                           <div className="text-xs text-slate-500 tabular-nums">{mascaraCnpj(cli?.cnpj ?? '')}{!cfg.ativo && ' · envio desligado'}</div>
                           {problemas.length > 0 && <div className="mt-1 text-xs text-rose-700">{problemas.join(' ')}</div>}
+                          {cfg.verificado_em && <div className="mt-1 text-xs text-slate-400">Verificado no eSocial/DCTFWeb em {new Date(cfg.verificado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</div>}
                           {procuracaoRecusada && <div className="mt-1 text-xs font-medium text-rose-700">{MENSAGEM_PROCURACAO}</div>}
                         </td>
                         <td className="px-4 py-3 tabular-nums">{competenciaBR(empresa.competencia_inicio || null)}</td>
@@ -1105,6 +1140,8 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
         <RodadaEnvio
           session={session}
           idsIniciais={rodada}
+          modo={modoRodada}
+          verificarAntes={verificarAntes}
           liberarNaPrimeira={liberarNaRodada}
           jaTemTabelas={new Set(configs.filter((c) => c.tabelas_enviadas).map((c) => c.cliente_id))}
           nomes={nomes}

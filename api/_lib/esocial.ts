@@ -168,10 +168,10 @@ export function erroResposta(e: unknown) {
 // Webservice (SOAP 1.1 com TLS mútuo)
 
 /** Envelope só com namespace padrão: nenhum prefixo entra na canonicalização dos eventos assinados. */
-const envelope = (operacao: string, ns: string, parametro: string, conteudo: string) =>
+export const envelope = (operacao: string, ns: string, parametro: string, conteudo: string) =>
   `<?xml version="1.0" encoding="UTF-8"?><Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/"><Body><${operacao} xmlns="${ns}"><${parametro}>${conteudo}</${parametro}></${operacao}></Body></Envelope>`
 
-function postar(url: string, acao: string, corpo: string): Promise<string> {
+export function postar(url: string, acao: string, corpo: string): Promise<string> {
   const cert = certificado()
   const bytes = Buffer.from(corpo, 'utf8')
   if (bytes.length > 750 * 1024) return Promise.reject(new Error('Lote maior que 750 kB (limite do eSocial).'))
@@ -215,11 +215,11 @@ function postar(url: string, acao: string, corpo: string): Promise<string> {
 
 // Leitura das respostas (XML simples, sem parser: só as tags que usamos)
 const tagRe = (nome: string) => new RegExp(`<(?:\\w+:)?${nome}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:\\w+:)?${nome}>`)
-const texto = (xml: string, nome: string) => {
+export const texto = (xml: string, nome: string) => {
   const v = tagRe(nome).exec(xml)?.[1]
   return v === undefined ? null : v.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&').trim()
 }
-const todos = (xml: string, nome: string) => [...xml.matchAll(new RegExp(tagRe(nome).source, 'g'))].map((m) => m[0])
+export const todos = (xml: string, nome: string) => [...xml.matchAll(new RegExp(tagRe(nome).source, 'g'))].map((m) => m[0])
 
 export interface Ocorrencia {
   codigo: string
