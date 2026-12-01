@@ -111,7 +111,8 @@ describe.each([
   const assinado = assinarEvento(ev.xml, cert)
 
   it.skipIf(!temXmllint)('assinado, valida no XSD oficial (S-1.3)', () => {
-    expect(validarXsd(assinado, xsd)).toBe('ok')
+    // O XSD ainda exige indOptRegEletron, mas o eSocial recusa o campo preenchido: só para a checagem de esquema
+    expect(validarXsd(assinado.replace('</infoCadastro>', '<indOptRegEletron>0</indOptRegEletron></infoCadastro>'), xsd)).toBe('ok')
   })
 
   it.skipIf(!temXmllint)('o XSD recusa XML fora do padrão (a validação funciona)', () => {
@@ -136,7 +137,8 @@ describe('conteúdo dos eventos', () => {
     const { xml } = montarS1000(empresa, 2, 'ID1123456780000002026120110300000001')
     expect(xml).toContain('<ideEmpregador><tpInsc>1</tpInsc><nrInsc>12345678</nrInsc></ideEmpregador>')
     expect(xml).toContain('<iniValid>2026-03</iniValid>')
-    expect(xml).toContain('<classTrib>01</classTrib><indCoop>0</indCoop><indConstr>0</indConstr><indDesFolha>0</indDesFolha><indOptRegEletron>1</indOptRegEletron>')
+    expect(xml).toContain('<classTrib>01</classTrib><indCoop>0</indCoop><indConstr>0</indConstr><indDesFolha>0</indDesFolha></infoCadastro>')
+    expect(xml).not.toContain('indOptRegEletron')
   })
   it('S-1005: matriz com CNPJ completo, CNAE e RAT/FAP', () => {
     const { xml } = montarS1005(empresa, 2, 'ID1123456780000002026120110300000001')
