@@ -513,6 +513,22 @@
       .filter(vis).map((e) => e.innerText.replace(/\s+/g, " ").trim()).filter((t) => t.length >= 8).slice(0, 5);
   }
   // Janela de confirmação da própria página ("Deseja finalizar?") -> Sim / Confirmar / OK
+  // Avisos/comunicados por cima da tela (ex.: "Comunicado importante" do Portal Facilita/JUCESP):
+  // clica em Fechar ou no ×. Não mexe em janelas que perguntam algo ("Deseja…?") nem em formulários.
+  function fecharAvisos() {
+    const modais = [...document.querySelectorAll(".modal.show,.modal.in,.modal[style*='display: block'],[role=dialog],.swal2-popup,.ui-dialog,.bootbox")]
+      .filter((m) => vis(m) && !m.closest("#cristina-painel"));
+    let fechou = false;
+    for (const m of modais) {
+      if (m.querySelector("input:not([type=hidden]):not([type=checkbox]),select,textarea")) continue;
+      if (/deseja|confirma|tem certeza|aten[cç][aã]o:.*\?|\?\s*$/i.test((m.innerText || "").trim())) continue;
+      const btn = [...m.querySelectorAll("button,a,input[type=button]")].find((b) => vis(b) && /^(fechar|ok,? entendi|entendi|×|x)$/i.test(textoDe(b)))
+        || [...m.querySelectorAll(".close,.btn-close,[data-dismiss='modal'],[data-bs-dismiss='modal'],.ui-dialog-titlebar-close,[aria-label='Close'],[aria-label='Fechar']")].find(vis);
+      if (btn) { btn.click(); fechou = true; }
+    }
+    return fechou;
+  }
+  async function fecharAvisosEsperar() { if (fecharAvisos()) await sleep(800); }
   async function confirmarModal(ms) {
     const achar = () => [...document.querySelectorAll(".modal.show button,.modal.in button,.swal2-confirm,.ui-dialog button,[role=dialog] button,.bootbox button")]
       .find((b) => vis(b) && /^(sim|confirmar|ok|finalizar|continuar)$/i.test(textoDe(b)));
@@ -558,6 +574,7 @@
         }
         return;
       }
+      await fecharAvisosEsperar(); // comunicado por cima da tela? fecha antes de continuar
       const et = etapas[job.passo];
       if (!et.aqui()) {
         // etapa de navegação já feita (você abriu a tela direto)? pula para a primeira etapa desta página
@@ -627,5 +644,10 @@
   });
   chrome.runtime.onMessage.addListener((m) => { if (m.type === "acordar") iniciar(); });
   iniciar();
-  var timerNumero = setInterval(() => { if (!viva()) return morrer(); procurarNumero().catch(() => {}); }, 3000);
+  var timerNumero = setInterval(() => {
+    if (!viva()) return morrer();
+    procurarNumero().catch(() => {});
+    // enquanto a Cristina trabalha nesta aba, fecha comunicados que aparecerem no meio do caminho
+    store.get("job").then(async ({ job }) => { if (job && job.ativo && job.tabId === (await meuTab())) fecharAvisos(); }).catch(() => {});
+  }, 2000);
 })();
