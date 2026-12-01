@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { AlertTriangle, CheckCircle2, Clock, Download, FileCode, History, House, LogOut, Pencil, Play, Plus, RefreshCw, Send, ShieldCheck, TimerOff } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Clock, Download, FileCode, History, House, KeyRound, LogOut, Pencil, Play, Plus, RefreshCw, Send, ShieldCheck, TimerOff } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { Link } from '../../lib/rotas'
 import { comRetentativa } from '../../lib/retentar'
@@ -57,7 +57,7 @@ type Evento = EventoRegistrado & {
   processado_em: string | null
 }
 
-type StatusServidor = { ambiente: 1 | 2; certificado: { cnpj: string | null; titular: string | null; validade: string } | null; problema: string | null; cron: boolean }
+type StatusServidor = { ambiente: 1 | 2; certificado: { cnpj: string | null; titular: string | null; validade: string } | null; problema: string | null; cron: boolean; admin?: boolean; chave?: boolean }
 
 const competenciaBR = (c: string | null) => (c ? `${c.slice(5, 7)}/${c.slice(0, 4)}` : '—')
 
@@ -256,6 +256,70 @@ function FormEmpresa({ inicial, clientes, jaCadastrados, onClose, onSalvo }: {
 }
 
 // -----------------------------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------------------------
+// Certificado do escritório: enviado pelo portal (funciona no celular), guardado criptografado no servidor
+
+function CertificadoEscritorio({ session, atual, onClose, onSalvo }: { session: Session; atual: StatusServidor['certificado']; onClose: () => void; onSalvo: () => void }) {
+  const [arquivo, setArquivo] = useState<File | null>(null)
+  const [senha, setSenha] = useState('')
+  const [salvando, setSalvando] = useState(false)
+  const [erro, setErro] = useState<string | null>(null)
+  const [ok, setOk] = useState<string | null>(null)
+
+  async function salvar() {
+    if (!arquivo || !senha) return
+    setSalvando(true)
+    setErro(null)
+    try {
+      const bytes = new Uint8Array(await arquivo.arrayBuffer())
+      let bin = ''
+      for (const b of bytes) bin += String.fromCharCode(b)
+      const r = await chamarApi<{ certificado: { cnpj: string; titular: string | null; validade: string } }>(session, '/api/esocial-certificado', { pfxBase64: btoa(bin), senha })
+      setSenha('')
+      setOk(`Certificado salvo: ${r.certificado.titular ?? mascaraCnpj(r.certificado.cnpj)} · válido até ${formatarData(r.certificado.validade)}.`)
+      onSalvo()
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  return (
+    <Modal
+      title="Certificado do escritório"
+      subtitulo="e-CNPJ A1 da ASAP usado para assinar e transmitir ao eSocial"
+      onClose={onClose}
+      largura="max-w-xl"
+      footer={
+        <>
+          <button className="btn-secondary" onClick={onClose}>Fechar</button>
+          <button className="btn-primary" onClick={salvar} disabled={!arquivo || !senha || salvando}>{salvando ? 'Conferindo...' : 'Salvar certificado'}</button>
+        </>
+      }
+    >
+      <div className="rounded-2xl bg-white p-4 text-sm ring-1 ring-slate-200/70">
+        {atual ? (
+          <>Em uso: <b>{atual.titular ?? mascaraCnpj(atual.cnpj ?? '')}</b> · válido até <b>{formatarData(atual.validade)}</b></>
+        ) : (
+          <span className="text-rose-700">Nenhum certificado cadastrado ainda.</span>
+        )}
+      </div>
+      <Field label="Arquivo do certificado (.pfx ou .p12)">
+        <input className="input" type="file" accept=".pfx,.p12,application/x-pkcs12" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
+      </Field>
+      <Field label="Senha do certificado">
+        <input className="input" type="password" autoComplete="off" value={senha} onChange={(e) => setSenha(e.target.value)} />
+      </Field>
+      <p className="text-xs text-slate-500">
+        O servidor confere se o arquivo abre com a senha e se está válido, e guarda os dois criptografados. A senha não fica aberta no banco e não volta para a tela. Para trocar (certificado renovado), é só enviar o novo.
+      </p>
+      {ok && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{ok}</div>}
+      {erro && <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{erro}</div>}
+    </Modal>
+  )
+}
 
 function Historico({ cfg, cli, eventos, ambiente, onClose, onAlterado }: { cfg: Config; cli: Cliente | null; eventos: Evento[]; ambiente: number; onClose: () => void; onAlterado: () => void }) {
   const [erro, setErro] = useState<string | null>(null)
@@ -518,6 +582,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
   const [rodada, setRodada] = useState<string[] | null>(null)
   const [busca, setBusca] = useState('')
   const [aba, setAba] = useState<'empresas' | 'atrasos'>('empresas')
+  const [certAberto, setCertAberto] = useState(false)
 
   const ambiente = servidor?.ambiente ?? 2
 
@@ -546,10 +611,22 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
     return ((ev.data as Evento[]) ?? []).filter((x) => x.ambiente === ambienteRef.current)
   }, [])
 
+  const lerStatus = useCallback(
+    () =>
+      chamarApi<StatusServidor>(session, '/api/esocial-status').then(
+        (s) => {
+          setServidor(s)
+          setErroServidor(null)
+        },
+        (e) => setErroServidor(e.message),
+      ),
+    [session],
+  )
+
   useEffect(() => {
     carregar()
-    chamarApi<StatusServidor>(session, '/api/esocial-status').then(setServidor, (e) => setErroServidor(e.message))
-  }, [carregar, session])
+    lerStatus()
+  }, [carregar, lerStatus])
 
   const clientePorId = useMemo(() => new Map(clientes.map((c) => [c.id, c])), [clientes])
   const eventosDoAmbiente = useMemo(() => eventos.filter((e) => e.ambiente === ambiente), [eventos, ambiente])
@@ -654,6 +731,12 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
           )}
           {servidor && <span>· Envio automático diário: {servidor.cron ? 'ligado' : 'desligado'}</span>}
           {(servidor?.problema || erroServidor) && <span className="font-semibold text-rose-700">· {servidor?.problema ?? erroServidor}</span>}
+          {servidor?.admin && (
+            <button className="btn-secondary btn-sm ml-auto" onClick={() => setCertAberto(true)}>
+              <KeyRound className="h-4 w-4" />
+              {servidor.certificado ? 'Trocar certificado' : 'Cadastrar certificado'}
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
@@ -785,6 +868,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
           }}
         />
       )}
+      {certAberto && <CertificadoEscritorio session={session} atual={servidor?.certificado ?? null} onClose={() => setCertAberto(false)} onSalvo={lerStatus} />}
       {rodada && (
         <RodadaEnvio
           session={session}

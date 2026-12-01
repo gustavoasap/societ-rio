@@ -1,13 +1,17 @@
 // Servidor do eSocial (Vercel Functions, Node): assina com o certificado A1 da ASAP (procuradora das empresas),
 // fala com o webservice por TLS mútuo e grava cada evento em esoc_eventos.
 //
+// Certificado da ASAP: cadastrado pelo portal (tela "Certificado do escritório", só administradores) e guardado
+// criptografado (AES-256-GCM) em esoc_certificado, com a chave ESOCIAL_CHAVE_CERT, que só existe no servidor.
+// Alternativa: ESOCIAL_CERT_PFX_BASE64 + ESOCIAL_CERT_SENHA nas variáveis (usadas se não houver no portal).
+//
 // Variáveis de ambiente (Vercel → Settings → Environment Variables):
-//   ESOCIAL_CERT_PFX_BASE64  .pfx da ASAP em base64 (e-CNPJ A1)           — obrigatória
-//   ESOCIAL_CERT_SENHA       senha do .pfx                                 — obrigatória
+//   ESOCIAL_CHAVE_CERT       chave para criptografar o certificado guardado pelo portal — obrigatória
 //   ESOCIAL_AMBIENTE         "producao" ou "restrita" (padrão: restrita)   — só troque após testar
 //   ESOCIAL_CA_PEM           cadeia ICP-Brasil em PEM, se o Node não reconhecer o servidor do eSocial (opcional)
 //   VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY (as mesmas do portal)
 //   SUPABASE_SERVICE_ROLE_KEY e CRON_SECRET: só para o envio automático mensal (cron)
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { request } from 'node:https'
 import { rootCertificates } from 'node:tls'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
@@ -58,18 +62,65 @@ export class ErroHttp extends Error {
 
 export const ambiente = (): Ambiente => (process.env.ESOCIAL_AMBIENTE === 'producao' ? 1 : 2)
 
-let certCache: Certificado | null = null
+// Certificado em uso nesta execução (carregado por prepararCertificado antes de enviar/consultar)
+let certCache: { cert: Certificado; versao: string } | null = null
+
 export function certificado(): Certificado {
-  if (certCache) return certCache
+  if (!certCache) throw new ErroHttp(503, 'Certificado do escritório não cadastrado: um administrador precisa enviá-lo em "Certificado do escritório".')
+  return certCache.cert
+}
+
+function chaveCripto() {
+  const k = process.env.ESOCIAL_CHAVE_CERT
+  if (!k) throw new ErroHttp(503, 'ESOCIAL_CHAVE_CERT não configurada no servidor.')
+  return createHash('sha256').update(k).digest()
+}
+
+/** Criptografa {pfx, senha} para guardar no banco (AES-256-GCM; a chave só existe no servidor). */
+export function cifrarCertificado(pfxBase64: string, senha: string) {
+  const iv = randomBytes(12)
+  const c = createCipheriv('aes-256-gcm', chaveCripto(), iv)
+  const dados = Buffer.concat([c.update(JSON.stringify({ pfx: pfxBase64, senha }), 'utf8'), c.final(), c.getAuthTag()])
+  return { iv: iv.toString('base64'), cifrado: dados.toString('base64') }
+}
+
+function decifrarCertificado(iv: string, cifrado: string): { pfx: string; senha: string } {
+  const buf = Buffer.from(cifrado, 'base64')
+  const d = createDecipheriv('aes-256-gcm', chaveCripto(), Buffer.from(iv, 'base64'))
+  d.setAuthTag(buf.subarray(buf.length - 16))
+  return JSON.parse(Buffer.concat([d.update(buf.subarray(0, buf.length - 16)), d.final()]).toString('utf8'))
+}
+
+/** Carrega o certificado do escritório: o cadastrado pelo portal ou, se não houver, o das variáveis de ambiente. */
+export async function prepararCertificado(db: SupabaseClient) {
+  const { data, error } = await db.from('esoc_certificado').select('iv, cifrado, atualizado_em').eq('id', 1).maybeSingle()
+  if (error) throw error
+  if (data) {
+    const versao = `db:${data.atualizado_em}`
+    if (certCache?.versao === versao) return certCache.cert
+    let aberto: { pfx: string; senha: string }
+    try {
+      aberto = decifrarCertificado(data.iv as string, data.cifrado as string)
+    } catch {
+      throw new ErroHttp(503, 'Não consegui abrir o certificado guardado (a chave ESOCIAL_CHAVE_CERT mudou?). Envie o certificado de novo.')
+    }
+    certCache = { cert: abrirPfx(aberto.pfx, aberto.senha), versao }
+    return certCache.cert
+  }
   const pfx = process.env.ESOCIAL_CERT_PFX_BASE64
   const senha = process.env.ESOCIAL_CERT_SENHA
-  if (!pfx || !senha) throw new ErroHttp(503, 'Certificado da ASAP não configurado no servidor (ESOCIAL_CERT_PFX_BASE64 e ESOCIAL_CERT_SENHA).')
-  try {
-    certCache = abrirPfx(pfx.replace(/\s/g, ''), senha)
-  } catch (e) {
-    throw new ErroHttp(503, `Não consegui abrir o certificado da ASAP: ${e instanceof Error ? e.message : e}`)
+  if (!pfx || !senha) {
+    certCache = null
+    return certificado()
   }
-  return certCache
+  if (certCache?.versao !== 'env') {
+    try {
+      certCache = { cert: abrirPfx(pfx.replace(/\s/g, ''), senha), versao: 'env' }
+    } catch (e) {
+      throw new ErroHttp(503, `Não consegui abrir o certificado da ASAP: ${e instanceof Error ? e.message : e}`)
+    }
+  }
+  return certCache!.cert
 }
 
 const supabaseUrl = () => process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL ?? ''
@@ -318,6 +369,7 @@ async function enviar(db: SupabaseClient, emp: EmpresaPronta, amb: Ambiente, eve
 /** Faz o próximo passo da empresa: consulta o que está em processamento ou envia o que falta. */
 export async function processarEmpresa(db: SupabaseClient, clienteId: string, hoje = new Date()): Promise<Resultado> {
   const amb = ambiente()
+  await prepararCertificado(db)
   // Dados da empresa sempre lidos da Base de Clientes (CNPJ, abertura, regime) + configuração do eSocial
   const { data: cfg, error } = await db
     .from('esoc_empresas')
