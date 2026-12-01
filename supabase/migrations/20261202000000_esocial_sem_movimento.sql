@@ -3,12 +3,12 @@
 -- (procuradora). O envio é feito pelas funções em /api (Vercel); aqui ficam o cadastro e o histórico de eventos.
 
 create table if not exists public.esoc_empresas (
+  -- CNPJ, razão social, abertura e regime vêm sempre da Base de Clientes (adm_clientes)
   cliente_id uuid primary key references public.adm_clientes (id) on delete cascade,
-  cnpj text not null check (cnpj ~ '^[A-Z0-9]{12}\d{2}$'),
-  razao_social text not null,
-  -- Mês de início no eSocial (abertura): primeiro dia do mês
-  competencia_inicio date not null check (extract(day from competencia_inicio) = 1),
-  class_trib text not null default '01' check (class_trib ~ '^\d{2}$'),
+  -- Mês de início no eSocial; vazio = mês da data de abertura da Base de Clientes
+  competencia_inicio date check (competencia_inicio is null or extract(day from competencia_inicio) = 1),
+  -- Classificação tributária; vazia = sugerida pelo regime da Base (Simples 01, MEI 04, demais 99)
+  class_trib text check (class_trib is null or class_trib ~ '^\d{2}$'),
   cnae_prep text not null check (cnae_prep ~ '^\d{7}$'),
   aliq_rat smallint check (aliq_rat in (1, 2, 3)),
   fap numeric(5, 4) check (fap between 0.5 and 2),
@@ -43,6 +43,13 @@ create table if not exists public.esoc_eventos (
   ocorrencias jsonb not null default '[]'::jsonb,
   -- Erro lido e liberado para reenviar
   resolvido boolean not null default false,
+  -- Recusado por falta (ou insuficiência) de procuração eletrônica da empresa para a ASAP no e-CAC
+  falta_procuracao boolean not null default false,
+  -- S-1299 transmitido depois do prazo (dia 15 do mês seguinte): controle da MAED da DCTFWeb
+  maed_valor numeric(12, 2),
+  maed_paga boolean not null default false,
+  maed_paga_em date,
+  maed_observacao text,
   enviado_em timestamptz not null default now(),
   processado_em timestamptz,
   enviado_por uuid default auth.uid() references auth.users (id) on delete set null
@@ -84,8 +91,8 @@ create policy "pessoal acessa esocial empresas" on public.esoc_empresas for all 
   using ((select public.portal_tem_acesso_slug('pessoal')))
   with check ((select public.portal_tem_acesso_slug('pessoal')));
 
--- Eventos: o histórico não é apagado nem reescrito pelo navegador (só o servidor envia e registra o retorno);
--- pelo portal dá para registrar um envio manual e liberar o reenvio de um erro
+-- Eventos: o histórico não é apagado pelo navegador (só o servidor envia e registra o retorno); pelo portal dá
+-- para registrar um envio manual, liberar o reenvio de um erro e controlar o pagamento da MAED
 drop policy if exists "pessoal lê esocial eventos" on public.esoc_eventos;
 create policy "pessoal lê esocial eventos" on public.esoc_eventos for select to authenticated
   using ((select public.portal_tem_acesso_slug('pessoal')));
@@ -101,7 +108,7 @@ drop policy if exists "pessoal lê esocial execucoes" on public.esoc_execucoes;
 create policy "pessoal lê esocial execucoes" on public.esoc_execucoes for select to authenticated
   using ((select public.portal_tem_acesso_slug('pessoal')));
 
--- O Departamento Pessoal escolhe as empresas na Base de Clientes (só leitura)
+-- O Departamento Pessoal escolhe as empresas na Base de Clientes e o envio lê os dados de lá (só leitura)
 drop policy if exists "pessoal lê clientes" on public.adm_clientes;
 create policy "pessoal lê clientes" on public.adm_clientes for select to authenticated
   using ((select public.portal_tem_acesso_slug('pessoal')));

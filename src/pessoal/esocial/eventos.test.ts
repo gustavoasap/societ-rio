@@ -8,12 +8,16 @@ import { SignedXml } from 'xml-crypto'
 import { DOMParser } from '@xmldom/xmldom'
 import { abrirPfx, assinarEvento } from './assinatura'
 import {
+  diasAtraso,
+  empresaEfetiva,
+  erroDeProcuracao,
   idEvento,
   mesesEntre,
   montarLote,
   montarS1000,
   montarS1005,
   montarS1299,
+  prazoS1299,
   proximoPasso,
   ultimaCompetenciaFechavel,
   validarEmpresa,
@@ -191,5 +195,45 @@ describe('validação do cadastro', () => {
   it('aponta os campos que faltam', () => {
     expect(validarEmpresa(empresa)).toEqual([])
     expect(validarEmpresa({ ...empresa, cnae_prep: '475', aliq_rat: 5 }).length).toBe(2)
+  })
+})
+
+describe('dados lidos da Base de Clientes', () => {
+  const cli = { cnpj: '12345678000195', razao_social: 'EMPRESA TESTE LTDA', data_abertura: '2026-03-18', regime_tributario: 'simples', procuracao: 'concluida' }
+  const cfg = { competencia_inicio: null, class_trib: null, cnae_prep: '4751201', aliq_rat: null, fap: null, ind_porte: false }
+  it('CNPJ, mês de abertura e classificação vêm da Base quando não informados', () => {
+    const { empresa, problemas } = empresaEfetiva(cfg, cli)
+    expect(problemas).toEqual([])
+    expect(empresa).toMatchObject({ cnpj: '12345678000195', competencia_inicio: '2026-03-01', class_trib: '01' })
+    expect(empresaEfetiva(cfg, { ...cli, regime_tributario: 'presumido' }).empresa.class_trib).toBe('99')
+  })
+  it('o que foi informado no eSocial prevalece sobre a Base', () => {
+    const { empresa } = empresaEfetiva({ ...cfg, competencia_inicio: '2026-05-01', class_trib: '03' }, cli)
+    expect(empresa).toMatchObject({ competencia_inicio: '2026-05-01', class_trib: '03' })
+  })
+  it('aponta o que falta na Base', () => {
+    expect(empresaEfetiva(cfg, { ...cli, cnpj: null }).problemas[0]).toContain('sem CNPJ')
+    expect(empresaEfetiva(cfg, { ...cli, data_abertura: null }).problemas[0]).toContain('abertura')
+    expect(empresaEfetiva(cfg, null).problemas[0]).toContain('não encontrada')
+  })
+})
+
+describe('falta de procuração', () => {
+  it('reconhece a recusa por procuração no retorno do eSocial', () => {
+    expect(erroDeProcuracao('Lote processado com erros', [{ codigo: '411', descricao: 'Assinante inválido.' }])).toBe(true)
+    expect(
+      erroDeProcuracao(null, [{ codigo: '999', descricao: 'Assinante não possui perfil de procuração eletrônica para enviar este tipo de evento ou assinante não consta como representante da empresa.' }]),
+    ).toBe(true)
+    expect(erroDeProcuracao('Lote processado com erros', [{ codigo: '1234', descricao: 'Data de início de validade inválida.' }])).toBe(false)
+  })
+})
+
+describe('atraso (MAED)', () => {
+  it('prazo é o dia 15 do mês seguinte; conta os dias de atraso', () => {
+    expect(prazoS1299('2026-03-01')).toBe('2026-04-15')
+    expect(prazoS1299('2026-12')).toBe('2027-01-15')
+    expect(diasAtraso('2026-11', '2026-12-15T18:00:00Z')).toBe(0)
+    expect(diasAtraso('2026-11', '2026-12-10')).toBe(0)
+    expect(diasAtraso('2026-03', '2026-12-01T10:00:00Z')).toBe(230)
   })
 })

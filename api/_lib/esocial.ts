@@ -14,14 +14,18 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { abrirPfx, assinarEvento, type Certificado } from '../../src/pessoal/esocial/assinatura.js'
 import {
   GRUPO,
+  MENSAGEM_PROCURACAO,
+  empresaEfetiva,
+  erroDeProcuracao,
   idEvento,
   montarLote,
   montarS1000,
   montarS1005,
   montarS1299,
   proximoPasso,
-  validarEmpresa,
   type Ambiente,
+  type ClienteBase,
+  type ConfigEsocial,
   type EmpresaEsocial,
   type EventoMontado,
   type EventoRegistrado,
@@ -217,11 +221,14 @@ export async function consultarLote(amb: Ambiente, protocolo: string) {
 // -----------------------------------------------------------------------------------------------
 // Orquestração por empresa
 
-interface LinhaEmpresa extends EmpresaEsocial {
+interface LinhaEmpresa extends ConfigEsocial {
   cliente_id: string
   ativo: boolean
   transmitir_dctfweb: boolean
+  cliente: ClienteBase | null
 }
+
+type EmpresaPronta = EmpresaEsocial & { cliente_id: string }
 
 interface LinhaEvento extends EventoRegistrado {
   id: string
@@ -243,6 +250,7 @@ async function atualizarPendentes(db: SupabaseClient, clienteId: string, amb: Am
   if (error) throw error
   const protocolos = [...new Set((data ?? []).map((e) => e.protocolo).filter(Boolean) as string[])]
   let aguardando = false
+  let faltaProcuracao = false
   for (const p of protocolos) {
     const r = await consultarLote(amb, p)
     if (r.cdResposta === 101) {
@@ -254,25 +262,30 @@ async function atualizarPendentes(db: SupabaseClient, clienteId: string, amb: Am
       const ret = r.eventos.find((x) => x.id === ev.id_evento)
       // 201 = sucesso; 202 = sucesso com advertência
       const ok = !!ret && (ret.cdResposta === 201 || ret.cdResposta === 202)
+      const desc = ret?.descResposta ?? r.descResposta
+      const ocorr = ret?.ocorrencias ?? r.ocorrencias
+      const procuracao = !ok && erroDeProcuracao(desc, ocorr)
+      if (procuracao) faltaProcuracao = true
       const { error: e2 } = await db
         .from('esoc_eventos')
         .update({
           status: ok ? 'processado' : 'erro',
           recibo: ret?.recibo ?? null,
           cd_resposta: ret?.cdResposta ?? r.cdResposta,
-          desc_resposta: ret?.descResposta ?? r.descResposta,
-          ocorrencias: ret?.ocorrencias ?? r.ocorrencias,
+          desc_resposta: desc,
+          ocorrencias: ocorr,
+          falta_procuracao: procuracao,
           processado_em: new Date().toISOString(),
         })
         .eq('id', ev.id)
       if (e2) throw e2
     }
   }
-  return aguardando
+  return { aguardando, faltaProcuracao }
 }
 
 /** Monta, assina, envia e registra um lote com os eventos dados. */
-async function enviar(db: SupabaseClient, emp: LinhaEmpresa, amb: Ambiente, eventos: EventoMontado[]) {
+async function enviar(db: SupabaseClient, emp: EmpresaPronta, amb: Ambiente, eventos: EventoMontado[]) {
   const cert = certificado()
   if (!cert.cnpj) throw new ErroHttp(503, 'Não achei o CNPJ no certificado da ASAP.')
   if (cert.validade.getTime() < Date.now()) throw new ErroHttp(503, 'O certificado da ASAP está vencido.')
@@ -281,6 +294,7 @@ async function enviar(db: SupabaseClient, emp: LinhaEmpresa, amb: Ambiente, even
   const r = await enviarLote(amb, lote)
   // 201 = lote recebido com sucesso (o processamento é assíncrono: consulte pelo protocolo)
   const recebido = r.cdResposta === 201 && !!r.protocolo
+  const procuracao = !recebido && erroDeProcuracao(r.descResposta, r.ocorrencias)
   const { error } = await db.from('esoc_eventos').insert(
     assinados.map((e) => ({
       cliente_id: emp.cliente_id,
@@ -294,41 +308,55 @@ async function enviar(db: SupabaseClient, emp: LinhaEmpresa, amb: Ambiente, even
       cd_resposta: r.cdResposta,
       desc_resposta: r.descResposta,
       ocorrencias: r.ocorrencias,
+      falta_procuracao: procuracao,
     })),
   )
   if (error) throw error
-  return { recebido, r }
+  return { recebido, procuracao, r }
 }
 
 /** Faz o próximo passo da empresa: consulta o que está em processamento ou envia o que falta. */
 export async function processarEmpresa(db: SupabaseClient, clienteId: string, hoje = new Date()): Promise<Resultado> {
   const amb = ambiente()
-  const { data: emp, error } = await db.from('esoc_empresas').select('*').eq('cliente_id', clienteId).maybeSingle<LinhaEmpresa>()
+  // Dados da empresa sempre lidos da Base de Clientes (CNPJ, abertura, regime) + configuração do eSocial
+  const { data: cfg, error } = await db
+    .from('esoc_empresas')
+    .select('*, cliente:adm_clientes(cnpj, razao_social, data_abertura, regime_tributario, procuracao)')
+    .eq('cliente_id', clienteId)
+    .maybeSingle<LinhaEmpresa>()
   if (error) throw error
-  if (!emp) throw new ErroHttp(404, 'Empresa não cadastrada no eSocial sem movimento.')
-  if (!emp.ativo) return { cliente_id: clienteId, acao: 'inativa', mensagem: 'Envio automático desligado para esta empresa.', ok: true }
-  const problemas = validarEmpresa(emp)
+  if (!cfg) throw new ErroHttp(404, 'Empresa não cadastrada no eSocial sem movimento.')
+  if (!cfg.ativo) return { cliente_id: clienteId, acao: 'inativa', mensagem: 'Envio automático desligado para esta empresa.', ok: true }
+  const { empresa, problemas } = empresaEfetiva(cfg, cfg.cliente)
   if (problemas.length) return { cliente_id: clienteId, acao: 'cadastro', mensagem: problemas.join(' '), ok: false }
+  const emp: EmpresaPronta = { ...empresa, cliente_id: clienteId }
 
-  if (await atualizarPendentes(db, clienteId, amb))
+  const pend = await atualizarPendentes(db, clienteId, amb)
+  if (pend.faltaProcuracao) return { cliente_id: clienteId, acao: 'procuracao', mensagem: MENSAGEM_PROCURACAO, ok: false }
+  if (pend.aguardando)
     return { cliente_id: clienteId, acao: 'aguardar', mensagem: 'Lote ainda em processamento no eSocial. Consulte de novo em instantes.', ok: true }
 
-  const { data: evs, error: e2 } = await db.from('esoc_eventos').select('id, id_evento, tipo, competencia, status, resolvido, protocolo, ambiente').eq('cliente_id', clienteId).eq('ambiente', amb)
+  const { data: evs, error: e2 } = await db.from('esoc_eventos').select('id, id_evento, tipo, competencia, status, resolvido, falta_procuracao, protocolo, ambiente').eq('cliente_id', clienteId).eq('ambiente', amb)
   if (e2) throw e2
-  const passo = proximoPasso(emp.competencia_inicio, (evs ?? []) as LinhaEvento[], hoje)
+  const passo = proximoPasso(emp.competencia_inicio, (evs ?? []) as (LinhaEvento & { falta_procuracao: boolean })[], hoje)
   if (passo.acao === 'em_dia') return { cliente_id: clienteId, acao: 'em_dia', mensagem: 'Tudo enviado até o último mês encerrado.', ok: true }
   if (passo.acao === 'aguardar') return { cliente_id: clienteId, acao: 'aguardar', mensagem: passo.motivo, ok: true }
-  if (passo.acao === 'corrigir') return { cliente_id: clienteId, acao: 'corrigir', mensagem: passo.motivo, ok: false }
+  if (passo.acao === 'corrigir') {
+    const procuracao = (evs ?? []).some((e) => e.status === 'erro' && !e.resolvido && e.falta_procuracao)
+    return { cliente_id: clienteId, acao: procuracao ? 'procuracao' : 'corrigir', mensagem: procuracao ? MENSAGEM_PROCURACAO : passo.motivo, ok: false }
+  }
 
   const agora = new Date()
   let eventos: EventoMontado[]
-  if (passo.tipo === 'S-1299') eventos = passo.competencias.map((c, i) => montarS1299(emp.cnpj, c, amb, idEvento(emp.cnpj, agora, i + 1), emp.transmitir_dctfweb))
+  if (passo.tipo === 'S-1299') eventos = passo.competencias.map((c, i) => montarS1299(emp.cnpj, c, amb, idEvento(emp.cnpj, agora, i + 1), cfg.transmitir_dctfweb))
   else if (passo.tipo === 'S-1000') eventos = [montarS1000(emp, amb, idEvento(emp.cnpj, agora, 1))]
   else eventos = [montarS1005(emp, amb, idEvento(emp.cnpj, agora, 1))]
 
-  const { recebido, r } = await enviar(db, emp, amb, eventos)
+  const { recebido, procuracao, r } = await enviar(db, emp, amb, eventos)
   const quais = passo.tipo === 'S-1299' ? `S-1299 de ${passo.competencias.map((c) => c.split('-').reverse().join('/')).join(', ')}` : passo.tipo
   return recebido
     ? { cliente_id: clienteId, acao: 'enviado', mensagem: `${quais} enviado (protocolo ${r.protocolo}). Aguardando processamento.`, ok: true }
-    : { cliente_id: clienteId, acao: 'erro', mensagem: `${quais} recusado: ${r.cdResposta} - ${r.descResposta}`, ok: false }
+    : procuracao
+      ? { cliente_id: clienteId, acao: 'procuracao', mensagem: MENSAGEM_PROCURACAO, ok: false }
+      : { cliente_id: clienteId, acao: 'erro', mensagem: `${quais} recusado: ${r.cdResposta} - ${r.descResposta}`, ok: false }
 }

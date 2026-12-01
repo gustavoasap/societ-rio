@@ -1,26 +1,36 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { AlertTriangle, CheckCircle2, Clock, FileCode, History, House, LogOut, Pencil, Plus, Play, RefreshCw, Send, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Clock, Download, FileCode, History, House, LogOut, Pencil, Play, Plus, RefreshCw, Send, ShieldCheck, TimerOff } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { Link } from '../../lib/rotas'
 import { comRetentativa } from '../../lib/retentar'
-import { formatarData, mascaraCnpj } from '../../lib/format'
+import { formatarData, formatarMoeda, lerNumeroBR, mascaraCnpj, moedaDigitada } from '../../lib/format'
 import { consultarCnpj } from '../../lib/cnpj'
 import { consultarSerpro } from '../../lib/cnpjSerpro'
+import { gerarXlsxAbas } from '../../lib/planilha'
 import { Badge, Field, Modal, Select } from '../../components/ui'
 import { BuscaCliente } from '../../components/BuscaCliente'
-import { CLASSIFICACOES, classTribPorRegime, mes, proximoPasso, validarEmpresa, type EventoRegistrado, type Passo, type TipoEvento } from './eventos'
+import {
+  CLASSIFICACOES,
+  MENSAGEM_PROCURACAO,
+  MULTA_MINIMA_SEM_MOVIMENTO,
+  classTribPorRegime,
+  diasAtraso,
+  empresaEfetiva,
+  mes,
+  prazoS1299,
+  proximoPasso,
+  type ClienteBase,
+  type ConfigEsocial,
+  type EventoRegistrado,
+  type Passo,
+  type TipoEvento,
+} from './eventos'
 
-type Empresa = {
+type Cliente = ClienteBase & { id: string; codigo: number; status: string }
+
+type Config = ConfigEsocial & {
   cliente_id: string
-  cnpj: string
-  razao_social: string
-  competencia_inicio: string
-  class_trib: string
-  cnae_prep: string
-  aliq_rat: number | null
-  fap: number | null
-  ind_porte: boolean
   transmitir_dctfweb: boolean
   ativo: boolean
   observacao: string | null
@@ -37,17 +47,22 @@ type Evento = EventoRegistrado & {
   cd_resposta: number | null
   desc_resposta: string | null
   ocorrencias: { codigo: string; descricao: string; tipo: string; localizacao: string }[]
+  falta_procuracao: boolean
+  maed_valor: number | null
+  maed_paga: boolean
+  maed_paga_em: string | null
+  maed_observacao: string | null
   enviado_em: string
   processado_em: string | null
 }
-
-type Cliente = { id: string; codigo: number; razao_social: string; cnpj: string | null; data_abertura: string | null; regime_tributario: string | null; status: string }
 
 type StatusServidor = { ambiente: 1 | 2; certificado: { cnpj: string | null; titular: string | null; validade: string } | null; problema: string | null; cron: boolean }
 
 type Resultado = { cliente_id: string; acao: string; mensagem: string; ok: boolean }
 
 const competenciaBR = (c: string | null) => (c ? `${c.slice(5, 7)}/${c.slice(0, 4)}` : '—')
+
+const ROTULO_PROCURACAO: Record<string, string> = { concluida: 'Concluída', pdf_enviado: 'PDF enviado', pendente: 'Pendente', na: 'Não se aplica' }
 
 async function chamarApi<T>(session: Session, caminho: string, corpo?: unknown): Promise<T> {
   const r = await fetch(caminho, {
@@ -60,10 +75,10 @@ async function chamarApi<T>(session: Session, caminho: string, corpo?: unknown):
   return d as T
 }
 
-function descreverPasso(p: Passo): { texto: string; cor: string } {
+function descreverPasso(p: Passo, procuracao: boolean): { texto: string; cor: string } {
   if (p.acao === 'em_dia') return { texto: 'Em dia', cor: 'ok' }
   if (p.acao === 'aguardar') return { texto: 'Em processamento', cor: 'pendente' }
-  if (p.acao === 'corrigir') return { texto: 'Recusado: ver ocorrência', cor: 'atrasado' }
+  if (p.acao === 'corrigir') return { texto: procuracao ? 'Falta de procuração' : 'Recusado: ver ocorrência', cor: 'atrasado' }
   if (p.tipo === 'S-1299') return { texto: `Falta S-1299 (${p.competencias.length} ${p.competencias.length > 1 ? 'meses' : 'mês'})`, cor: 'analise' }
   return { texto: `Falta ${p.tipo}`, cor: 'analise' }
 }
@@ -71,22 +86,48 @@ function descreverPasso(p: Passo): { texto: string; cor: string } {
 const COR_STATUS: Record<string, string> = { processado: 'ok', enviado: 'pendente', erro: 'atrasado' }
 const ROTULO_STATUS: Record<string, string> = { processado: 'Processado', enviado: 'Em processamento', erro: 'Recusado' }
 
+function baixar(nome: string, dados: Uint8Array | string, tipo: string) {
+  const url = URL.createObjectURL(new Blob([dados as BlobPart], { type: tipo }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = nome
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 // -----------------------------------------------------------------------------------------------
+// Cadastro: CNPJ, razão social, abertura, regime e procuração vêm da Base de Clientes
 
-type Rascunho = Omit<Empresa, 'aliq_rat' | 'fap'> & { aliq_rat: string; fap: string }
+type Rascunho = { cliente_id: string; competencia_inicio: string; class_trib: string; cnae_prep: string; aliq_rat: string; fap: string; ind_porte: boolean; transmitir_dctfweb: boolean; ativo: boolean; observacao: string }
 
-const paraRascunho = (e: Empresa): Rascunho => ({ ...e, aliq_rat: e.aliq_rat === null ? '' : String(e.aliq_rat), fap: e.fap === null ? '' : e.fap.toFixed(4).replace('.', ',') })
+const paraRascunho = (c: Config): Rascunho => ({
+  cliente_id: c.cliente_id,
+  competencia_inicio: c.competencia_inicio ? mes(c.competencia_inicio) : '',
+  class_trib: c.class_trib ?? '',
+  cnae_prep: c.cnae_prep,
+  aliq_rat: c.aliq_rat === null ? '' : String(c.aliq_rat),
+  fap: c.fap === null ? '' : c.fap.toFixed(4).replace('.', ','),
+  ind_porte: c.ind_porte,
+  transmitir_dctfweb: c.transmitir_dctfweb,
+  ativo: c.ativo,
+  observacao: c.observacao ?? '',
+})
 
-const paraEmpresa = (r: Rascunho): Empresa => ({
-  ...r,
+const paraConfig = (r: Rascunho): Config => ({
+  cliente_id: r.cliente_id,
+  competencia_inicio: r.competencia_inicio ? `${r.competencia_inicio}-01` : null,
+  class_trib: r.class_trib || null,
   cnae_prep: r.cnae_prep.replace(/\D/g, ''),
   aliq_rat: r.aliq_rat ? Number(r.aliq_rat) : null,
-  fap: r.fap.trim() ? Number(r.fap.replace(',', '.')) : null,
-  observacao: r.observacao?.trim() || null,
+  fap: r.aliq_rat && r.fap.trim() ? Number(r.fap.replace(',', '.')) : null,
+  ind_porte: r.ind_porte,
+  transmitir_dctfweb: r.transmitir_dctfweb,
+  ativo: r.ativo,
+  observacao: r.observacao.trim() || null,
 })
 
 function FormEmpresa({ inicial, clientes, jaCadastrados, onClose, onSalvo }: {
-  inicial: Empresa | null
+  inicial: Config | null
   clientes: Cliente[]
   jaCadastrados: Set<string>
   onClose: () => void
@@ -97,38 +138,25 @@ function FormEmpresa({ inicial, clientes, jaCadastrados, onClose, onSalvo }: {
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
   const opcoes = useMemo(() => clientes.filter((c) => c.cnpj && c.status !== 'encerrado' && !jaCadastrados.has(c.id)), [clientes, jaCadastrados])
+  const cli = clientes.find((c) => c.id === r?.cliente_id) ?? null
 
   async function escolher(id: string) {
     const c = clientes.find((x) => x.id === id)
     if (!c?.cnpj) return
-    const base: Rascunho = {
-      cliente_id: c.id,
-      cnpj: c.cnpj,
-      razao_social: c.razao_social,
-      competencia_inicio: c.data_abertura ? `${mes(c.data_abertura)}-01` : '',
-      class_trib: classTribPorRegime(c.regime_tributario),
-      cnae_prep: '',
-      aliq_rat: '',
-      fap: '1,0000',
-      ind_porte: false,
-      transmitir_dctfweb: true,
-      ativo: true,
-      observacao: null,
-    }
-    setR(base)
+    setR({ cliente_id: c.id, competencia_inicio: '', class_trib: '', cnae_prep: '', aliq_rat: '', fap: '1,0000', ind_porte: false, transmitir_dctfweb: true, ativo: true, observacao: '' })
     setErro(null)
-    // Abertura e CNAE principal pela Receita
+    // CNAE principal (e a abertura, se faltar na Base) pela Receita
     setBuscando(true)
     try {
       const d = await consultarCnpj(c.cnpj, undefined, { serpro: consultarSerpro })
       const cnae = (d.atividadePrincipal ?? '').split(' - ')[0].replace(/\D/g, '').slice(0, 7)
       setR((atual) =>
         atual && atual.cliente_id === c.id
-          ? { ...atual, cnae_prep: cnae || atual.cnae_prep, competencia_inicio: atual.competencia_inicio || (d.abertura ? `${mes(d.abertura)}-01` : '') }
+          ? { ...atual, cnae_prep: cnae || atual.cnae_prep, competencia_inicio: atual.competencia_inicio || (!c.data_abertura && d.abertura ? mes(d.abertura) : '') }
           : atual,
       )
     } catch {
-      setErro('Não consegui consultar a Receita agora: preencha o CNAE e o mês de abertura à mão.')
+      setErro('Não consegui consultar a Receita agora: preencha o CNAE à mão.')
     } finally {
       setBuscando(false)
     }
@@ -136,22 +164,23 @@ function FormEmpresa({ inicial, clientes, jaCadastrados, onClose, onSalvo }: {
 
   async function salvar() {
     if (!r) return
-    const emp = paraEmpresa(r)
-    const problemas = validarEmpresa(emp)
+    const cfg = paraConfig(r)
+    const { problemas } = empresaEfetiva(cfg, cli)
     if (problemas.length) return setErro(problemas.join(' '))
     setSalvando(true)
-    const { error } = await supabase.from('esoc_empresas').upsert(emp)
+    const { error } = await supabase.from('esoc_empresas').upsert(cfg)
     setSalvando(false)
     if (error) return setErro(error.message)
     onSalvo()
   }
 
   const set = (p: Partial<Rascunho>) => r && setR({ ...r, ...p })
+  const sugerida = classTribPorRegime(cli?.regime_tributario)
 
   return (
     <Modal
       title={inicial ? 'Editar empresa' : 'Adicionar empresa sem movimento'}
-      subtitulo={r ? `${r.razao_social} · ${mascaraCnpj(r.cnpj)}` : 'Escolha a empresa na Base de Clientes'}
+      subtitulo={cli ? `${cli.razao_social} · ${mascaraCnpj(cli.cnpj ?? '')}` : 'Escolha a empresa na Base de Clientes'}
       onClose={onClose}
       largura="max-w-3xl"
       footer={
@@ -166,41 +195,61 @@ function FormEmpresa({ inicial, clientes, jaCadastrados, onClose, onSalvo }: {
           <BuscaCliente itens={opcoes} value={r?.cliente_id ?? ''} onChange={escolher} />
         </Field>
       )}
-      {r && (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Mês de início no eSocial (abertura)">
-            <input className="input" type="month" value={mes(r.competencia_inicio)} onChange={(e) => set({ competencia_inicio: e.target.value ? `${e.target.value}-01` : '' })} />
-          </Field>
-          <Field label={buscando ? 'CNAE preponderante (consultando a Receita...)' : 'CNAE preponderante (7 dígitos)'}>
-            <input className="input tabular-nums" value={r.cnae_prep} onChange={(e) => set({ cnae_prep: e.target.value })} placeholder="Ex.: 4751201" />
-          </Field>
-          <Field label="Classificação tributária (Tabela 08)" className="sm:col-span-2">
-            <Select value={r.class_trib} onChange={(v) => set({ class_trib: v })} opcoes={CLASSIFICACOES} />
-          </Field>
-          <Field label="RAT (Anexo V do Decreto 3.048/1999)">
-            <Select value={r.aliq_rat} onChange={(v) => set({ aliq_rat: v })} vazio="Não informar" opcoes={[{ value: '1', label: '1% - risco leve' }, { value: '2', label: '2% - risco médio' }, { value: '3', label: '3% - risco grave' }]} />
-          </Field>
-          <Field label="FAP (só vai junto com o RAT)">
-            <input className="input tabular-nums" value={r.fap} onChange={(e) => set({ fap: e.target.value })} placeholder="1,0000" disabled={!r.aliq_rat} />
-          </Field>
-          {r.class_trib === '99' && (
+      {r && cli && (
+        <>
+          <div className="grid gap-2 rounded-2xl bg-white p-4 text-sm ring-1 ring-slate-200/70 sm:grid-cols-4">
+            <div><div className="text-xs text-slate-500">CNPJ (Base)</div><div className="font-semibold tabular-nums">{mascaraCnpj(cli.cnpj ?? '')}</div></div>
+            <div><div className="text-xs text-slate-500">Abertura (Base)</div><div className="font-semibold">{cli.data_abertura ? formatarData(cli.data_abertura) : 'não informada'}</div></div>
+            <div><div className="text-xs text-slate-500">Regime (Base)</div><div className="font-semibold capitalize">{cli.regime_tributario ?? 'não informado'}</div></div>
+            <div>
+              <div className="text-xs text-slate-500">Procuração (Base)</div>
+              <div className={`font-semibold ${cli.procuracao === 'concluida' ? 'text-emerald-700' : 'text-rose-700'}`}>{ROTULO_PROCURACAO[cli.procuracao ?? 'pendente'] ?? cli.procuracao}</div>
+            </div>
+            <p className="text-xs text-slate-500 sm:col-span-4">Esses dados são lidos da Base de Clientes a cada envio: se mudar lá, o eSocial usa o valor novo.</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Mês de início no eSocial">
+              <input className="input" type="month" value={r.competencia_inicio} onChange={(e) => set({ competencia_inicio: e.target.value })} />
+              <span className="mt-1 block text-xs text-slate-500">
+                {r.competencia_inicio ? 'Informado aqui (prevalece sobre a Base).' : cli.data_abertura ? `Vazio: usa a abertura da Base (${competenciaBR(cli.data_abertura)}).` : 'Sem abertura na Base: informe o mês.'}
+              </span>
+            </Field>
+            <Field label={buscando ? 'CNAE preponderante (consultando a Receita...)' : 'CNAE preponderante (7 dígitos)'}>
+              <input className="input tabular-nums" value={r.cnae_prep} onChange={(e) => set({ cnae_prep: e.target.value })} placeholder="Ex.: 4751201" />
+            </Field>
+            <Field label="Classificação tributária (Tabela 08)" className="sm:col-span-2">
+              <Select
+                value={r.class_trib}
+                onChange={(v) => set({ class_trib: v })}
+                vazio={`Pela Base (regime): ${CLASSIFICACOES.find((c) => c.value === sugerida)?.label ?? sugerida}`}
+                opcoes={CLASSIFICACOES}
+              />
+            </Field>
+            <Field label="RAT (Anexo V do Decreto 3.048/1999)">
+              <Select value={r.aliq_rat} onChange={(v) => set({ aliq_rat: v })} vazio="Não informar" opcoes={[{ value: '1', label: '1% - risco leve' }, { value: '2', label: '2% - risco médio' }, { value: '3', label: '3% - risco grave' }]} />
+            </Field>
+            <Field label="FAP (só vai junto com o RAT)">
+              <input className="input tabular-nums" value={r.fap} onChange={(e) => set({ fap: e.target.value })} placeholder="1,0000" disabled={!r.aliq_rat} />
+            </Field>
+            {(r.class_trib || sugerida) === '99' && (
+              <label className="flex items-center gap-2 text-sm text-slate-700 sm:col-span-2">
+                <input type="checkbox" checked={r.ind_porte} onChange={(e) => set({ ind_porte: e.target.checked })} /> ME ou EPP fora do Simples (indPorte)
+              </label>
+            )}
             <label className="flex items-center gap-2 text-sm text-slate-700 sm:col-span-2">
-              <input type="checkbox" checked={r.ind_porte} onChange={(e) => set({ ind_porte: e.target.checked })} /> ME ou EPP fora do Simples (indPorte)
+              <input type="checkbox" checked={r.transmitir_dctfweb} onChange={(e) => set({ transmitir_dctfweb: e.target.checked })} /> Transmitir a DCTFWeb junto com o S-1299 (transDCTFWeb)
             </label>
-          )}
-          <label className="flex items-center gap-2 text-sm text-slate-700 sm:col-span-2">
-            <input type="checkbox" checked={r.transmitir_dctfweb} onChange={(e) => set({ transmitir_dctfweb: e.target.checked })} /> Transmitir a DCTFWeb junto com o S-1299 (transDCTFWeb)
-          </label>
-          <label className="flex items-center gap-2 text-sm text-slate-700 sm:col-span-2">
-            <input type="checkbox" checked={r.ativo} onChange={(e) => set({ ativo: e.target.checked })} /> Envio ativo (entra no "Processar todas" e no envio automático mensal)
-          </label>
-          <Field label="Observação" className="sm:col-span-2">
-            <input className="input" value={r.observacao ?? ''} onChange={(e) => set({ observacao: e.target.value })} />
-          </Field>
-        </div>
+            <label className="flex items-center gap-2 text-sm text-slate-700 sm:col-span-2">
+              <input type="checkbox" checked={r.ativo} onChange={(e) => set({ ativo: e.target.checked })} /> Envio ativo (entra no "Processar todas" e no envio automático mensal)
+            </label>
+            <Field label="Observação" className="sm:col-span-2">
+              <input className="input" value={r.observacao} onChange={(e) => set({ observacao: e.target.value })} />
+            </Field>
+          </div>
+        </>
       )}
       <p className="text-xs text-slate-500">
-        A empresa precisa ter dado procuração eletrônica à ASAP no e-CAC para o eSocial (e a DCTFWeb). Os eventos são assinados e transmitidos com o certificado da ASAP.
+        Os eventos são assinados e transmitidos com o certificado da ASAP. A empresa precisa ter dado procuração eletrônica à ASAP no e-CAC com os perfis do eSocial e da DCTFWeb; sem ela o eSocial recusa e o portal mostra "Falta de procuração".
       </p>
       {erro && <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{erro}</div>}
     </Modal>
@@ -209,9 +258,10 @@ function FormEmpresa({ inicial, clientes, jaCadastrados, onClose, onSalvo }: {
 
 // -----------------------------------------------------------------------------------------------
 
-function Historico({ empresa, eventos, ambiente, onClose, onAlterado }: { empresa: Empresa; eventos: Evento[]; ambiente: number; onClose: () => void; onAlterado: () => void }) {
+function Historico({ cfg, cli, eventos, ambiente, onClose, onAlterado }: { cfg: Config; cli: Cliente | null; eventos: Evento[]; ambiente: number; onClose: () => void; onAlterado: () => void }) {
   const [erro, setErro] = useState<string | null>(null)
   const [manual, setManual] = useState<{ tipo: TipoEvento; recibo: string } | null>(null)
+  const inicio = empresaEfetiva(cfg, cli).empresa.competencia_inicio || null
 
   async function liberar(ev: Evento) {
     const { error } = await supabase.from('esoc_eventos').update({ resolvido: true }).eq('id', ev.id)
@@ -222,9 +272,9 @@ function Historico({ empresa, eventos, ambiente, onClose, onAlterado }: { empres
   async function registrarManual() {
     if (!manual) return
     const { error } = await supabase.from('esoc_eventos').insert({
-      cliente_id: empresa.cliente_id,
+      cliente_id: cfg.cliente_id,
       tipo: manual.tipo,
-      competencia: empresa.competencia_inicio,
+      competencia: inicio,
       ambiente,
       status: 'processado',
       origem: 'manual',
@@ -240,19 +290,17 @@ function Historico({ empresa, eventos, ambiente, onClose, onAlterado }: { empres
   async function verXml(ev: Evento) {
     const { data, error } = await supabase.from('esoc_eventos').select('xml').eq('id', ev.id).single()
     if (error || !data?.xml) return setErro(error?.message ?? 'Evento sem XML.')
-    const url = URL.createObjectURL(new Blob([data.xml], { type: 'application/xml' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${ev.tipo}_${empresa.cnpj}_${ev.competencia?.slice(0, 7) ?? ''}_${ev.id_evento ?? ev.id}.xml`
-    a.click()
-    URL.revokeObjectURL(url)
+    baixar(`${ev.tipo}_${cli?.cnpj ?? ''}_${ev.competencia?.slice(0, 7) ?? ''}_${ev.id_evento ?? ev.id}.xml`, data.xml, 'application/xml')
   }
 
   const processado = (t: TipoEvento) => eventos.some((e) => e.tipo === t && e.status === 'processado')
 
   return (
-    <Modal title="Histórico no eSocial" subtitulo={`${empresa.razao_social} · ${mascaraCnpj(empresa.cnpj)}`} onClose={onClose} largura="max-w-5xl">
+    <Modal title="Histórico no eSocial" subtitulo={`${cli?.razao_social ?? ''} · ${mascaraCnpj(cli?.cnpj ?? '')}`} onClose={onClose} largura="max-w-5xl">
       {erro && <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{erro}</div>}
+      {eventos.some((e) => e.status === 'erro' && !e.resolvido && e.falta_procuracao) && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">{MENSAGEM_PROCURACAO}</div>
+      )}
       {(!processado('S-1000') || !processado('S-1005')) && (
         <div className="space-y-2 rounded-2xl bg-white p-4 ring-1 ring-slate-200/70">
           <p className="text-sm text-slate-600">
@@ -294,7 +342,9 @@ function Historico({ empresa, eventos, ambiente, onClose, onAlterado }: { empres
               <tr key={ev.id} className="align-top">
                 <td className="px-3 py-2 font-semibold whitespace-nowrap">{ev.tipo}{ev.origem === 'manual' && <span className="ml-1 text-xs font-normal text-slate-400">(manual)</span>}</td>
                 <td className="px-3 py-2 tabular-nums">{competenciaBR(ev.competencia)}</td>
-                <td className="px-3 py-2"><Badge cor={COR_STATUS[ev.status]}>{ROTULO_STATUS[ev.status]}{ev.status === 'erro' && ev.resolvido ? ' (liberado)' : ''}</Badge></td>
+                <td className="px-3 py-2">
+                  <Badge cor={COR_STATUS[ev.status]}>{ev.falta_procuracao ? 'Falta de procuração' : ROTULO_STATUS[ev.status]}{ev.status === 'erro' && ev.resolvido ? ' (liberado)' : ''}</Badge>
+                </td>
                 <td className="px-3 py-2 whitespace-nowrap">{formatarData(ev.enviado_em)}</td>
                 <td className="px-3 py-2 text-xs break-all text-slate-600">{ev.recibo ? `Recibo ${ev.recibo}` : ev.protocolo ?? '—'}</td>
                 <td className="px-3 py-2 text-xs text-slate-600">
@@ -322,33 +372,169 @@ function Historico({ empresa, eventos, ambiente, onClose, onAlterado }: { empres
 }
 
 // -----------------------------------------------------------------------------------------------
+// Enviados em atraso: S-1299 (e a DCTFWeb) transmitidos depois do dia 15 do mês seguinte → MAED
+
+type Atraso = { ev: Evento; cli: Cliente | null; prazo: string; dias: number }
+
+function LinhaAtraso({ a, onAlterado }: { a: Atraso; onAlterado: () => void }) {
+  const [valor, setValor] = useState(a.ev.maed_valor === null ? '' : moedaDigitada(String(a.ev.maed_valor).replace('.', ',')))
+  const [erro, setErro] = useState<string | null>(null)
+
+  async function gravar(campos: Partial<Evento>) {
+    const { error } = await supabase.from('esoc_eventos').update(campos).eq('id', a.ev.id)
+    if (error) setErro(error.message)
+    else onAlterado()
+  }
+
+  return (
+    <tr className={a.ev.maed_paga ? 'opacity-60' : ''}>
+      <td className="px-3 py-2">
+        <div className="font-semibold text-slate-800">{a.cli?.razao_social ?? '—'}</div>
+        <div className="text-xs text-slate-500 tabular-nums">{mascaraCnpj(a.cli?.cnpj ?? '')}</div>
+        {erro && <div className="text-xs text-rose-700">{erro}</div>}
+      </td>
+      <td className="px-3 py-2 tabular-nums">{competenciaBR(a.ev.competencia)}</td>
+      <td className="px-3 py-2 tabular-nums">{formatarData(a.prazo)}</td>
+      <td className="px-3 py-2 tabular-nums">{formatarData(a.ev.enviado_em)}</td>
+      <td className="px-3 py-2 text-right tabular-nums">{a.dias}</td>
+      <td className="px-3 py-2 text-xs break-all text-slate-600">{a.ev.recibo ?? '—'}</td>
+      <td className="px-3 py-2 text-right tabular-nums">{formatarMoeda(MULTA_MINIMA_SEM_MOVIMENTO)}</td>
+      <td className="px-3 py-2">
+        <input
+          className="input w-28 tabular-nums"
+          inputMode="decimal"
+          value={valor}
+          placeholder="R$ 0,00"
+          onChange={(e) => setValor(e.target.value)}
+          onBlur={() => {
+            const v = lerNumeroBR(valor)
+            setValor(v === null ? '' : moedaDigitada(valor))
+            if (v !== a.ev.maed_valor) gravar({ maed_valor: v })
+          }}
+        />
+      </td>
+      <td className="px-3 py-2 whitespace-nowrap">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={a.ev.maed_paga} onChange={(e) => gravar({ maed_paga: e.target.checked, maed_paga_em: e.target.checked ? new Date().toISOString().slice(0, 10) : null })} />
+          {a.ev.maed_paga ? (
+            <input className="input w-36" type="date" value={a.ev.maed_paga_em ?? ''} onChange={(e) => gravar({ maed_paga_em: e.target.value || null })} />
+          ) : (
+            <span className="text-xs text-slate-500">A pagar</span>
+          )}
+        </label>
+      </td>
+    </tr>
+  )
+}
+
+function ListaAtrasos({ atrasos, onAlterado }: { atrasos: Atraso[]; onAlterado: () => void }) {
+  const [soAPagar, setSoAPagar] = useState(true)
+  const lista = atrasos.filter((a) => !soAPagar || !a.ev.maed_paga)
+  const aPagar = atrasos.filter((a) => !a.ev.maed_paga)
+  const totalAPagar = aPagar.reduce((s, a) => s + (a.ev.maed_valor ?? MULTA_MINIMA_SEM_MOVIMENTO), 0)
+
+  function exportar() {
+    const arq = gerarXlsxAbas([
+      {
+        aba: 'Enviados em atraso',
+        colunas: [
+          { titulo: 'Empresa', largura: 40 },
+          { titulo: 'CNPJ', largura: 20 },
+          { titulo: 'Competência', largura: 12 },
+          { titulo: 'Prazo', tipo: 'data', largura: 12 },
+          { titulo: 'Transmitida em', tipo: 'data', largura: 14 },
+          { titulo: 'Dias de atraso', tipo: 'numero', largura: 13 },
+          { titulo: 'Recibo', largura: 26 },
+          { titulo: 'Multa mínima estimada', tipo: 'moeda', largura: 18 },
+          { titulo: 'Valor da MAED', tipo: 'moeda', largura: 15 },
+          { titulo: 'Situação', largura: 12 },
+          { titulo: 'Paga em', tipo: 'data', largura: 12 },
+        ],
+        linhas: lista.map((a) => [
+          a.cli?.razao_social ?? '',
+          mascaraCnpj(a.cli?.cnpj ?? ''),
+          competenciaBR(a.ev.competencia),
+          a.prazo,
+          a.ev.enviado_em.slice(0, 10),
+          a.dias,
+          a.ev.recibo ?? '',
+          MULTA_MINIMA_SEM_MOVIMENTO,
+          a.ev.maed_valor,
+          a.ev.maed_paga ? 'Paga' : 'A pagar',
+          a.ev.maed_paga_em,
+        ]),
+      },
+    ])
+    baixar(`esocial-enviados-em-atraso-${new Date().toISOString().slice(0, 10)}.xlsx`, arq, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-3 text-sm shadow-sm ring-1 ring-slate-200/70">
+        <span><b>{atrasos.length}</b> competência(s) transmitida(s) em atraso · <b>{aPagar.length}</b> MAED a pagar · estimado <b>{formatarMoeda(totalAPagar)}</b></span>
+        <label className="ml-auto flex items-center gap-2"><input type="checkbox" checked={soAPagar} onChange={(e) => setSoAPagar(e.target.checked)} /> Só as não pagas</label>
+        <button className="btn-secondary btn-sm" onClick={exportar} disabled={!lista.length}><Download className="h-4 w-4" />Excel</button>
+      </div>
+      <div className="overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-500">
+            <tr>
+              <th className="px-3 py-2">Empresa</th>
+              <th className="px-3 py-2">Competência</th>
+              <th className="px-3 py-2">Prazo</th>
+              <th className="px-3 py-2">Transmitida em</th>
+              <th className="px-3 py-2 text-right">Dias de atraso</th>
+              <th className="px-3 py-2">Recibo</th>
+              <th className="px-3 py-2 text-right">Multa mínima</th>
+              <th className="px-3 py-2">Valor da MAED</th>
+              <th className="px-3 py-2">Pagamento</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {lista.map((a) => <LinhaAtraso key={a.ev.id} a={a} onAlterado={onAlterado} />)}
+            {!lista.length && <tr><td colSpan={9} className="px-3 py-8 text-center text-slate-400">Nenhuma competência transmitida em atraso{soAPagar ? ' com MAED a pagar' : ''}.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-slate-500">
+        Prazo: dia 15 do mês seguinte à competência (MOS S-1.3; IN RFB 2.005/2021) — confira quando o dia 15 cair em fim de semana ou feriado. A MAED (multa por atraso na entrega da DCTFWeb) é emitida pela Receita na própria DCTFWeb (Consultar declarações → MAED) com o DARF; multa mínima de R$ 200,00 para declaração sem movimento (Lei 10.426/2002, art. 7º, § 3º, I). Informe o valor da MAED emitida e marque quando pagar.
+      </p>
+    </div>
+  )
+}
+
+// -----------------------------------------------------------------------------------------------
 
 export function EsocialSemMovimento({ session }: { session: Session }) {
-  const [empresas, setEmpresas] = useState<Empresa[]>([])
+  const [configs, setConfigs] = useState<Config[]>([])
   const [eventos, setEventos] = useState<Evento[]>([])
   const [clientes, setClientes] = useState<Cliente[]>([])
   const [servidor, setServidor] = useState<StatusServidor | null>(null)
   const [erroServidor, setErroServidor] = useState<string | null>(null)
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState<string | null>(null)
-  const [editando, setEditando] = useState<Empresa | 'nova' | null>(null)
+  const [editando, setEditando] = useState<Config | 'nova' | null>(null)
   const [historico, setHistorico] = useState<string | null>(null)
   const [processando, setProcessando] = useState<Set<string>>(new Set())
   const [mensagens, setMensagens] = useState<Record<string, Resultado>>({})
   const [busca, setBusca] = useState('')
+  const [aba, setAba] = useState<'empresas' | 'atrasos'>('empresas')
 
   const ambiente = servidor?.ambiente ?? 2
 
   const carregar = useCallback(async () => {
     const [e, ev, c] = await comRetentativa(() =>
       Promise.all([
-        supabase.from('esoc_empresas').select('*').order('razao_social'),
-        supabase.from('esoc_eventos').select('id, cliente_id, tipo, competencia, ambiente, status, origem, resolvido, id_evento, protocolo, recibo, cd_resposta, desc_resposta, ocorrencias, enviado_em, processado_em').order('enviado_em', { ascending: false }),
-        supabase.from('adm_clientes').select('id, codigo, razao_social, cnpj, data_abertura, regime_tributario, status').order('razao_social'),
+        supabase.from('esoc_empresas').select('*'),
+        supabase
+          .from('esoc_eventos')
+          .select('id, cliente_id, tipo, competencia, ambiente, status, origem, resolvido, falta_procuracao, id_evento, protocolo, recibo, cd_resposta, desc_resposta, ocorrencias, maed_valor, maed_paga, maed_paga_em, maed_observacao, enviado_em, processado_em')
+          .order('enviado_em', { ascending: false }),
+        supabase.from('adm_clientes').select('id, codigo, razao_social, cnpj, data_abertura, regime_tributario, procuracao, status').order('razao_social'),
       ]),
     )
     setErro(e.error?.message ?? ev.error?.message ?? c.error?.message ?? null)
-    setEmpresas((e.data as Empresa[]) ?? [])
+    setConfigs((e.data as Config[]) ?? [])
     setEventos((ev.data as Evento[]) ?? [])
     setClientes((c.data as Cliente[]) ?? [])
     setCarregando(false)
@@ -359,6 +545,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
     chamarApi<StatusServidor>(session, '/api/esocial-status').then(setServidor, (e) => setErroServidor(e.message))
   }, [carregar, session])
 
+  const clientePorId = useMemo(() => new Map(clientes.map((c) => [c.id, c])), [clientes])
   const eventosDoAmbiente = useMemo(() => eventos.filter((e) => e.ambiente === ambiente), [eventos, ambiente])
   const porEmpresa = useMemo(() => {
     const m = new Map<string, Evento[]>()
@@ -366,29 +553,43 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
     return m
   }, [eventosDoAmbiente])
 
-  const linhas = useMemo(
+  const linhas = useMemo(() => {
+    const termo = busca.trim().toLowerCase()
+    return configs
+      .map((cfg) => {
+        const cli = clientePorId.get(cfg.cliente_id) ?? null
+        const { empresa, problemas } = empresaEfetiva(cfg, cli)
+        const evs = porEmpresa.get(cfg.cliente_id) ?? []
+        const passo = problemas.length ? null : proximoPasso(empresa.competencia_inicio, evs)
+        const procuracaoRecusada = evs.some((x) => x.status === 'erro' && !x.resolvido && x.falta_procuracao)
+        const ultimo1299 = evs.filter((x) => x.tipo === 'S-1299' && x.status === 'processado' && x.competencia).map((x) => x.competencia!).sort().at(-1) ?? null
+        const st = (t: TipoEvento) => (evs.find((x) => x.tipo === t && x.status === 'processado') ? 'processado' : evs.find((x) => x.tipo === t)?.status ?? null)
+        return { cfg, cli, empresa, problemas, passo, procuracaoRecusada, ultimo1299, s1000: st('S-1000'), s1005: st('S-1005') }
+      })
+      .filter((l) => !termo || (l.cli?.razao_social ?? '').toLowerCase().includes(termo) || (l.cli?.cnpj ?? '').includes(termo.replace(/[./-]/g, '')))
+      .sort((a, b) => (a.cli?.razao_social ?? '').localeCompare(b.cli?.razao_social ?? ''))
+  }, [configs, clientePorId, porEmpresa, busca])
+
+  const atrasos = useMemo<Atraso[]>(
     () =>
-      empresas
-        .filter((e) => !busca.trim() || `${e.razao_social} ${e.cnpj}`.toLowerCase().includes(busca.trim().toLowerCase().replace(/[./-]/g, '')) || e.razao_social.toLowerCase().includes(busca.trim().toLowerCase()))
-        .map((e) => {
-          const evs = porEmpresa.get(e.cliente_id) ?? []
-          const passo = proximoPasso(e.competencia_inicio, evs)
-          const ultimo1299 = evs.filter((x) => x.tipo === 'S-1299' && x.status === 'processado' && x.competencia).map((x) => x.competencia!).sort().at(-1) ?? null
-          const st = (t: TipoEvento) => (evs.find((x) => x.tipo === t && x.status === 'processado') ? 'processado' : evs.find((x) => x.tipo === t)?.status ?? null)
-          return { e, evs, passo, ultimo1299, s1000: st('S-1000'), s1005: st('S-1005') }
-        }),
-    [empresas, porEmpresa, busca],
+      eventosDoAmbiente
+        .filter((ev) => ev.tipo === 'S-1299' && ev.status === 'processado' && ev.origem === 'api' && ev.competencia)
+        .map((ev) => ({ ev, cli: clientePorId.get(ev.cliente_id) ?? null, prazo: prazoS1299(ev.competencia!), dias: diasAtraso(ev.competencia!, ev.enviado_em) }))
+        .filter((a) => a.dias > 0)
+        .sort((a, b) => (a.cli?.razao_social ?? '').localeCompare(b.cli?.razao_social ?? '') || a.ev.competencia!.localeCompare(b.ev.competencia!)),
+    [eventosDoAmbiente, clientePorId],
   )
 
   const resumo = useMemo(() => {
-    const ativas = linhas.filter((l) => l.e.ativo)
+    const ativas = linhas.filter((l) => l.cfg.ativo)
     return {
       ativas: ativas.length,
-      emDia: ativas.filter((l) => l.passo.acao === 'em_dia').length,
-      pendentes: ativas.filter((l) => l.passo.acao === 'enviar' || l.passo.acao === 'aguardar').length,
-      erros: ativas.filter((l) => l.passo.acao === 'corrigir').length,
+      emDia: ativas.filter((l) => l.passo?.acao === 'em_dia').length,
+      pendentes: ativas.filter((l) => l.passo?.acao === 'enviar' || l.passo?.acao === 'aguardar').length,
+      erros: ativas.filter((l) => !l.passo || l.passo.acao === 'corrigir').length,
+      maedAPagar: atrasos.filter((a) => !a.ev.maed_paga).length,
     }
-  }, [linhas])
+  }, [linhas, atrasos])
 
   /** Processa a empresa e continua sozinho enquanto o lote estiver em processamento ou houver próximo passo. */
   async function processar(clienteId: string) {
@@ -430,7 +631,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
     }
   }
 
-  const empHistorico = empresas.find((e) => e.cliente_id === historico)
+  const cfgHistorico = configs.find((c) => c.cliente_id === historico)
   const podeEnviar = !!servidor?.certificado && !servidor.problema
 
   return (
@@ -459,7 +660,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
           </p>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">eSocial sem movimento</h1>
           <p className="mt-1 text-sm text-white/60">
-            S-1000 e S-1005 a partir do mês de abertura e, depois, o S-1299 de cada mês com a transmissão da DCTFWeb. Só para empresas sem movimento.
+            S-1000 e S-1005 a partir do mês de abertura e o S-1299 de todos os meses, com a transmissão da DCTFWeb, assinados com o certificado da ASAP. Dados lidos da Base de Clientes.
           </p>
         </div>
       </div>
@@ -470,19 +671,20 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
           <span className="font-bold">{ambiente === 1 ? 'PRODUÇÃO (envios com valor legal)' : 'Produção restrita (testes, sem valor legal)'}</span>
           {servidor?.certificado && (
             <span>
-              · Certificado: {servidor.certificado.titular ?? mascaraCnpj(servidor.certificado.cnpj ?? '')} · válido até {formatarData(servidor.certificado.validade)}
+              · Certificado da ASAP: {servidor.certificado.titular ?? mascaraCnpj(servidor.certificado.cnpj ?? '')} · válido até {formatarData(servidor.certificado.validade)}
             </span>
           )}
           {servidor && <span>· Envio automático diário: {servidor.cron ? 'ligado' : 'desligado'}</span>}
           {(servidor?.problema || erroServidor) && <span className="font-semibold text-rose-700">· {servidor?.problema ?? erroServidor}</span>}
         </div>
 
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
           {[
             { n: resumo.ativas, t: 'Empresas ativas', I: Send, c: 'from-violet-500 to-indigo-600' },
             { n: resumo.emDia, t: 'Em dia', I: CheckCircle2, c: 'from-emerald-400 to-teal-600' },
             { n: resumo.pendentes, t: 'Com envio pendente', I: Clock, c: 'from-sky-400 to-blue-600' },
-            { n: resumo.erros, t: 'Recusadas (ver ocorrência)', I: AlertTriangle, c: 'from-rose-400 to-red-600' },
+            { n: resumo.erros, t: 'Recusadas / cadastro incompleto', I: AlertTriangle, c: 'from-rose-400 to-red-600' },
+            { n: resumo.maedAPagar, t: 'MAED a pagar (atrasos)', I: TimerOff, c: 'from-amber-400 to-orange-600' },
           ].map(({ n, t, I, c }) => (
             <div key={t} className="rounded-2xl bg-white p-5 shadow-lg shadow-asap-900/5 ring-1 ring-slate-200/70">
               <span className={`flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br ${c} text-white shadow-lg`}>
@@ -496,70 +698,96 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
 
         {erro && <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">{erro}</div>}
 
-        <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200/70">
-          <input className="input min-w-60 flex-1" placeholder="Buscar empresa ou CNPJ" value={busca} onChange={(e) => setBusca(e.target.value)} />
-          <button className="btn-secondary" onClick={carregar} title="Atualizar"><RefreshCw className="h-4 w-4" /></button>
-          <button className="btn-secondary" onClick={processarTodas} disabled={!podeEnviar || processando.has('todas')}>
-            <Play className="h-4 w-4" />
-            {processando.has('todas') ? 'Processando...' : 'Processar todas'}
+        <div className="flex gap-2">
+          <button className={aba === 'empresas' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setAba('empresas')}>Empresas</button>
+          <button className={aba === 'atrasos' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setAba('atrasos')}>
+            Enviados em atraso (MAED){atrasos.length ? ` · ${atrasos.length}` : ''}
           </button>
-          <button className="btn-primary" onClick={() => setEditando('nova')}><Plus className="h-4 w-4" />Adicionar empresa</button>
         </div>
 
-        <div className="overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-500">
-              <tr>
-                <th className="px-4 py-3">Empresa</th>
-                <th className="px-4 py-3">Início</th>
-                <th className="px-4 py-3">S-1000</th>
-                <th className="px-4 py-3">S-1005</th>
-                <th className="px-4 py-3">Último S-1299</th>
-                <th className="px-4 py-3">Situação</th>
-                <th className="px-4 py-3"></th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {linhas.map(({ e, passo, ultimo1299, s1000, s1005 }) => {
-                const d = descreverPasso(passo)
-                const msg = mensagens[e.cliente_id]
-                const rodando = processando.has(e.cliente_id)
-                return (
-                  <tr key={e.cliente_id} className={e.ativo ? '' : 'opacity-50'}>
-                    <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-800">{e.razao_social}</div>
-                      <div className="text-xs text-slate-500 tabular-nums">{mascaraCnpj(e.cnpj)}{!e.ativo && ' · envio desligado'}</div>
-                      {msg && <div className={`mt-1 text-xs ${msg.ok ? 'text-slate-500' : 'text-rose-700'}`}>{msg.mensagem}</div>}
-                    </td>
-                    <td className="px-4 py-3 tabular-nums">{competenciaBR(e.competencia_inicio)}</td>
-                    <td className="px-4 py-3">{s1000 ? <Badge cor={COR_STATUS[s1000]}>{ROTULO_STATUS[s1000]}</Badge> : '—'}</td>
-                    <td className="px-4 py-3">{s1005 ? <Badge cor={COR_STATUS[s1005]}>{ROTULO_STATUS[s1005]}</Badge> : '—'}</td>
-                    <td className="px-4 py-3 tabular-nums">{competenciaBR(ultimo1299)}</td>
-                    <td className="px-4 py-3"><Badge cor={d.cor}>{d.texto}</Badge></td>
-                    <td className="px-4 py-3 whitespace-nowrap text-right">
-                      <button className="btn-primary btn-sm" disabled={!podeEnviar || rodando || !e.ativo || passo.acao === 'em_dia' || passo.acao === 'corrigir'} onClick={() => processar(e.cliente_id)}>
-                        <Send className="h-4 w-4" />
-                        {rodando ? 'Enviando...' : passo.acao === 'aguardar' ? 'Consultar' : 'Enviar'}
-                      </button>
-                      <button className="icon-btn" title="Histórico" onClick={() => setHistorico(e.cliente_id)}><History className="h-4 w-4" /></button>
-                      <button className="icon-btn" title="Editar" onClick={() => setEditando(e)}><Pencil className="h-4 w-4" /></button>
-                    </td>
+        {aba === 'atrasos' ? (
+          <ListaAtrasos atrasos={atrasos} onAlterado={carregar} />
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200/70">
+              <input className="input min-w-60 flex-1" placeholder="Buscar empresa ou CNPJ" value={busca} onChange={(e) => setBusca(e.target.value)} />
+              <button className="btn-secondary" onClick={carregar} title="Atualizar"><RefreshCw className="h-4 w-4" /></button>
+              <button className="btn-secondary" onClick={processarTodas} disabled={!podeEnviar || processando.has('todas')}>
+                <Play className="h-4 w-4" />
+                {processando.has('todas') ? 'Processando...' : 'Processar todas'}
+              </button>
+              <button className="btn-primary" onClick={() => setEditando('nova')}><Plus className="h-4 w-4" />Adicionar empresa</button>
+            </div>
+
+            <div className="overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Empresa</th>
+                    <th className="px-4 py-3">Início</th>
+                    <th className="px-4 py-3">Procuração (Base)</th>
+                    <th className="px-4 py-3">S-1000</th>
+                    <th className="px-4 py-3">S-1005</th>
+                    <th className="px-4 py-3">Último S-1299</th>
+                    <th className="px-4 py-3">Situação</th>
+                    <th className="px-4 py-3"></th>
                   </tr>
-                )
-              })}
-              {!linhas.length && (
-                <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
-                    {carregando ? 'Carregando...' : 'Nenhuma empresa cadastrada. Clique em "Adicionar empresa".'}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {linhas.map(({ cfg, cli, empresa, problemas, passo, procuracaoRecusada, ultimo1299, s1000, s1005 }) => {
+                    const d = passo ? descreverPasso(passo, procuracaoRecusada) : { texto: 'Cadastro incompleto', cor: 'atrasado' }
+                    const msg = mensagens[cfg.cliente_id]
+                    const rodando = processando.has(cfg.cliente_id)
+                    const procBase = cli?.procuracao ?? 'pendente'
+                    return (
+                      <tr key={cfg.cliente_id} className={cfg.ativo ? '' : 'opacity-50'}>
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-slate-800">{cli?.razao_social ?? '—'}</div>
+                          <div className="text-xs text-slate-500 tabular-nums">{mascaraCnpj(cli?.cnpj ?? '')}{!cfg.ativo && ' · envio desligado'}</div>
+                          {problemas.length > 0 && <div className="mt-1 text-xs text-rose-700">{problemas.join(' ')}</div>}
+                          {procuracaoRecusada && <div className="mt-1 text-xs font-medium text-rose-700">{MENSAGEM_PROCURACAO}</div>}
+                          {msg && !(procuracaoRecusada && msg.acao === 'procuracao') && <div className={`mt-1 text-xs ${msg.ok ? 'text-slate-500' : 'text-rose-700'}`}>{msg.mensagem}</div>}
+                        </td>
+                        <td className="px-4 py-3 tabular-nums">{competenciaBR(empresa.competencia_inicio || null)}</td>
+                        <td className="px-4 py-3">
+                          <Badge cor={procuracaoRecusada ? 'atrasado' : procBase === 'concluida' ? 'ok' : 'pendente'}>
+                            {procuracaoRecusada ? 'Recusada pelo eSocial' : ROTULO_PROCURACAO[procBase] ?? procBase}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-3">{s1000 ? <Badge cor={COR_STATUS[s1000]}>{ROTULO_STATUS[s1000]}</Badge> : '—'}</td>
+                        <td className="px-4 py-3">{s1005 ? <Badge cor={COR_STATUS[s1005]}>{ROTULO_STATUS[s1005]}</Badge> : '—'}</td>
+                        <td className="px-4 py-3 tabular-nums">{competenciaBR(ultimo1299)}</td>
+                        <td className="px-4 py-3"><Badge cor={d.cor}>{d.texto}</Badge></td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <button
+                            className="btn-primary btn-sm"
+                            disabled={!podeEnviar || rodando || !cfg.ativo || !passo || passo.acao === 'em_dia' || passo.acao === 'corrigir'}
+                            onClick={() => processar(cfg.cliente_id)}
+                          >
+                            <Send className="h-4 w-4" />
+                            {rodando ? 'Enviando...' : passo?.acao === 'aguardar' ? 'Consultar' : 'Enviar'}
+                          </button>
+                          <button className="icon-btn" title="Histórico" onClick={() => setHistorico(cfg.cliente_id)}><History className="h-4 w-4" /></button>
+                          <button className="icon-btn" title="Editar" onClick={() => setEditando(cfg)}><Pencil className="h-4 w-4" /></button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                  {!linhas.length && (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                        {carregando ? 'Carregando...' : 'Nenhuma empresa cadastrada. Clique em "Adicionar empresa".'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
 
         <p className="text-xs text-slate-500">
-          Base legal: Decreto 8.373/2014 (eSocial); Manual de Orientação do eSocial S-1.3 (eventos S-1000, S-1005 e S-1299); IN RFB 2.005/2021 (DCTFWeb), com a redação da IN RFB 2.237/2024.
+          Base legal: Decreto 8.373/2014 (eSocial); Manual de Orientação do eSocial S-1.3 (S-1000, S-1005 e S-1299); IN RFB 2.005/2021 (DCTFWeb), com a redação da IN RFB 2.237/2024; Lei 10.426/2002, art. 7º (MAED).
         </p>
       </main>
 
@@ -567,7 +795,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
         <FormEmpresa
           inicial={editando === 'nova' ? null : editando}
           clientes={clientes}
-          jaCadastrados={new Set(empresas.map((e) => e.cliente_id))}
+          jaCadastrados={new Set(configs.map((c) => c.cliente_id))}
           onClose={() => setEditando(null)}
           onSalvo={() => {
             setEditando(null)
@@ -575,10 +803,11 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
           }}
         />
       )}
-      {empHistorico && (
+      {cfgHistorico && (
         <Historico
-          empresa={empHistorico}
-          eventos={porEmpresa.get(empHistorico.cliente_id) ?? []}
+          cfg={cfgHistorico}
+          cli={clientePorId.get(cfgHistorico.cliente_id) ?? null}
+          eventos={porEmpresa.get(cfgHistorico.cliente_id) ?? []}
           ambiente={ambiente}
           onClose={() => setHistorico(null)}
           onAlterado={carregar}

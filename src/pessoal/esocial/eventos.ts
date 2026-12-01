@@ -227,6 +227,94 @@ export function proximoPasso(inicio: string, eventos: EventoRegistrado[], hoje =
   return { acao: 'enviar', tipo: 'S-1299', competencias: faltam.slice(0, 50) }
 }
 
+// -----------------------------------------------------------------------------------------------
+// Dados da Base de Clientes + configuração do eSocial
+
+/** Cliente como está na Base de Clientes (adm_clientes). */
+export interface ClienteBase {
+  cnpj: string | null
+  razao_social: string
+  data_abertura: string | null
+  regime_tributario: string | null
+  procuracao: string | null
+}
+
+/** Configuração própria do eSocial (esoc_empresas). Vazio = usa o que está na Base de Clientes. */
+export interface ConfigEsocial {
+  competencia_inicio: string | null
+  class_trib: string | null
+  cnae_prep: string
+  aliq_rat: number | null
+  fap: number | null
+  ind_porte: boolean
+}
+
+/**
+ * Junta a Base de Clientes (CNPJ, abertura, regime) com a configuração do eSocial. O que foi informado na
+ * configuração prevalece; o resto vem da base, sempre atualizado.
+ */
+export function empresaEfetiva(cfg: ConfigEsocial, cli: ClienteBase | null): { empresa: EmpresaEsocial; problemas: string[] } {
+  const problemas: string[] = []
+  if (!cli) problemas.push('Empresa não encontrada na Base de Clientes.')
+  else if (!cli.cnpj) problemas.push('Empresa sem CNPJ na Base de Clientes.')
+  const inicio = cfg.competencia_inicio ?? (cli?.data_abertura ? `${mes(cli.data_abertura)}-01` : '')
+  if (!inicio) problemas.push('Sem data de abertura na Base de Clientes: informe o mês de início.')
+  const empresa: EmpresaEsocial = {
+    cnpj: cli?.cnpj ?? '',
+    competencia_inicio: inicio,
+    class_trib: cfg.class_trib ?? classTribPorRegime(cli?.regime_tributario),
+    cnae_prep: cfg.cnae_prep,
+    aliq_rat: cfg.aliq_rat,
+    fap: cfg.fap,
+    ind_porte: cfg.ind_porte,
+  }
+  if (!problemas.length) problemas.push(...validarEmpresa(empresa))
+  return { empresa, problemas }
+}
+
+export interface OcorrenciaRetorno {
+  codigo: string
+  descricao: string
+}
+
+/**
+ * O retorno indica falta (ou insuficiência) de procuração eletrônica? O eSocial recusa o evento assinado por quem
+ * não é o empregador nem tem procuração no e-CAC com os perfis do eSocial (ex.: ocorrência 411 "Assinante inválido.
+ * Assinante não possui perfil de procuração eletrônica...").
+ */
+export function erroDeProcuracao(desc: string | null | undefined, ocorrencias: OcorrenciaRetorno[] = []) {
+  const textos = [desc ?? '', ...ocorrencias.map((o) => `${o.codigo} ${o.descricao}`)]
+  return textos.some((t) => /procura[cç][aã]o|assinante inv[aá]lido|n[aã]o consta como representante/i.test(t)) || ocorrencias.some((o) => o.codigo === '411')
+}
+
+export const MENSAGEM_PROCURACAO =
+  'Falta de procuração: a empresa não outorgou à ASAP procuração eletrônica no e-CAC com os perfis do eSocial (ou ela venceu / não tem os poderes). Peça a procuração (e-CAC → Procurações → eSocial e DCTFWeb), atualize a Base de Clientes e libere o reenvio.'
+
+// -----------------------------------------------------------------------------------------------
+// Prazo e atraso (para a MAED da DCTFWeb)
+
+/**
+ * Prazo do S-1299 e da DCTFWeb da competência: dia 15 do mês seguinte (MOS S-1.3, S-1299; IN RFB 2.005/2021,
+ * art. 19). Calendário simples: não considera fim de semana e feriado; confira o vencimento nesses casos.
+ */
+export function prazoS1299(competencia: string) {
+  return `${proximoMes(mes(competencia))}-15`
+}
+
+/** Dias de atraso entre o prazo e a data do envio (0 = no prazo). */
+export function diasAtraso(competencia: string, dataEnvio: string) {
+  const prazo = Date.parse(`${prazoS1299(competencia)}T12:00:00Z`)
+  const envio = Date.parse(`${dataEnvio.slice(0, 10)}T12:00:00Z`)
+  return Math.max(0, Math.round((envio - prazo) / 86_400_000))
+}
+
+/**
+ * Multa por atraso na entrega da DCTFWeb sem movimento (MAED): mínimo de R$ 200,00 (Lei 10.426/2002, art. 7º,
+ * § 3º, I). A redução de 50% do § 2º, I (entrega antes de procedimento de ofício) não leva abaixo do mínimo.
+ * É uma estimativa: o valor a pagar é o da MAED emitida na DCTFWeb.
+ */
+export const MULTA_MINIMA_SEM_MOVIMENTO = 200
+
 /** Sugestão de classificação tributária pelo regime da Base de Clientes (Tabela 08 do eSocial). */
 export function classTribPorRegime(regime: string | null | undefined) {
   if (regime === 'simples') return '01'
