@@ -10,7 +10,7 @@ export async function POST(req: Request) {
     const corpo = (await req.json().catch(() => ({}))) as { clienteId?: string; todas?: boolean; ambiente?: 1 | 2 }
     let ids: string[]
     if (corpo.todas) {
-      const { data, error } = await db.from('esoc_empresas').select('cliente_id').eq('ativo', true)
+      const { data, error } = await db.from('esoc_empresas').select('cliente_id').eq('ativo', true).eq('com_movimento', false)
       if (error) throw error
       ids = (data ?? []).map((d) => d.cliente_id as string)
     } else if (corpo.clienteId) ids = [corpo.clienteId]

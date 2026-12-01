@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { AlertTriangle, CheckCircle2, Clock, Download, FileCode, History, House, KeyRound, LogOut, Search, Pencil, Play, Plus, RefreshCw, Send, ShieldCheck, TimerOff } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Clock, Download, FileCode, History, House, KeyRound, LogOut, Search, Pencil, Play, RefreshCw, Send, ShieldCheck, TimerOff } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { Link } from '../../lib/rotas'
 import { comRetentativa } from '../../lib/retentar'
@@ -24,6 +24,9 @@ import {
   prazoS1299,
   proximoMes,
   proximoPasso,
+  ROTULO_STATUS_EMPRESA,
+  statusEmpresa,
+  type CodigoStatus,
   type ClienteBase,
   type ConfigEsocial,
   type EventoRegistrado,
@@ -36,6 +39,8 @@ type Cliente = ClienteBase & { id: string; codigo: number; status: string }
 type Config = ConfigEsocial & {
   cliente_id: string
   verificado_em?: string | null
+  verificacao?: { ambiente?: number } | null
+  com_movimento?: boolean
   transmitir_dctfweb: boolean
   ativo: boolean
   observacao: string | null
@@ -90,6 +95,17 @@ function descreverPasso(p: Passo, procuracao: boolean): { texto: string; cor: st
   return { texto: `Falta ${p.tipo}`, cor: 'analise' }
 }
 
+const COR_STATUS_EMPRESA: Record<CodigoStatus, string> = {
+  nao_verificada: 'neutro',
+  em_dia: 'ok',
+  no_prazo: 'analise',
+  em_atraso: 'atrasado',
+  processando: 'pendente',
+  procuracao: 'atrasado',
+  recusada: 'atrasado',
+  cadastro: 'atrasado',
+}
+
 const COR_STATUS: Record<string, string> = { processado: 'ok', enviado: 'pendente', erro: 'atrasado', existente: 'ok' }
 const ROTULO_STATUS: Record<string, string> = { processado: 'Processado', enviado: 'Em processamento', erro: 'Recusado', existente: 'Já no eSocial' }
 
@@ -113,7 +129,7 @@ const paraRascunho = (c: Config): Rascunho => ({
   s1299_enviados_ate: c.s1299_enviados_ate ? mes(c.s1299_enviados_ate) : '',
   competencia_inicio: c.competencia_inicio ? mes(c.competencia_inicio) : '',
   class_trib: c.class_trib ?? '',
-  cnae_prep: c.cnae_prep,
+  cnae_prep: c.cnae_prep ?? '',
   aliq_rat: c.aliq_rat === null ? '' : String(c.aliq_rat),
   fap: c.fap === null ? '' : c.fap.toFixed(4).replace('.', ','),
   ind_porte: c.ind_porte,
@@ -128,7 +144,7 @@ const paraConfig = (r: Rascunho): Config => ({
   s1299_enviados_ate: r.tabelas_enviadas && r.s1299_enviados_ate ? `${r.s1299_enviados_ate}-01` : null,
   competencia_inicio: r.competencia_inicio ? `${r.competencia_inicio}-01` : null,
   class_trib: r.class_trib || null,
-  cnae_prep: r.cnae_prep.replace(/\D/g, ''),
+  cnae_prep: r.cnae_prep.replace(/\D/g, '') || null,
   aliq_rat: r.aliq_rat ? Number(r.aliq_rat) : null,
   fap: r.fap.trim() ? Number(r.fap.replace(',', '.')) : null,
   ind_porte: r.ind_porte,
@@ -743,7 +759,24 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
   }
   const [liberarNaRodada, setLiberarNaRodada] = useState(false)
   const [busca, setBusca] = useState('')
-  const [aba, setAba] = useState<'empresas' | 'atrasos'>('empresas')
+  const [aba, setAba] = useState<'sem' | 'com' | 'atrasos'>('sem')
+  const [filtroStatus, setFiltroStatus] = useState<CodigoStatus | ''>('')
+  // DCTFWeb (Integra Contador, pago) só para o que o eSocial não responder (lembrado neste navegador)
+  const [usarDctfweb, setUsarDctfweb] = useState(() => {
+    try {
+      return localStorage.getItem('esocial-usar-dctfweb') === '1'
+    } catch {
+      return false
+    }
+  })
+  const mudarUsarDctfweb = (v: boolean) => {
+    setUsarDctfweb(v)
+    try {
+      localStorage.setItem('esocial-usar-dctfweb', v ? '1' : '0')
+    } catch {
+      // sem armazenamento: vale só nesta visita
+    }
+  }
   const [certAberto, setCertAberto] = useState(false)
 
   // Ambiente escolhido na tela para ver e enviar (lembrado neste navegador); sem escolha, o padrão do servidor
@@ -799,7 +832,19 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
       ]),
     )
     setErro(e.error?.message ?? ev.error?.message ?? c.error?.message ?? null)
-    setConfigs((e.data as Config[]) ?? [])
+    // Todas as empresas da Base de Clientes (com CNPJ e não encerradas) entram como "sem movimento"
+    let cfgs = (e.data as Config[]) ?? []
+    const comConfig = new Set(cfgs.map((x) => x.cliente_id))
+    const faltam = ((c.data as Cliente[]) ?? []).filter((x) => x.cnpj && x.status !== 'encerrado' && !comConfig.has(x.id))
+    if (!e.error && faltam.length) {
+      const { error: e2 } = await supabase.from('esoc_empresas').upsert(
+        faltam.map((x) => ({ cliente_id: x.id })),
+        { onConflict: 'cliente_id', ignoreDuplicates: true },
+      )
+      if (e2) setErro(e2.message)
+      else cfgs = ((await supabase.from('esoc_empresas').select('*')).data as Config[]) ?? cfgs
+    }
+    setConfigs(cfgs)
     setEventos((ev.data as Evento[]) ?? [])
     setClientes((c.data as Cliente[]) ?? [])
     setCarregando(false)
@@ -831,9 +876,9 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
     return m
   }, [eventosDoAmbiente])
 
-  const linhas = useMemo(() => {
-    const termo = busca.trim().toLowerCase()
+  const todasLinhas = useMemo(() => {
     return configs
+      .filter((cfg) => clientePorId.get(cfg.cliente_id)?.status !== 'encerrado')
       .map((cfg) => {
         const cli = clientePorId.get(cfg.cliente_id) ?? null
         const { empresa, problemas } = empresaEfetiva(cfg, cli)
@@ -852,11 +897,36 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
             : evs.find((x) => x.tipo === t && x.status === 'processado')
               ? 'processado'
               : (evs.find((x) => x.tipo === t)?.status ?? null)
-        return { cfg, cli, empresa, problemas, passo, procuracaoRecusada, ultimo1299, s1000: st('S-1000'), s1005: st('S-1005') }
+        const verificada = evs.length > 0 || !!cfg.tabelas_enviadas || (!!cfg.verificado_em && cfg.verificacao?.ambiente === ambiente)
+        const status = statusEmpresa({ problemas, passo, verificada, procuracao: procuracaoRecusada }, empresa.competencia_inicio || '2000-01-01')
+        return { cfg, cli, empresa, problemas, passo, procuracaoRecusada, ultimo1299, s1000: st('S-1000'), s1005: st('S-1005'), status }
       })
-      .filter((l) => !termo || (l.cli?.razao_social ?? '').toLowerCase().includes(termo) || (l.cli?.cnpj ?? '').includes(termo.replace(/[./-]/g, '')))
       .sort((a, b) => (a.cli?.razao_social ?? '').localeCompare(b.cli?.razao_social ?? ''))
-  }, [configs, clientePorId, porEmpresa, busca])
+  }, [configs, clientePorId, porEmpresa, ambiente])
+
+  const daAba = useMemo(() => todasLinhas.filter((l) => (aba === 'com' ? !!l.cfg.com_movimento : !l.cfg.com_movimento)), [todasLinhas, aba])
+  const contagemStatus = useMemo(() => {
+    const m: Partial<Record<CodigoStatus, number>> = {}
+    for (const l of daAba) m[l.status.codigo] = (m[l.status.codigo] ?? 0) + 1
+    return m
+  }, [daAba])
+  const linhas = useMemo(() => {
+    const termo = busca.trim().toLowerCase()
+    return daAba
+      .filter((l) => aba === 'com' || !filtroStatus || l.status.codigo === filtroStatus)
+      .filter((l) => !termo || (l.cli?.razao_social ?? '').toLowerCase().includes(termo) || (l.cli?.cnpj ?? '').includes(termo.replace(/[./-]/g, '')))
+  }, [daAba, filtroStatus, busca, aba])
+
+  async function marcarMovimento(clienteId: string, comMovimento: boolean) {
+    const { error } = await supabase.from('esoc_empresas').update({ com_movimento: comMovimento }).eq('cliente_id', clienteId)
+    if (error) setErro(error.message)
+    setSelecionadas((s) => {
+      const n = new Set(s)
+      n.delete(clienteId)
+      return n
+    })
+    carregar()
+  }
 
   const atrasos = useMemo<Atraso[]>(
     () =>
@@ -869,15 +939,17 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
   )
 
   const resumo = useMemo(() => {
-    const ativas = linhas.filter((l) => l.cfg.ativo)
+    const sem = todasLinhas.filter((l) => !l.cfg.com_movimento)
+    const n = (c: CodigoStatus) => sem.filter((l) => l.status.codigo === c).length
     return {
-      ativas: ativas.length,
-      emDia: ativas.filter((l) => l.passo?.acao === 'em_dia').length,
-      pendentes: ativas.filter((l) => l.passo?.acao === 'enviar' || l.passo?.acao === 'aguardar').length,
-      erros: ativas.filter((l) => !l.passo || l.passo.acao === 'corrigir').length,
+      sem: sem.length,
+      emDia: n('em_dia'),
+      emAtraso: n('em_atraso'),
+      naoVerificadas: n('nao_verificada'),
+      problemas: n('procuracao') + n('recusada') + n('cadastro'),
       maedAPagar: atrasos.filter((a) => !a.ev.maed_paga).length,
     }
-  }, [linhas, atrasos])
+  }, [todasLinhas, atrasos])
 
   const visiveis = linhas.map((l) => l.cfg.cliente_id)
   const todasMarcadas = visiveis.length > 0 && visiveis.every((id) => selecionadas.has(id))
@@ -960,13 +1032,14 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
           {[
-            { n: resumo.ativas, t: 'Empresas ativas', I: Send, c: 'from-violet-500 to-indigo-600' },
+            { n: resumo.sem, t: 'Empresas sem movimento', I: Send, c: 'from-violet-500 to-indigo-600' },
             { n: resumo.emDia, t: 'Em dia', I: CheckCircle2, c: 'from-emerald-400 to-teal-600' },
-            { n: resumo.pendentes, t: 'Com envio pendente', I: Clock, c: 'from-sky-400 to-blue-600' },
-            { n: resumo.erros, t: 'Recusadas / cadastro incompleto', I: AlertTriangle, c: 'from-rose-400 to-red-600' },
-            { n: resumo.maedAPagar, t: 'MAED a pagar (atrasos)', I: TimerOff, c: 'from-amber-400 to-orange-600' },
+            { n: resumo.emAtraso, t: 'Em atraso', I: Clock, c: 'from-rose-400 to-red-600' },
+            { n: resumo.naoVerificadas, t: 'Não verificadas', I: Search, c: 'from-sky-400 to-blue-600' },
+            { n: resumo.problemas, t: 'Procuração / recusa / cadastro', I: AlertTriangle, c: 'from-amber-400 to-orange-600' },
+            { n: resumo.maedAPagar, t: 'MAED a pagar', I: TimerOff, c: 'from-orange-400 to-amber-600' },
           ].map(({ n, t, I, c }) => (
             <div key={t} className="rounded-2xl bg-white p-5 shadow-lg shadow-asap-900/5 ring-1 ring-slate-200/70">
               <span className={`flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br ${c} text-white shadow-lg`}>
@@ -980,8 +1053,13 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
 
         {erro && <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">{erro}</div>}
 
-        <div className="flex gap-2">
-          <button className={aba === 'empresas' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setAba('empresas')}>Empresas</button>
+        <div className="flex flex-wrap gap-2">
+          <button className={aba === 'sem' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setAba('sem')}>
+            Empresas sem movimento · {todasLinhas.filter((l) => !l.cfg.com_movimento).length}
+          </button>
+          <button className={aba === 'com' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setAba('com')}>
+            Empresas com movimento · {todasLinhas.filter((l) => l.cfg.com_movimento).length}
+          </button>
           <button className={aba === 'atrasos' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setAba('atrasos')}>
             Enviados em atraso (MAED){atrasos.length ? ` · ${atrasos.length}` : ''}
           </button>
@@ -993,11 +1071,32 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
           <>
             <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200/70">
               <input className="input min-w-60 flex-1" placeholder="Buscar empresa ou CNPJ" value={busca} onChange={(e) => setBusca(e.target.value)} />
+              {aba === 'sem' && (
+                <div className="w-56">
+                  <Select
+                    value={filtroStatus}
+                    onChange={(v) => setFiltroStatus(v as CodigoStatus | '')}
+                    vazio={`Todos os status (${daAba.length})`}
+                    opcoes={(Object.keys(ROTULO_STATUS_EMPRESA) as CodigoStatus[]).map((c) => ({ value: c, label: `${ROTULO_STATUS_EMPRESA[c]} (${contagemStatus[c] ?? 0})` }))}
+                  />
+                </div>
+              )}
               <button className="btn-secondary" onClick={carregar} title="Atualizar"><RefreshCw className="h-4 w-4" /></button>
+            </div>
+            {aba === 'sem' && (
+            <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200/70">
               <label className="flex items-center gap-2 text-sm text-slate-700" title="Antes de enviar, pesquisa no eSocial e na DCTFWeb o que já existe e envia só o que falta">
                 <input type="checkbox" checked={verificarAntes} onChange={(e) => mudarVerificarAntes(e.target.checked)} />
                 Verificar antes de enviar
               </label>
+              <label className="flex items-center gap-2 text-sm text-slate-700" title="O eSocial é consultado primeiro (gratuito). A DCTFWeb pelo Integra Contador é cobrada por consulta e só é usada para o que o eSocial não responder (dias 1 a 7, limite do dia)">
+                <input type="checkbox" checked={usarDctfweb} onChange={(e) => mudarUsarDctfweb(e.target.checked)} />
+                Usar DCTFWeb (pago) se o eSocial não responder
+              </label>
+              <button className="btn-secondary" onClick={() => iniciarVerificacao(linhas.map((l) => l.cfg.cliente_id))} disabled={!podeEnviar || !linhas.length} title="Verifica todas as empresas da lista (com o filtro aplicado)">
+                <Search className="h-4 w-4" />
+                Verificar todas ({linhas.length})
+              </button>
               <button className="btn-secondary" onClick={() => iniciarVerificacao([...selecionadas])} disabled={!podeEnviar || !selecionadas.size}>
                 <Search className="h-4 w-4" />
                 Verificar selecionadas ({selecionadas.size})
@@ -1006,8 +1105,8 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
                 <Play className="h-4 w-4" />
                 Enviar selecionadas ({selecionadas.size})
               </button>
-              <button className="btn-primary" onClick={() => setEditando('nova')}><Plus className="h-4 w-4" />Adicionar empresa</button>
             </div>
+            )}
 
             <div className="overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70">
               <table className="w-full text-sm">
@@ -1022,13 +1121,16 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
                     <th className="px-4 py-3">S-1000</th>
                     <th className="px-4 py-3">S-1005</th>
                     <th className="px-4 py-3">Último S-1299</th>
-                    <th className="px-4 py-3">Situação</th>
+                    <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3"></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {linhas.map(({ cfg, cli, empresa, problemas, passo, procuracaoRecusada, ultimo1299, s1000, s1005 }) => {
-                    const d = passo ? descreverPasso(passo, procuracaoRecusada) : { texto: 'Cadastro incompleto', cor: 'atrasado' }
+                  {linhas.map(({ cfg, cli, empresa, problemas, passo, procuracaoRecusada, ultimo1299, s1000, s1005, status }) => {
+                    const d = {
+                      texto: status.codigo === 'em_atraso' ? `Em atraso (${status.mesesAtraso} ${status.mesesAtraso > 1 ? 'meses' : 'mês'})` : passo && status.codigo === 'no_prazo' ? descreverPasso(passo, false).texto : ROTULO_STATUS_EMPRESA[status.codigo],
+                      cor: COR_STATUS_EMPRESA[status.codigo],
+                    }
                     const procBase = cli?.procuracao ?? 'pendente'
                     return (
                       <tr key={cfg.cliente_id} className={cfg.ativo ? '' : 'opacity-50'}>
@@ -1055,7 +1157,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
                         <td className="px-4 py-3 text-right whitespace-nowrap">
                           <button
                             className="btn-primary btn-sm"
-                            disabled={!podeEnviar || !cfg.ativo}
+                            disabled={!podeEnviar || !cfg.ativo || !!cfg.com_movimento}
                             // Travada por recusa: o botão é "Reenviar" e libera a recusa antiga antes de tentar de novo
                             onClick={() => iniciarRodada([cfg.cliente_id], passo?.acao === 'corrigir')}
                             title={passo?.acao === 'em_dia' ? 'Em dia: confere e envia só se faltar algo' : undefined}
@@ -1065,6 +1167,11 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
                           </button>
                           <button className="icon-btn" title="Histórico" onClick={() => setHistorico(cfg.cliente_id)}><History className="h-4 w-4" /></button>
                           <button className="icon-btn" title="Editar" onClick={() => setEditando(cfg)}><Pencil className="h-4 w-4" /></button>
+                          {cfg.com_movimento ? (
+                            <button className="btn-ghost btn-sm" title="Volta para a lista de empresas sem movimento" onClick={() => marcarMovimento(cfg.cliente_id, false)}>Sem movimento</button>
+                          ) : (
+                            <button className="btn-ghost btn-sm" title="Empresa com movimento: sai desta lista e não entra no envio" onClick={() => marcarMovimento(cfg.cliente_id, true)}>Com movimento</button>
+                          )}
                         </td>
                       </tr>
                     )
@@ -1072,7 +1179,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
                   {!linhas.length && (
                     <tr>
                       <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
-                        {carregando ? 'Carregando...' : 'Nenhuma empresa cadastrada. Clique em "Adicionar empresa".'}
+                        {carregando ? 'Carregando...' : aba === 'com' ? 'Nenhuma empresa marcada como "com movimento".' : 'Nenhuma empresa com esse filtro.'}
                       </td>
                     </tr>
                   )}
@@ -1142,6 +1249,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
           idsIniciais={rodada}
           modo={modoRodada}
           verificarAntes={verificarAntes}
+          usarDctfweb={usarDctfweb}
           liberarNaPrimeira={liberarNaRodada}
           jaTemTabelas={new Set(configs.filter((c) => c.tabelas_enviadas).map((c) => c.cliente_id))}
           nomes={nomes}

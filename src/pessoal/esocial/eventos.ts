@@ -30,8 +30,8 @@ export interface EmpresaEsocial {
   competencia_inicio: string
   /** Classificação tributária (Tabela 08 do eSocial): 01 Simples (CPP substituída), 02, 03, 04 MEI, 99 demais */
   class_trib: string
-  /** CNAE preponderante, 7 dígitos */
-  cnae_prep: string
+  /** CNAE preponderante, 7 dígitos (só é exigido para o S-1005; vazio: o servidor busca na Receita) */
+  cnae_prep: string | null
   /** Alíquota RAT 1, 2 ou 3 (Anexo V do Decreto 3.048/1999). Vazia: o grupo aliqGilrat não é enviado. */
   aliq_rat: number | null
   /** FAP (0,5000 a 2,0000). Vazio: 1,0000. Sempre enviado. */
@@ -97,7 +97,8 @@ export function validarEmpresa(e: EmpresaEsocial): string[] {
   if (!/^[A-Z0-9]{12}\d{2}$/.test(soDigitosCnpj(e.cnpj))) p.push('CNPJ inválido.')
   if (!/^\d{4}-\d{2}(-\d{2})?$/.test(e.competencia_inicio ?? '')) p.push('Informe o mês de início (abertura).')
   if (!/^\d{2}$/.test(e.class_trib ?? '')) p.push('Informe a classificação tributária.')
-  if (!/^\d{7}$/.test((e.cnae_prep ?? '').replace(/\D/g, ''))) p.push('CNAE preponderante precisa ter 7 dígitos.')
+  // CNAE só é exigido no S-1005; vazio, o servidor busca na Receita na hora do envio
+  if (e.cnae_prep && !/^\d{7}$/.test(e.cnae_prep.replace(/\D/g, ''))) p.push('CNAE preponderante precisa ter 7 dígitos.')
   if (e.aliq_rat !== null && ![1, 2, 3].includes(e.aliq_rat)) p.push('RAT precisa ser 1, 2 ou 3.')
   if (e.fap !== null && (e.fap < 0.5 || e.fap > 2)) p.push('FAP precisa estar entre 0,5000 e 2,0000.')
   return p
@@ -154,7 +155,7 @@ export function montarS1005(e: EmpresaEsocial, amb: Ambiente, id: string): Event
     ideEmpregador(e.cnpj) +
     `<infoEstab><inclusao>` +
     `<ideEstab><tpInsc>1</tpInsc>${tag('nrInsc', soDigitosCnpj(e.cnpj))}${tag('iniValid', ini)}</ideEstab>` +
-    `<dadosEstab>${tag('cnaePrep', e.cnae_prep.replace(/\D/g, ''))}${rat}</dadosEstab>` +
+    `<dadosEstab>${tag('cnaePrep', (e.cnae_prep ?? '').replace(/\D/g, ''))}${rat}</dadosEstab>` +
     `</inclusao></infoEstab>` +
     `</evtTabEstab></eSocial>`
   return { tipo: 'S-1005', id, competencia: ini, xml }
@@ -262,7 +263,7 @@ export interface ConfigEsocial {
   tabelas_enviadas?: boolean
   competencia_inicio: string | null
   class_trib: string | null
-  cnae_prep: string
+  cnae_prep: string | null
   aliq_rat: number | null
   fap: number | null
   ind_porte: boolean
@@ -458,4 +459,96 @@ export interface Verificacao {
   avisos: string[]
   /** De onde veio cada mês fechado */
   fonte: Record<string, 'esocial' | 'dctfweb' | 'portal'>
+}
+
+// -----------------------------------------------------------------------------------------------
+// Busca decrescente (verificação econômica): do mês mais recente para trás até achar o último fechado.
+
+export type RespostaMes = 'fechado' | 'aberto' | null
+
+export interface ResultadoBusca {
+  /** Último mês fechado encontrado (os anteriores são considerados fechados) */
+  ultimoFechado: string | null
+  abertos: string[]
+  /** Anteriores ao último fechado: considerados fechados sem consulta */
+  presumidos: string[]
+  naoVerificados: string[]
+  fonte: Record<string, string>
+}
+
+/**
+ * Consulta os meses pendentes do mais recente para o mais antigo e para no primeiro fechado: os seguintes estão em
+ * aberto e os anteriores são considerados fechados (envios em sequência). `consultar` devolve null quando não deu
+ * para saber (limite do dia, bloqueio do dia 1 a 7, falha) — aí a busca para e o resto fica "não verificado".
+ * Meses em `abertosConhecidos` (verificação recente) contam como abertos sem gastar consulta.
+ */
+export async function buscaDecrescente(
+  pendentes: string[],
+  consultar: (m: string) => Promise<{ resposta: RespostaMes; fonte?: string }>,
+  abertosConhecidos: Set<string> = new Set(),
+): Promise<ResultadoBusca> {
+  const ordem = [...pendentes].sort().reverse()
+  const r: ResultadoBusca = { ultimoFechado: null, abertos: [], presumidos: [], naoVerificados: [], fonte: {} }
+  for (let i = 0; i < ordem.length; i++) {
+    const m = ordem[i]
+    if (abertosConhecidos.has(m)) {
+      r.abertos.push(m)
+      r.fonte[m] = 'verificação recente'
+      continue
+    }
+    const { resposta, fonte } = await consultar(m)
+    if (resposta === 'aberto') {
+      r.abertos.push(m)
+      if (fonte) r.fonte[m] = fonte
+    } else if (resposta === 'fechado') {
+      r.ultimoFechado = m
+      if (fonte) r.fonte[m] = fonte
+      r.presumidos = ordem.slice(i + 1)
+      for (const p of r.presumidos) r.fonte[p] = 'presumido (anterior ao último fechado)'
+      break
+    } else {
+      r.naoVerificados = ordem.slice(i)
+      break
+    }
+  }
+  r.abertos.sort()
+  r.presumidos.sort()
+  r.naoVerificados.sort()
+  return r
+}
+
+// -----------------------------------------------------------------------------------------------
+// Status da empresa na lista
+
+export type CodigoStatus = 'nao_verificada' | 'em_dia' | 'no_prazo' | 'em_atraso' | 'processando' | 'procuracao' | 'recusada' | 'cadastro'
+
+export const ROTULO_STATUS_EMPRESA: Record<CodigoStatus, string> = {
+  nao_verificada: 'Não verificada',
+  em_dia: 'Em dia',
+  no_prazo: 'Pendente no prazo',
+  em_atraso: 'Em atraso',
+  processando: 'Em processamento',
+  procuracao: 'Falta de procuração',
+  recusada: 'Recusada',
+  cadastro: 'Cadastro incompleto',
+}
+
+/**
+ * Status: "Em atraso" quando há mês em aberto com prazo (dia 15 do mês seguinte) vencido — ou S-1000/S-1005
+ * faltando com meses já vencidos; "Não verificada" enquanto não houve verificação nem envio pelo portal.
+ */
+export function statusEmpresa(
+  { problemas, passo, verificada, procuracao }: { problemas: string[]; passo: Passo | null; verificada: boolean; procuracao: boolean },
+  inicio: string,
+  hoje = new Date(),
+): { codigo: CodigoStatus; mesesAtraso: number } {
+  if (problemas.length || !passo) return { codigo: 'cadastro', mesesAtraso: 0 }
+  if (passo.acao === 'aguardar') return { codigo: 'processando', mesesAtraso: 0 }
+  if (passo.acao === 'corrigir') return { codigo: procuracao ? 'procuracao' : 'recusada', mesesAtraso: 0 }
+  if (passo.acao === 'em_dia') return { codigo: 'em_dia', mesesAtraso: 0 }
+  if (!verificada) return { codigo: 'nao_verificada', mesesAtraso: 0 }
+  const hojeISO = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(hoje)
+  const abertos = passo.tipo === 'S-1299' ? passo.competencias : mesesEntre(inicio, ultimaCompetenciaFechavel(hoje))
+  const vencidos = abertos.filter((m) => prazoS1299(m) < hojeISO).length
+  return vencidos ? { codigo: 'em_atraso', mesesAtraso: vencidos } : { codigo: 'no_prazo', mesesAtraso: 0 }
 }

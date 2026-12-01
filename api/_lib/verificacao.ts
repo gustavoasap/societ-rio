@@ -2,7 +2,7 @@
 // - eSocial, Consulta aos Identificadores dos Eventos (Manual do Desenvolvedor, seção 7.7): S-1000 e S-1005
 //   (eventos de tabela) e S-1299 por competência. Restrições: não funciona do dia 1 ao 7 de cada mês, até 10
 //   consultas por dia por empregador (somadas com o download), uma por vez; exige procuração (código 407).
-// - DCTFWeb pelo Integra Contador (só produção oficial): recibo da declaração do mês = competência fechada.
+// - DCTFWeb pelo Integra Contador (só produção oficial, pago, opcional): recibo do mês = competência fechada.
 // O que for encontrado é registrado em esoc_eventos como 'processado' com origem 'existente' (com o recibo), e o
 // envio segue só com o que falta: S-1000/S-1005 se não existirem e S-1299 dos meses em aberto.
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -11,6 +11,7 @@ import {
   consultaEsocialBloqueada,
   empresaEfetiva,
   mes,
+  buscaDecrescente,
   mesesEntre,
   montarConsultaEmpregador,
   montarConsultaTabela,
@@ -18,6 +19,7 @@ import {
   type Ambiente,
   type ClienteBase,
   type ConfigEsocial,
+  type RespostaMes,
   type Verificacao,
 } from '../../src/pessoal/esocial/eventos.js'
 import { ErroHttp, envelope, postar, prepararCertificado, texto, todos } from './esocial.js'
@@ -69,16 +71,26 @@ async function registrarConsulta(db: SupabaseClient, clienteId: string, amb: Amb
 
 interface Opcoes {
   esocial?: boolean
+  /** DCTFWeb pelo Integra Contador (pago): só para o que o eSocial não responder */
   dctfweb?: boolean
 }
 
 interface LinhaEmpresa extends ConfigEsocial {
   cliente_id: string
   cliente: ClienteBase | null
+  verificado_em: string | null
+  verificacao: (Verificacao & { ambiente?: number }) | null
 }
 
-/** Verifica a empresa e registra o que já existe. Devolve o resumo para a tela. */
-export async function verificarEmpresa(db: SupabaseClient, clienteId: string, amb: Ambiente, { esocial = true, dctfweb = true }: Opcoes = {}, hoje = new Date()): Promise<Verificacao> {
+/**
+ * Verifica a empresa gastando o mínimo: eSocial primeiro (gratuito, até 10 consultas/dia por empresa) e, só se
+ * ele não responder (dias 1 a 7, limite do dia), a DCTFWeb pelo Integra Contador (pago, se permitido).
+ * 1) S-1000: se não existe, a empresa nunca enviou nada → todos os meses em aberto (não gasta mais consultas).
+ * 2) S-1005.
+ * 3) S-1299 do mês mais recente para trás, até achar o último fechado (os anteriores contam como fechados).
+ * O que existe é registrado como "já existente" e o envio manda só o que falta.
+ */
+export async function verificarEmpresa(db: SupabaseClient, clienteId: string, amb: Ambiente, { esocial = true, dctfweb = false }: Opcoes = {}, hoje = new Date()): Promise<Verificacao> {
   const { data: cfg, error } = await db
     .from('esoc_empresas')
     .select('*, cliente:adm_clientes(cnpj, razao_social, data_abertura, regime_tributario, procuracao)')
@@ -93,36 +105,45 @@ export async function verificarEmpresa(db: SupabaseClient, clienteId: string, am
     return v
   }
   const inicio = Date.now()
-  const tempoOk = () => Date.now() - inicio < 40_000
+  const tempoOk = () => Date.now() - inicio < 45_000
 
-  // O que o portal já sabe (enviado ou já verificado antes)
+  // O que o portal já sabe (enviado ou verificado antes)
   const { data: evs, error: e2 } = await db.from('esoc_eventos').select('tipo, competencia, status').eq('cliente_id', clienteId).eq('ambiente', amb).eq('status', 'processado')
   if (e2) throw e2
-  const tem = (t: string) => (evs ?? []).some((e) => e.tipo === t)
+  const tem = (t: string) => cfg.tabelas_enviadas || (evs ?? []).some((e) => e.tipo === t)
   const mesesPortal = new Set((evs ?? []).filter((e) => e.tipo === 'S-1299' && e.competencia).map((e) => mes(e.competencia as string)))
   if (tem('S-1000')) v.s1000 = true
   if (tem('S-1005')) v.s1005 = true
   const ultima = ultimaCompetenciaFechavel(hoje)
   const meses = mes(empresa.competencia_inicio) > ultima ? [] : mesesEntre(empresa.competencia_inicio, ultima)
-  for (const m of meses) if (mesesPortal.has(m)) {
-    v.fechados.push(m)
-    v.fonte[m] = 'portal'
-  }
-  let pendentes = meses.filter((m) => !mesesPortal.has(m))
+  for (const m of meses)
+    if (mesesPortal.has(m) || (cfg.s1299_enviados_ate && m <= mes(cfg.s1299_enviados_ate))) {
+      v.fechados.push(m)
+      v.fonte[m] = 'portal'
+    }
+  const pendentes = meses.filter((m) => !v.fechados.includes(m))
+
+  // Meses confirmados em aberto numa verificação dos últimos 5 dias (no mesmo ambiente) não gastam consulta
+  const recente = cfg.verificacao && cfg.verificacao.ambiente === amb && cfg.verificado_em && Date.now() - Date.parse(cfg.verificado_em) < 5 * 86_400_000
+  const abertosConhecidos = new Set(recente ? cfg.verificacao!.abertos : [])
 
   const novos: { tipo: string; competencia: string; recibo: string | null; desc: string }[] = []
 
-  // 1) eSocial: S-1000 e S-1005 (e S-1299, se sobrar consulta e a DCTFWeb não resolver)
+  // Saldo de consultas gratuitas ao eSocial
   const bloqueado = consultaEsocialBloqueada(hoje)
   let saldo = 0
   if (esocial) {
-    if (bloqueado) v.avisos.push('A consulta ao eSocial não funciona do dia 1 ao 7 de cada mês (regra do eSocial).')
+    if (bloqueado) v.avisos.push('Consulta ao eSocial indisponível do dia 1 ao 7 de cada mês (regra do eSocial).')
     else {
       saldo = Math.max(0, LIMITE_DIA - (await consultasHoje(db, clienteId, amb)))
       if (!saldo) v.avisos.push('Limite de 10 consultas por dia ao eSocial já usado para esta empresa. Tente amanhã.')
     }
   }
-  const tabela = async (tp: 'S-1000' | 'S-1005') => {
+  const integraOk = dctfweb && amb === 1 && !!(await credenciaisIntegra(db))
+  if (dctfweb && amb !== 1) v.avisos.push('A DCTFWeb só existe na produção oficial.')
+  else if (dctfweb && !integraOk) v.avisos.push('Integra Contador não configurado: a DCTFWeb não foi usada.')
+
+  const tabela = async (tp: 'S-1000' | 'S-1005'): Promise<boolean | null> => {
     if (!esocial || bloqueado || saldo <= 0 || !tempoOk()) return null
     saldo--
     const r = await consultarIdentificadores(db, amb, 'Tabela', montarConsultaTabela(empresa.cnpj, tp))
@@ -131,61 +152,62 @@ export async function verificarEmpresa(db: SupabaseClient, clienteId: string, am
       novos.push({ tipo: tp, competencia: `${mes(empresa.competencia_inicio)}-01`, recibo: r.ids[r.ids.length - 1].nrRec || null, desc: 'Já existia no eSocial (consulta aos identificadores).' })
       return true
     }
-    if (r.cd === 406 || ((r.cd === 201 || r.cd === 203) && !r.ids.length)) return false
+    if (r.cd === 406 || r.cd === 201 || r.cd === 203) return false
     v.avisos.push(`Consulta ${tp} ao eSocial: ${r.cd} - ${r.desc}`)
+    if (r.cd === 403 || r.cd === 405 || r.cd === 407) saldo = 0
     return null
   }
-  if (v.s1000 === null) v.s1000 = await tabela('S-1000')
-  if (v.s1005 === null) v.s1005 = await tabela('S-1005')
 
-  // 2) DCTFWeb (Integra Contador): recibo do mês = competência fechada
-  if (dctfweb && pendentes.length) {
-    if (amb !== 1) v.avisos.push('A verificação pela DCTFWeb só existe na produção oficial.')
-    else if (!(await credenciaisIntegra(db))) v.avisos.push('Integra Contador não configurado: a verificação pela DCTFWeb foi pulada.')
-    else {
-      for (const m of [...pendentes]) {
-        if (!tempoOk()) break
+  // 1) S-1000: se não existe, a empresa nunca enviou nada → tudo em aberto
+  if (v.s1000 === null) v.s1000 = await tabela('S-1000')
+  if (v.s1000 === false) {
+    v.s1005 = false
+    v.abertos = pendentes
+  } else {
+    // 2) S-1005
+    if (v.s1005 === null && v.s1000 === true) v.s1005 = await tabela('S-1005')
+
+    // 3) S-1299 do mais recente para trás: eSocial (grátis) e, se ele não responder, DCTFWeb (se permitido)
+    const consultarMes = async (m: string): Promise<{ resposta: RespostaMes; fonte?: string }> => {
+      if (!tempoOk()) return { resposta: null }
+      if (esocial && !bloqueado && saldo > 0) {
+        saldo--
+        const r = await consultarIdentificadores(db, amb, 'Empregador', montarConsultaEmpregador(empresa.cnpj, 'S-1299', m))
+        await registrarConsulta(db, clienteId, amb, `S-1299 ${m}`, r)
+        if ((r.cd === 201 || r.cd === 203) && r.ids.length) {
+          novos.push({ tipo: 'S-1299', competencia: `${m}-01`, recibo: r.ids[r.ids.length - 1].nrRec || null, desc: 'Já existia no eSocial (consulta aos identificadores).' })
+          return { resposta: 'fechado', fonte: 'esocial' }
+        }
+        if (r.cd === 406 || r.cd === 201 || r.cd === 203) return { resposta: 'aberto', fonte: 'esocial' }
+        v.avisos.push(`Consulta S-1299 ${m.split('-').reverse().join('/')} ao eSocial: ${r.cd} - ${r.desc}`)
+        if (r.cd === 403 || r.cd === 405 || r.cd === 407) saldo = 0
+        if (!integraOk) return { resposta: null }
+      }
+      if (integraOk) {
         try {
           const r = await consultarReciboDctfweb(db, empresa.cnpj, `${m}-01`)
           if (r.ok) {
-            v.fechados.push(m)
-            v.fonte[m] = 'dctfweb'
             novos.push({ tipo: 'S-1299', competencia: `${m}-01`, recibo: null, desc: 'DCTFWeb já transmitida (Integra Contador): competência fechada.' })
-            pendentes = pendentes.filter((x) => x !== m)
-          } else if (r.mensagens.some((x) => /MG08|RELAT00/.test(x.codigo) || /n[aã]o foi encontrada declara/i.test(x.texto))) {
-            v.abertos.push(m)
-            pendentes = pendentes.filter((x) => x !== m)
-          } else {
-            v.avisos.push(`DCTFWeb ${m.split('-').reverse().join('/')}: ${r.mensagens.map((x) => `${x.codigo} ${x.texto}`).join(' | ') || `resposta ${r.status}`}`)
+            return { resposta: 'fechado', fonte: 'dctfweb' }
           }
+          if (r.mensagens.some((x) => /MG08|RELAT00/.test(x.codigo) || /n[aã]o foi encontrada declara/i.test(x.texto))) return { resposta: 'aberto', fonte: 'dctfweb' }
+          v.avisos.push(`DCTFWeb ${m.split('-').reverse().join('/')}: ${r.mensagens.map((x) => `${x.codigo} ${x.texto}`).join(' | ') || `resposta ${r.status}`}`)
         } catch (e) {
           v.avisos.push(`DCTFWeb: ${e instanceof Error ? e.message : e}`)
-          break
         }
       }
+      return { resposta: null }
     }
-  }
-
-  // 3) eSocial: S-1299 dos meses que continuam sem resposta, até acabar o limite do dia
-  for (const m of [...pendentes]) {
-    if (!esocial || bloqueado || saldo <= 0 || !tempoOk()) break
-    saldo--
-    const r = await consultarIdentificadores(db, amb, 'Empregador', montarConsultaEmpregador(empresa.cnpj, 'S-1299', m))
-    await registrarConsulta(db, clienteId, amb, `S-1299 ${m}`, r)
-    if ((r.cd === 201 || r.cd === 203) && r.ids.length) {
+    const busca = await buscaDecrescente(pendentes, consultarMes, abertosConhecidos)
+    v.abertos = busca.abertos
+    v.naoVerificados = busca.naoVerificados
+    if (busca.ultimoFechado) v.fechados.push(busca.ultimoFechado)
+    for (const m of busca.presumidos) {
       v.fechados.push(m)
-      v.fonte[m] = 'esocial'
-      novos.push({ tipo: 'S-1299', competencia: `${m}-01`, recibo: r.ids[r.ids.length - 1].nrRec || null, desc: 'Já existia no eSocial (consulta aos identificadores).' })
-      pendentes = pendentes.filter((x) => x !== m)
-    } else if (r.cd === 406 || r.cd === 201 || r.cd === 203) {
-      v.abertos.push(m)
-      pendentes = pendentes.filter((x) => x !== m)
-    } else {
-      v.avisos.push(`Consulta S-1299 ${m.split('-').reverse().join('/')} ao eSocial: ${r.cd} - ${r.desc}`)
-      if (r.cd === 403 || r.cd === 405 || r.cd === 407) break
+      novos.push({ tipo: 'S-1299', competencia: `${m}-01`, recibo: null, desc: 'Considerado fechado: anterior ao último período fechado encontrado no eSocial/DCTFWeb.' })
     }
+    Object.assign(v.fonte, busca.fonte)
   }
-  v.naoVerificados = pendentes
 
   // Registra o que já existe: o envio pula esses passos
   for (const n of novos) {

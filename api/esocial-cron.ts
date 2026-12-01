@@ -9,7 +9,7 @@ export async function GET(req: Request) {
     if (!process.env.CRON_SECRET || req.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) return json({ erro: 'Não autorizado.' }, 401)
     if (process.env.ESOCIAL_CRON_ATIVO !== '1') return json({ ativo: false })
     const db = clienteServico()
-    const { data, error } = await db.from('esoc_empresas').select('cliente_id').eq('ativo', true).order('atualizado_em')
+    const { data, error } = await db.from('esoc_empresas').select('cliente_id').eq('ativo', true).eq('com_movimento', false).order('atualizado_em')
     if (error) throw error
     const resultados: Resultado[] = []
     const inicio = Date.now()
