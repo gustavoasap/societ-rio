@@ -389,3 +389,24 @@ describe('só matriz', () => {
     expect(ehMatriz(null)).toBe(false)
   })
 })
+
+describe('recusas que o portal resolve sozinho', () => {
+  it('620 (período já fechado) conta como já existente', async () => {
+    const { jaExisteNoEsocial } = await import('./eventos')
+    expect(jaExisteNoEsocial('Conteudo do evento inválido.', [{ codigo: '620', descricao: 'A folha de pagamento do período 2026-07 já foi fechada, para alterá-la será necessário reabri-la.' }])).toBe(true)
+  })
+  it('174: lê o início da obrigatoriedade', async () => {
+    const { inicioObrigatoriedade } = await import('./eventos')
+    expect(
+      inicioObrigatoriedade([{ codigo: '174', descricao: "A data de ocorrência do evento '01/01/2016' deve ser igual ou posterior ao início da obrigatoriedade deste evento '01/07/2018' para o empregador." }]),
+    ).toBe('2018-07-01')
+    expect(inicioObrigatoriedade([{ codigo: '411', descricao: 'x' }])).toBeNull()
+  })
+  it('ex-MEI: começa no desenquadramento e vira Simples (01)', async () => {
+    const { empresaEfetiva } = await import('./eventos')
+    const cli = { cnpj: '12345678000195', razao_social: 'X', data_abertura: '2022-03-10', regime_tributario: 'mei', procuracao: 'concluida' }
+    const cfg = { competencia_inicio: null, class_trib: null, cnae_prep: null, aliq_rat: null, fap: null, ind_porte: false, desenquadramento_mei: '2026-05-01' }
+    expect(empresaEfetiva(cfg, cli).empresa).toMatchObject({ competencia_inicio: '2026-05-01', class_trib: '01' })
+    expect(empresaEfetiva({ ...cfg, desenquadramento_mei: null }, cli).empresa).toMatchObject({ competencia_inicio: '2022-03-01', class_trib: '04' })
+  })
+})

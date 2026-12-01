@@ -23,6 +23,7 @@ import {
   ehMatriz,
   empresaEfetiva,
   erroDeProcuracao,
+  inicioObrigatoriedade,
   jaExisteNoEsocial,
   idEvento,
   montarLote,
@@ -311,6 +312,7 @@ async function atualizarPendentes(db: SupabaseClient, clienteId: string, amb: Am
   const protocolos = [...new Set((data ?? []).map((e) => e.protocolo).filter(Boolean) as string[])]
   let aguardando = false
   let faltaProcuracao = false
+  let ajusteInicio: string | null = null
   for (const p of protocolos) {
     const r = await consultarLote(amb, p)
     if (r.cdResposta === 101) {
@@ -328,6 +330,12 @@ async function atualizarPendentes(db: SupabaseClient, clienteId: string, amb: Am
       const ok = !!ret && (ret.cdResposta === 201 || ret.cdResposta === 202 || existente)
       const procuracao = !ok && erroDeProcuracao(desc, ocorr)
       if (procuracao) faltaProcuracao = true
+      // 174: início antes da obrigatoriedade → ajusta o mês de início e libera o reenvio automaticamente
+      const obrig = !ok ? inicioObrigatoriedade(ocorr) : null
+      if (obrig) {
+        await db.from('esoc_empresas').update({ competencia_inicio: obrig }).eq('cliente_id', clienteId)
+        ajusteInicio = obrig
+      }
       const { error: e2 } = await db
         .from('esoc_eventos')
         .update({
@@ -338,13 +346,14 @@ async function atualizarPendentes(db: SupabaseClient, clienteId: string, amb: Am
           desc_resposta: desc,
           ocorrencias: ocorr,
           falta_procuracao: procuracao,
+          ...(obrig ? { resolvido: true } : {}),
           processado_em: new Date().toISOString(),
         })
         .eq('id', ev.id)
       if (e2) throw e2
     }
   }
-  return { aguardando, faltaProcuracao }
+  return { aguardando, faltaProcuracao, ajusteInicio }
 }
 
 /** Monta, assina, envia e registra um lote com os eventos dados. */
@@ -438,6 +447,13 @@ export async function processarEmpresa(db: SupabaseClient, clienteId: string, ho
 
   const pend = await atualizarPendentes(db, clienteId, amb)
   if (pend.faltaProcuracao) return { cliente_id: clienteId, acao: 'procuracao', mensagem: MENSAGEM_PROCURACAO, ok: false }
+  if (pend.ajusteInicio)
+    return {
+      cliente_id: clienteId,
+      acao: 'aguardar',
+      mensagem: `Início no eSocial ajustado para ${pend.ajusteInicio.slice(5, 7)}/${pend.ajusteInicio.slice(0, 4)} (início da obrigatoriedade informado pelo eSocial). Reenviando.`,
+      ok: true,
+    }
   if (pend.aguardando)
     return { cliente_id: clienteId, acao: 'aguardar', mensagem: 'Lote ainda em processamento no eSocial. Consulte de novo em instantes.', ok: true }
 
