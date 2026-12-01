@@ -21,6 +21,7 @@ import {
   MENSAGEM_PROCURACAO,
   empresaEfetiva,
   erroDeProcuracao,
+  jaExisteNoEsocial,
   idEvento,
   montarLote,
   montarS1000,
@@ -312,15 +313,18 @@ async function atualizarPendentes(db: SupabaseClient, clienteId: string, amb: Am
     for (const ev of doLote) {
       const ret = r.eventos.find((x) => x.id === ev.id_evento)
       // 201 = sucesso; 202 = sucesso com advertência
-      const ok = !!ret && (ret.cdResposta === 201 || ret.cdResposta === 202)
       const desc = ret?.descResposta ?? r.descResposta
       const ocorr = ret?.ocorrencias ?? r.ocorrencias
+      // Recusado porque já existe no eSocial (enviado por outro sistema): o passo está cumprido, segue para o próximo
+      const existente = !!ret && ret.cdResposta !== 201 && ret.cdResposta !== 202 && jaExisteNoEsocial(desc, ocorr)
+      const ok = !!ret && (ret.cdResposta === 201 || ret.cdResposta === 202 || existente)
       const procuracao = !ok && erroDeProcuracao(desc, ocorr)
       if (procuracao) faltaProcuracao = true
       const { error: e2 } = await db
         .from('esoc_eventos')
         .update({
           status: ok ? 'processado' : 'erro',
+          ...(existente ? { origem: 'existente' } : {}),
           recibo: ret?.recibo ?? null,
           cd_resposta: ret?.cdResposta ?? r.cdResposta,
           desc_resposta: desc,
@@ -390,7 +394,9 @@ export async function processarEmpresa(db: SupabaseClient, clienteId: string, ho
 
   const { data: evs, error: e2 } = await db.from('esoc_eventos').select('id, id_evento, tipo, competencia, status, resolvido, falta_procuracao, protocolo, ambiente').eq('cliente_id', clienteId).eq('ambiente', amb)
   if (e2) throw e2
-  const passo = proximoPasso(emp.competencia_inicio, (evs ?? []) as (LinhaEvento & { falta_procuracao: boolean })[], hoje)
+  const passo = proximoPasso(emp.competencia_inicio, (evs ?? []) as (LinhaEvento & { falta_procuracao: boolean })[], hoje, {
+    tabelasJaEnviadas: !!cfg.tabelas_enviadas,
+  })
   if (passo.acao === 'em_dia') return { cliente_id: clienteId, acao: 'em_dia', mensagem: 'Tudo enviado até o último mês encerrado.', ok: true }
   if (passo.acao === 'aguardar') return { cliente_id: clienteId, acao: 'aguardar', mensagem: passo.motivo, ok: true }
   if (passo.acao === 'corrigir') {

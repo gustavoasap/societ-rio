@@ -63,8 +63,10 @@ export function mesesEntre(de: string, ate: string) {
 
 /** Último mês já encerrado (o anterior ao da data informada): é a última competência que pode ser fechada. */
 export function ultimaCompetenciaFechavel(hoje = new Date()) {
-  const a = hoje.getFullYear()
-  const m = hoje.getMonth() + 1
+  // Sempre pelo horário de Brasília (o servidor roda em UTC): rodando em 01/12, vai até novembro
+  const partes = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).formatToParts(hoje)
+  const a = Number(partes.find((p) => p.type === 'year')!.value)
+  const m = Number(partes.find((p) => p.type === 'month')!.value)
   return m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, '0')}`
 }
 
@@ -211,8 +213,10 @@ export type Passo =
  * do mês de abertura até o último mês encerrado. Enquanto houver lote em processamento, aguarda; com evento
  * recusado (e não liberado), para.
  */
-export function proximoPasso(inicio: string, eventos: EventoRegistrado[], hoje = new Date()): Passo {
-  const processado = (t: TipoEvento) => eventos.some((e) => e.tipo === t && e.status === 'processado')
+export function proximoPasso(inicio: string, todos: EventoRegistrado[], hoje = new Date(), { tabelasJaEnviadas = false } = {}): Passo {
+  // Empresa que já tem S-1000 e S-1005 no eSocial (outro sistema): esses eventos não são enviados nem bloqueiam
+  const eventos = tabelasJaEnviadas ? todos.filter((e) => e.tipo === 'S-1299') : todos
+  const processado = (t: TipoEvento) => tabelasJaEnviadas || eventos.some((e) => e.tipo === t && e.status === 'processado')
   if (eventos.some((e) => e.status === 'enviado')) return { acao: 'aguardar', motivo: 'Há lote em processamento no eSocial.' }
   // Evento recusado para tudo: alguém precisa ler a ocorrência, corrigir e liberar o reenvio (evita reenviar todo dia)
   const recusado = eventos.find((e) => e.status === 'erro' && !e.resolvido)
@@ -241,6 +245,8 @@ export interface ClienteBase {
 
 /** Configuração própria do eSocial (esoc_empresas). Vazio = usa o que está na Base de Clientes. */
 export interface ConfigEsocial {
+  /** Já tem S-1000 e S-1005 no eSocial (enviados por outro sistema): vai direto para o S-1299 */
+  tabelas_enviadas?: boolean
   competencia_inicio: string | null
   class_trib: string | null
   cnae_prep: string
@@ -285,6 +291,18 @@ export interface OcorrenciaRetorno {
 export function erroDeProcuracao(desc: string | null | undefined, ocorrencias: OcorrenciaRetorno[] = []) {
   const textos = [desc ?? '', ...ocorrencias.map((o) => `${o.codigo} ${o.descricao}`)]
   return textos.some((t) => /procura[cç][aã]o|assinante inv[aá]lido|n[aã]o consta como representante/i.test(t)) || ocorrencias.some((o) => o.codigo === '411')
+}
+
+/**
+ * O eSocial recusou porque a informação já existe lá (S-1000/S-1005 já cadastrados com essa validade, ou
+ * competência já fechada por outro sistema)? Nesse caso o passo está cumprido e o envio segue para o próximo.
+ */
+export function jaExisteNoEsocial(desc: string | null | undefined, ocorrencias: OcorrenciaRetorno[] = []) {
+  const textos = [desc ?? '', ...ocorrencias.map((o) => o.descricao)]
+  if (textos.some((t) => /assinatura|certificado|procura[cç][aã]o|assinante/i.test(t))) return false
+  return textos.some((t) =>
+    /j[aá] (existe|consta|cadastrad|foi (enviad|informad|fechad|transmitid))|j[aá] est[aá] fechad|per[ií]odo de validade (conflitante|concomitante|sobrepost|coincidente)|duplicidade|mesmo identificador|registro duplicado/i.test(t),
+  )
 }
 
 export const MENSAGEM_PROCURACAO =

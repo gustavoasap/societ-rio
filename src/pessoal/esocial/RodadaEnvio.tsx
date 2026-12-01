@@ -41,9 +41,11 @@ function Secao({ titulo, icone: I, cor, qtd, children, acao }: { titulo: string;
   )
 }
 
-export function RodadaEnvio({ session, idsIniciais, nomes, eventos, ambiente, atualizar, onClose, onVerAtrasos }: {
+export function RodadaEnvio({ session, idsIniciais, jaTemTabelas, nomes, eventos, ambiente, atualizar, onClose, onVerAtrasos }: {
   session: Session
   idsIniciais: string[]
+  /** Empresas marcadas como "já tem S-1000 e S-1005 no eSocial" */
+  jaTemTabelas: Set<string>
   nomes: Map<string, { razao_social: string; cnpj: string | null }>
   /** Eventos do ambiente atual, sempre os mais recentes (o pai recarrega) */
   eventos: EventoComEmpresa[]
@@ -93,7 +95,7 @@ export function RodadaEnvio({ session, idsIniciais, nomes, eventos, ambiente, at
     const novos: Record<string, ItemRodada> = {}
     for (const id of ids) {
       const evs = atuais.filter((e) => e.cliente_id === id)
-      const proc = (t: string) => evs.some((e) => e.tipo === t && e.status === 'processado')
+      const proc = (t: string) => jaTemTabelas.has(id) || evs.some((e) => e.tipo === t && e.status === 'processado')
       novos[id] = { clienteId: id, idsAntes: evs.map((e) => e.id), tinhaTabelas: proc('S-1000') && proc('S-1005'), estado: 'fila', resultado: null }
     }
     setItens((m) => ({ ...m, ...novos }))

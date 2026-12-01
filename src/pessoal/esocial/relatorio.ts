@@ -8,7 +8,7 @@ export interface EventoRodada {
   tipo: TipoEvento
   competencia: string | null
   status: StatusEvento
-  origem: 'api' | 'manual'
+  origem: 'api' | 'manual' | 'existente'
   resolvido?: boolean
   falta_procuracao: boolean
   enviado_em: string
@@ -68,7 +68,10 @@ export function linhaDaRodada(item: ItemRodada, eventos: EventoRodada[]): LinhaR
   else if (r && PARA.includes(r.acao)) situacao = 'aguardando'
   else if (!r || !r.ok) situacao = 'problema'
   else situacao = 'ok'
-  return { clienteId: item.clienteId, situacao, tinhaTabelas: item.tinhaTabelas, tabelasAgora, meses, mensagem: r?.mensagem ?? null }
+  // O eSocial informou agora que S-1000/S-1005 já existiam lá (outro sistema): conta como "já tinham"
+  const existentes = new Set(novos.filter((e) => e.status === 'processado' && e.origem === 'existente' && e.tipo !== 'S-1299').map((e) => e.tipo))
+  const tinhaTabelas = item.tinhaTabelas || (existentes.has('S-1000') && existentes.has('S-1005'))
+  return { clienteId: item.clienteId, situacao, tinhaTabelas, tabelasAgora, meses, mensagem: r?.mensagem ?? null }
 }
 
 /** Precisa de nova tentativa (falta de procuração, recusa, cadastro incompleto, falha ou lote ainda em processamento). */
