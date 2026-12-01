@@ -41,15 +41,12 @@ Tecnologia: React + Vite + Tailwind (deploy na Vercel) e Supabase (banco, login 
 
 A ferramenta começa **oculta** (só administradores veem) e no ambiente de **produção restrita** (testes, sem valor legal).
 
-1. Rode a migration `20261202000000_esocial_sem_movimento.sql`.
-2. Na Vercel → Settings → Environment Variables, cadastre:
-   - `ESOCIAL_CERT_PFX_BASE64`: o .pfx (e-CNPJ A1) da ASAP em base64 (no PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("asap.pfx"))`).
-   - `ESOCIAL_CERT_SENHA`: a senha do .pfx.
-   - `ESOCIAL_AMBIENTE`: deixe sem valor (produção restrita) até terminar os testes; depois `producao`.
-   - `ESOCIAL_CA_PEM` (só se aparecer erro de certificado do servidor do eSocial): cadeia ICP-Brasil em PEM.
-   - Envio automático diário (opcional): `ESOCIAL_CRON_ATIVO=1`, `CRON_SECRET` (texto aleatório) e `SUPABASE_SERVICE_ROLE_KEY`. O cron (`vercel.json`) roda todo dia e só envia o que falta (na prática, o S-1299 do mês que acabou de encerrar).
-3. Confirme que cada empresa deu procuração eletrônica à ASAP no e-CAC (serviços do eSocial e da DCTFWeb).
-4. Teste na produção restrita; depois troque `ESOCIAL_AMBIENTE` para `producao`, faça um novo deploy e mude a ferramenta para **Disponível**. O histórico é separado por ambiente.
+1. Rode as migrations `20261202000000_esocial_sem_movimento.sql` e `20261202010000_esocial_certificado.sql`.
+2. Na Vercel, a variável `ESOCIAL_CHAVE_CERT` (texto aleatório longo, tipo *Sensitive*) criptografa o certificado guardado. Se for trocada, o certificado precisa ser enviado de novo.
+3. **Certificado do escritório pelo portal** (funciona no celular): em Departamento Pessoal → eSocial sem movimento, um administrador clica em **Cadastrar certificado**, escolhe o .pfx (e-CNPJ A1 da ASAP) e digita a senha. O servidor confere (abre com a senha, está válido, tem CNPJ) e guarda os dois criptografados em `esoc_certificado`; a senha nunca fica aberta no banco nem volta para a tela. Para renovar, é só enviar o novo. Alternativa: `ESOCIAL_CERT_PFX_BASE64` + `ESOCIAL_CERT_SENHA` nas variáveis da Vercel (usadas só se não houver certificado no portal).
+4. Opcionais na Vercel: `ESOCIAL_AMBIENTE=producao` (depois dos testes), `ESOCIAL_CA_PEM` (cadeia ICP-Brasil, só se aparecer erro de certificado do servidor do eSocial) e, para o envio automático diário, `ESOCIAL_CRON_ATIVO=1`, `CRON_SECRET` e `SUPABASE_SERVICE_ROLE_KEY`.
+5. Confirme que cada empresa deu procuração eletrônica à ASAP no e-CAC (serviços do eSocial e da DCTFWeb).
+6. Teste na produção restrita; depois troque `ESOCIAL_AMBIENTE` para `producao`, faça um novo deploy e mude a ferramenta para **Disponível**. O histórico é separado por ambiente.
 
 ## Rodar localmente
 
