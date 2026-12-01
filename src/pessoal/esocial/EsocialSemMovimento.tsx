@@ -787,6 +787,23 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
   const [busca, setBusca] = useState('')
   const [aba, setAba] = useState<'sem' | 'com' | 'atrasos'>('sem')
   const [filtroStatus, setFiltroStatus] = useState<CodigoStatus | ''>('')
+  // MEI fora da lista (regime "MEI" na Base de Clientes); lembrado neste navegador
+  const [desconsiderarMei, setDesconsiderarMei] = useState(() => {
+    try {
+      return localStorage.getItem('esocial-desconsiderar-mei') !== '0'
+    } catch {
+      return true
+    }
+  })
+  const mudarDesconsiderarMei = (v: boolean) => {
+    setDesconsiderarMei(v)
+    setSelecionadas(new Set())
+    try {
+      localStorage.setItem('esocial-desconsiderar-mei', v ? '1' : '0')
+    } catch {
+      // sem armazenamento: vale só nesta visita
+    }
+  }
   // DCTFWeb (Integra Contador, pago) só para o que o eSocial não responder (lembrado neste navegador)
   const [usarDctfweb, setUsarDctfweb] = useState(() => {
     try {
@@ -907,7 +924,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
     return configs
       .filter((cfg) => {
         const cli = clientePorId.get(cfg.cliente_id)
-        return cli?.status !== 'encerrado' && ehMatriz(cli?.cnpj)
+        return cli?.status !== 'encerrado' && ehMatriz(cli?.cnpj) && !(desconsiderarMei && cli?.regime_tributario === 'mei')
       })
       .map((cfg) => {
         const cli = clientePorId.get(cfg.cliente_id) ?? null
@@ -932,7 +949,11 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
         return { cfg, cli, empresa, problemas, passo, procuracaoRecusada, ultimo1299, s1000: st('S-1000'), s1005: st('S-1005'), status }
       })
       .sort((a, b) => (a.cli?.razao_social ?? '').localeCompare(b.cli?.razao_social ?? ''))
-  }, [configs, clientePorId, porEmpresa, ambiente])
+  }, [configs, clientePorId, porEmpresa, ambiente, desconsiderarMei])
+  const meisOcultos = useMemo(
+    () => (desconsiderarMei ? configs.filter((c) => clientePorId.get(c.cliente_id)?.regime_tributario === 'mei' && ehMatriz(clientePorId.get(c.cliente_id)?.cnpj)).length : 0),
+    [configs, clientePorId, desconsiderarMei],
+  )
 
   const daAba = useMemo(() => todasLinhas.filter((l) => (aba === 'com' ? !!l.cfg.com_movimento : !l.cfg.com_movimento)), [todasLinhas, aba])
   const contagemStatus = useMemo(() => {
@@ -1111,6 +1132,10 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
                   />
                 </div>
               )}
+              <label className="flex items-center gap-2 text-sm text-slate-700" title="MEI (regime na Base de Clientes) fica fora da lista, da verificação e do envio">
+                <input type="checkbox" checked={desconsiderarMei} onChange={(e) => mudarDesconsiderarMei(e.target.checked)} />
+                Desconsiderar MEI{meisOcultos ? ` (${meisOcultos})` : ''}
+              </label>
               <button className="btn-secondary" onClick={carregar} title="Atualizar"><RefreshCw className="h-4 w-4" /></button>
             </div>
             {aba === 'sem' && (
