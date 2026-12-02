@@ -647,6 +647,47 @@
   const textoTodos = () => documentos().map((d) => (d.body && d.body.innerText) || "").join("\n");
   class Pausa extends Error {}
 
+  // Listas de escolha do Coletor Nacional (padrão gov.br): campo com rótulo "UF", "Município", "Natureza Jurídica"
+  function campoLista(reRotulo) {
+    return [...document.querySelectorAll("input,select,[role=combobox]")].find((i) => vis(i) && reRotulo.test(limpaRotulo(rotuloDe(i))) && !/protocolo/i.test(limpaRotulo(rotuloDe(i)))) || null;
+  }
+  function valorLista(reRotulo) {
+    const el = campoLista(reRotulo); if (!el) return "";
+    if (el.tagName === "SELECT") return el.selectedOptions[0] && el.value ? el.selectedOptions[0].text : "";
+    const caixa = el.closest(".br-select,.ng-select,mat-select,[class*=select],[class*=Select]") || el.parentElement;
+    return (el.value || (el.getAttribute("aria-label") || "") || (caixa && caixa.querySelector(".ng-value,.mat-select-value-text,[class*=selected]") ? caixa.querySelector(".ng-value,.mat-select-value-text,[class*=selected]").innerText : "")).trim();
+  }
+  async function escolherLista(reRotulo, testes, rotulo, avisos = []) {
+    const ts = testes.filter(Boolean).map(norm);
+    const bate = (txt) => { const n = norm(txt); return ts.some((t) => n === t || n.startsWith(t + " ") || n.endsWith(" " + t) || (t.length >= 4 && n.includes(t))); };
+    const el = await waitFor(() => campoLista(reRotulo), 8000);
+    if (!el) throw new Error(`não achei a lista “${rotulo}” na primeira tela`);
+    if (bate(valorLista(reRotulo))) return; // já está certo (o site completou pelo protocolo)
+    if (el.tagName === "SELECT") { await escolherEl(el, testes, rotulo); return; }
+    const opcoes = () => [...document.querySelectorAll("[role=option],.br-item,mat-option,.ng-option,.dropdown-item,li")].filter((o) => vis(o) && (o.innerText || "").trim() && (o.innerText || "").length < 120);
+    const achaOpcao = () => opcoes().find((o) => ts.some((t) => norm(o.innerText) === t)) || opcoes().find((o) => bate(o.innerText));
+    const abrir = async () => {
+      el.scrollIntoView({ block: "center" }); el.click(); await sleep(400);
+      // a setinha da própria lista (nunca o “Continuar”)
+      const caixa = el.closest(".br-select,.br-input,.ng-select,mat-form-field") || el.parentElement;
+      const bt = caixa && [...caixa.querySelectorAll("button")].find((b) => vis(b) && !/continuar/i.test(textoDe(b)));
+      if (bt && !achaOpcao()) bt.click();
+      await sleep(600);
+    };
+    await abrir();
+    let op = achaOpcao();
+    if (!op) { el.focus(); await msg({ type: "realType", text: testes.filter(Boolean)[0].split(" ")[0] }); await sleep(900); op = achaOpcao(); }
+    if (!op) throw new Error(`não achei “${testes.filter(Boolean)[0]}” na lista ${rotulo}. Escolha à mão e me mande um print dessa lista aberta`);
+    // clica no texto da opção; se não pegar, na bolinha; se não, na linha inteira — e confere a cada tentativa
+    for (const alvo of [op.querySelector("label"), op.querySelector("input[type=radio],input[type=checkbox]"), op]) {
+      if (!alvo) continue;
+      if (!vis(op)) await abrir();
+      alvo.click(); await sleep(700);
+      if (bate(valorLista(reRotulo))) break;
+    }
+    if (!bate(valorLista(reRotulo))) avisos.push(`Confira a lista “${rotulo}” na primeira tela.`);
+  }
+
   function etapasDbe(D, avisos, auto) {
     const v = (k) => D[k] || "";
     const noColetorNac = () => /redesimservicos\.rfb\.gov\.br/i.test(location.host);
@@ -664,10 +705,18 @@
     return [
       { nome: "Início do DBE (UF, município, natureza e protocolo)", nav: true, aqui: () => noColetorNac() && !!protocolo(), fn: async () => {
           for (const id of ["certificado", "domiciliadaNoExterior"]) { const cb = document.getElementById(id); if (cb && cb.checked) await marcarCaixa(cb, false); }
-          const corpo = norm(document.body.innerText);
-          if (!/SAO PAULO/.test(corpo) && !/SÃO PAULO/i.test(document.body.innerText)) avisos.push("Confira UF e município na primeira tela (esperava São Paulo).");
-          if (!corpo.includes(digits(v("natureza_codigo"))) && !/LIMITADA/.test(corpo)) avisos.push("Confira a natureza jurídica na primeira tela (Limitada).");
-          const inp = protocolo(); inp.focus(); inp.value = ""; await msg({ type: "realType", text: v("numero_viabilidade"), tecla: "Tab" }); await sleep(500);
+          const inp = protocolo(); inp.focus(); inp.value = ""; await msg({ type: "realType", text: v("numero_viabilidade"), tecla: "Tab" });
+          // o site costuma completar UF, município e natureza a partir do protocolo; espera um pouco
+          await waitFor(() => valorLista(/^UF\b/i) && valorLista(/^Natureza/i), 6000, 400);
+          // UF e município do endereço da empresa no card ("Cidade/UF"; sem UF = São Paulo)
+          const UFS = { AC: "ACRE", AL: "ALAGOAS", AP: "AMAPA", AM: "AMAZONAS", BA: "BAHIA", CE: "CEARA", DF: "DISTRITO FEDERAL", ES: "ESPIRITO SANTO", GO: "GOIAS", MA: "MARANHAO", MT: "MATO GROSSO", MS: "MATO GROSSO DO SUL", MG: "MINAS GERAIS", PA: "PARA", PB: "PARAIBA", PR: "PARANA", PE: "PERNAMBUCO", PI: "PIAUI", RJ: "RIO DE JANEIRO", RN: "RIO GRANDE DO NORTE", RS: "RIO GRANDE DO SUL", RO: "RONDONIA", RR: "RORAIMA", SC: "SANTA CATARINA", SP: "SAO PAULO", SE: "SERGIPE", TO: "TOCANTINS" };
+          const [munNome, ufSig] = String(v("municipio") || "São Paulo").split("/").map((x) => norm(x));
+          const uf = UFS[ufSig] ? ufSig : "SP";
+          const mun = munNome || "SAO PAULO";
+          await escolherLista(/^UF\b/i, [UFS[uf], uf], "UF", avisos);
+          await waitFor(() => campoLista(/^Munic[ií]pio/i) && !campoLista(/^Munic[ií]pio/i).disabled, 6000, 300);
+          await escolherLista(/^Munic[ií]pio/i, [mun], "Município", avisos);
+          await escolherLista(/^Natureza/i, [digits(v("natureza_codigo")), norm(String(v("natureza_juridica")).replace(/^[\d\-\s]+-\s*/, "")), "SOCIEDADE EMPRESARIA LIMITADA"], "Natureza Jurídica", avisos);
           await clicarTexto(/^Continuar$/i, "button,a,input[type=button],input[type=submit]");
         } },
       { nome: "CPF do sócio 1 (responsável)", nav: true, aqui: () => noCad() && !!campoSel("#cpfResponsavel"), fn: async () => {
@@ -880,6 +929,8 @@
         if (TOPO && !window.frames.length) { mostrarPainel(`${dbe ? "DBE" : "Viabilidade"} de <b>${esc(job.processo.razao)}</b><br>Etapa ${job.passo + 1}/${etapas.length}: ${esc(et.nome)}<br><small>Esperando a tela certa (faça o login gov.br se pedir).</small><br><button id="cr-parar">Parar</button>`);
           store.set({ robo: { tabId: await meuTab(), etapa: `${job.passo + 1}/${etapas.length} ${et.nome}`, esperando: true, url: location.host + location.pathname } }); }
         const bp = document.getElementById("cr-parar"); if (bp) bp.onclick = async () => { await msg({ type: "parar" }); esconderPainel(); };
+        // a tela pode ainda estar sendo montada pelo site: olha de novo daqui a pouco
+        clearTimeout(window.__crRetry); window.__crRetry = setTimeout(() => { if (viva()) executar(); }, 2000);
         return; // outra aba/página continua
       }
       mostrarPainel(`${dbe ? "DBE" : "Viabilidade"} de <b>${esc(job.processo.razao)}</b><br>Etapa ${job.passo + 1}/${etapas.length}: ${esc(et.nome)}<br><button id="cr-parar">Parar</button>`);
