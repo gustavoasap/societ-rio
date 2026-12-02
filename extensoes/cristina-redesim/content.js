@@ -38,6 +38,25 @@
     if (!viva()) { morrer(); return nunca(); }
     return new Promise((res) => { try { chrome.runtime.sendMessage(m, (r) => { void chrome.runtime.lastError; res(r || { ok: false }); }); } catch (_) { morrer(); } });
   }
+  // Digita como teclado de verdade NO CAMPO: seleciona só o conteúdo dele (nunca Ctrl+A na página).
+  // Se o cursor não estiver no campo, não digita nada (devolve false).
+  async function teclar(el, texto, tecla) {
+    try { el.scrollIntoView({ block: "center" }); el.focus(); if (el.select) el.select(); } catch (_) {}
+    if (document.activeElement !== el) return false;
+    await msg({ type: "realType", text: String(texto), tecla, semSelecionarTudo: true });
+    try { const s = window.getSelection(); if (s && s.type === "Range" && !el.contains(s.anchorNode)) s.removeAllRanges(); } catch (_) {}
+    return true;
+  }
+  // Preenche um campo de texto (inclusive dos sites em Angular) e confere; se não pegar, digita como teclado
+  async function escrever(el, texto, tab = false) {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    try { el.focus(); Object.getOwnPropertyDescriptor(proto, "value").set.call(el, texto); } catch (_) { el.value = texto; }
+    fire(el, "input", "keyup", "change");
+    await sleep(200);
+    if (norm(el.value) !== norm(texto) && digits(el.value) !== digits(texto)) await teclar(el, texto);
+    if (tab) { el.blur(); fire(el, "blur", "focusout"); }
+    await sleep(200);
+  }
   async function waitFor(fn, ms = 12000, step = 250) {
     const t0 = Date.now();
     // espera também condições assíncronas (antes, uma condição "async" era aceita na primeira olhada, sem esperar)
@@ -226,7 +245,7 @@
     await sleep(150);
     // campo com máscara que não aceitou: digita como teclado
     if (norm(el.value) !== norm(valor) && digits(el.value) !== digits(valor)) {
-      el.focus(); await msg({ type: "realType", text: String(valor), tecla: "Tab" }); await sleep(300);
+      await teclar(el, valor, "Tab"); await sleep(300);
     }
   }
 
@@ -335,7 +354,7 @@
     el.scrollIntoView({ block: "center" });
     el.focus(); el.value = valor; fire(el, "input", "keyup", "change"); el.blur(); fire(el, "blur", "focusout");
     await sleep(200);
-    if (norm(el.value) !== norm(valor) && digits(el.value) !== digits(valor)) { el.focus(); await msg({ type: "realType", text: String(valor), tecla: "Tab" }); await sleep(400); }
+    if (norm(el.value) !== norm(valor) && digits(el.value) !== digits(valor)) { await teclar(el, valor, "Tab"); await sleep(400); }
   }
   async function marcarId(id, ligado = true, opcional = false) {
     const el = opcional ? await waitFor(() => byId(id), 2500) : await campoId(id);
@@ -537,9 +556,9 @@
   async function preencherEl(el, valor, tab = false) {
     el.scrollIntoView({ block: "center" });
     el.focus(); el.value = valor; fire(el, "input", "keyup", "change");
-    if (tab) { await msg({ type: "realType", text: String(valor), tecla: "Tab" }); await sleep(400); return; }
+    if (tab) { if (!(await teclar(el, valor, "Tab"))) { el.blur(); fire(el, "blur", "focusout"); } await sleep(400); return; }
     el.blur(); fire(el, "blur", "focusout"); await sleep(250);
-    if (norm(el.value) !== norm(valor) && digits(el.value) !== digits(valor)) { el.focus(); await msg({ type: "realType", text: String(valor), tecla: "Tab" }); await sleep(400); }
+    if (norm(el.value) !== norm(valor) && digits(el.value) !== digits(valor)) { await teclar(el, valor, "Tab"); await sleep(400); }
   }
   async function escolherEl(el, testes, rotulo) {
     await waitFor(() => el.options.length > 1, 10000);
@@ -647,45 +666,53 @@
   const textoTodos = () => documentos().map((d) => (d.body && d.body.innerText) || "").join("\n");
   class Pausa extends Error {}
 
-  // Listas de escolha do Coletor Nacional (padrão gov.br): campo com rótulo "UF", "Município", "Natureza Jurídica"
-  function campoLista(reRotulo) {
-    return [...document.querySelectorAll("input,select,[role=combobox]")].find((i) => vis(i) && reRotulo.test(limpaRotulo(rotuloDe(i))) && !/protocolo/i.test(limpaRotulo(rotuloDe(i)))) || null;
+  // Listas de escolha do Coletor Nacional: acha o TEXTO do rótulo ("UF", "Município", "Natureza Jurídica")
+  // e usa a caixa logo abaixo dele, com clique de mouse de verdade — funciona com qualquer tipo de lista.
+  function rotuloNaTela(reRotulo) {
+    return [...document.querySelectorAll("label,span,div,p,strong,b,legend,h4,h5")]
+      .find((e) => vis(e) && reRotulo.test((e.textContent || "").trim()) && (e.textContent || "").trim().length < 40 && ![...e.children].some((f) => reRotulo.test((f.textContent || "").trim()))) || null;
   }
-  function valorLista(reRotulo) {
-    const el = campoLista(reRotulo); if (!el) return "";
-    if (el.tagName === "SELECT") return el.selectedOptions[0] && el.value ? el.selectedOptions[0].text : "";
-    const caixa = el.closest(".br-select,.ng-select,mat-select,[class*=select],[class*=Select]") || el.parentElement;
-    return (el.value || (el.getAttribute("aria-label") || "") || (caixa && caixa.querySelector(".ng-value,.mat-select-value-text,[class*=selected]") ? caixa.querySelector(".ng-value,.mat-select-value-text,[class*=selected]").innerText : "")).trim();
+  function caixaAbaixo(lab) {
+    if (lab.htmlFor && document.getElementById(lab.htmlFor)) return document.getElementById(lab.htmlFor);
+    const r = lab.getBoundingClientRect();
+    for (const dy of [14, 22, 30, 40]) {
+      const el = document.elementFromPoint(r.left + 12, r.bottom + dy);
+      if (el && el !== lab && !lab.contains(el) && el.tagName !== "BODY") {
+        return el.closest("select,ng-select,.ng-select,p-dropdown,.p-dropdown,mat-select,.br-select,[role=combobox],.select,.dropdown") || el;
+      }
+    }
+    return null;
+  }
+  const textoCaixa = (cx) => cx ? (cx.tagName === "SELECT" ? (cx.value && cx.selectedOptions[0] ? cx.selectedOptions[0].text : "") : ([...cx.querySelectorAll("input")].map((i) => i.value).join(" ") + " " + (cx.innerText || "")).trim()) : "";
+  async function cliqueMouse(el) {
+    el.scrollIntoView({ block: "center" }); await sleep(250);
+    const r = el.getBoundingClientRect();
+    const ok = await msg({ type: "realClick", x: r.left + Math.min(r.width / 2, 60), y: r.top + r.height / 2 });
+    if (!ok || !ok.ok) el.click();
+    await sleep(600);
   }
   async function escolherLista(reRotulo, testes, rotulo, avisos = []) {
     const ts = testes.filter(Boolean).map(norm);
     const bate = (txt) => { const n = norm(txt); return ts.some((t) => n === t || n.startsWith(t + " ") || n.endsWith(" " + t) || (t.length >= 4 && n.includes(t))); };
-    const el = await waitFor(() => campoLista(reRotulo), 8000);
-    if (!el) throw new Error(`não achei a lista “${rotulo}” na primeira tela`);
-    if (bate(valorLista(reRotulo))) return; // já está certo (o site completou pelo protocolo)
-    if (el.tagName === "SELECT") { await escolherEl(el, testes, rotulo); return; }
-    const opcoes = () => [...document.querySelectorAll("[role=option],.br-item,mat-option,.ng-option,.dropdown-item,li")].filter((o) => vis(o) && (o.innerText || "").trim() && (o.innerText || "").length < 120);
+    const lab = await waitFor(() => rotuloNaTela(reRotulo), 8000);
+    if (!lab) throw new Error(`não achei o texto “${rotulo}” na primeira tela`);
+    // a caixa pode estar bloqueada até escolher a anterior (ex.: Município depois da UF)
+    const caixa = await waitFor(() => { const cx = caixaAbaixo(lab); return cx && !cx.disabled && !/disabled/i.test(cx.className || "") && cx.getAttribute("aria-disabled") !== "true" && !(cx.querySelector && cx.querySelector("input:disabled")) ? cx : null; }, 8000, 400);
+    if (!caixa) throw new Error(`a caixa de “${rotulo}” não está disponível`);
+    if (bate(textoCaixa(caixa))) return; // já está certo
+    if (caixa.tagName === "SELECT") { await escolherEl(caixa, testes, rotulo); return; }
+    const opcoes = () => [...document.querySelectorAll("[role=option],.br-item,mat-option,.ng-option,.p-dropdown-item,.dropdown-item,li")].filter((o) => vis(o) && (o.innerText || "").trim() && (o.innerText || "").length < 120 && !o.contains(caixa));
     const achaOpcao = () => opcoes().find((o) => ts.some((t) => norm(o.innerText) === t)) || opcoes().find((o) => bate(o.innerText));
-    const abrir = async () => {
-      el.scrollIntoView({ block: "center" }); el.click(); await sleep(400);
-      // a setinha da própria lista (nunca o “Continuar”)
-      const caixa = el.closest(".br-select,.br-input,.ng-select,mat-form-field") || el.parentElement;
-      const bt = caixa && [...caixa.querySelectorAll("button")].find((b) => vis(b) && !/continuar/i.test(textoDe(b)));
-      if (bt && !achaOpcao()) bt.click();
-      await sleep(600);
-    };
-    await abrir();
-    let op = achaOpcao();
-    if (!op) { el.focus(); await msg({ type: "realType", text: testes.filter(Boolean)[0].split(" ")[0] }); await sleep(900); op = achaOpcao(); }
-    if (!op) throw new Error(`não achei “${testes.filter(Boolean)[0]}” na lista ${rotulo}. Escolha à mão e me mande um print dessa lista aberta`);
-    // clica no texto da opção; se não pegar, na bolinha; se não, na linha inteira — e confere a cada tentativa
-    for (const alvo of [op.querySelector("label"), op.querySelector("input[type=radio],input[type=checkbox]"), op]) {
-      if (!alvo) continue;
-      if (!vis(op)) await abrir();
-      alvo.click(); await sleep(700);
-      if (bate(valorLista(reRotulo))) break;
+    await cliqueMouse(caixa);
+    let op = await waitFor(achaOpcao, 2500, 250);
+    if (!op) { // lista grande: digita para filtrar no campo que ficou com o cursor
+      const foco = document.activeElement;
+      if (foco && /^(INPUT|TEXTAREA)$/.test(foco.tagName)) { await teclar(foco, testes.filter(Boolean)[0].split(" ")[0]); op = await waitFor(achaOpcao, 3000, 250); }
     }
-    if (!bate(valorLista(reRotulo))) avisos.push(`Confira a lista “${rotulo}” na primeira tela.`);
+    if (!op) throw new Error(`abri a lista “${rotulo}”, mas não achei “${testes.filter(Boolean)[0]}”. Escolha à mão e me mande um print com essa lista aberta`);
+    await cliqueMouse(op.querySelector("label") || op);
+    if (!bate(textoCaixa(caixaAbaixo(lab)))) { const op2 = achaOpcao(); if (op2) { op2.click(); await sleep(600); } }
+    if (!bate(textoCaixa(caixaAbaixo(lab)))) avisos.push(`Confira a lista “${rotulo}” na primeira tela.`);
   }
 
   function etapasDbe(D, avisos, auto) {
@@ -705,18 +732,16 @@
     return [
       { nome: "Início do DBE (UF, município, natureza e protocolo)", nav: true, aqui: () => noColetorNac() && !!protocolo(), fn: async () => {
           for (const id of ["certificado", "domiciliadaNoExterior"]) { const cb = document.getElementById(id); if (cb && cb.checked) await marcarCaixa(cb, false); }
-          const inp = protocolo(); inp.focus(); inp.value = ""; await msg({ type: "realType", text: v("numero_viabilidade"), tecla: "Tab" });
-          // o site costuma completar UF, município e natureza a partir do protocolo; espera um pouco
-          await waitFor(() => valorLista(/^UF\b/i) && valorLista(/^Natureza/i), 6000, 400);
           // UF e município do endereço da empresa no card ("Cidade/UF"; sem UF = São Paulo)
           const UFS = { AC: "ACRE", AL: "ALAGOAS", AP: "AMAPA", AM: "AMAZONAS", BA: "BAHIA", CE: "CEARA", DF: "DISTRITO FEDERAL", ES: "ESPIRITO SANTO", GO: "GOIAS", MA: "MARANHAO", MT: "MATO GROSSO", MS: "MATO GROSSO DO SUL", MG: "MINAS GERAIS", PA: "PARA", PB: "PARAIBA", PR: "PARANA", PE: "PERNAMBUCO", PI: "PIAUI", RJ: "RIO DE JANEIRO", RN: "RIO GRANDE DO NORTE", RS: "RIO GRANDE DO SUL", RO: "RONDONIA", RR: "RORAIMA", SC: "SANTA CATARINA", SP: "SAO PAULO", SE: "SERGIPE", TO: "TOCANTINS" };
           const [munNome, ufSig] = String(v("municipio") || "São Paulo").split("/").map((x) => norm(x));
           const uf = UFS[ufSig] ? ufSig : "SP";
           const mun = munNome || "SAO PAULO";
           await escolherLista(/^UF\b/i, [UFS[uf], uf], "UF", avisos);
-          await waitFor(() => campoLista(/^Munic[ií]pio/i) && !campoLista(/^Munic[ií]pio/i).disabled, 6000, 300);
           await escolherLista(/^Munic[ií]pio/i, [mun], "Município", avisos);
           await escolherLista(/^Natureza/i, [digits(v("natureza_codigo")), norm(String(v("natureza_juridica")).replace(/^[\d\-\s]+-\s*/, "")), "SOCIEDADE EMPRESARIA LIMITADA"], "Natureza Jurídica", avisos);
+          const inp = protocolo(); await escrever(inp, v("numero_viabilidade"), true);
+          if (inp.value.replace(/\s/g, "") !== v("numero_viabilidade")) throw new Error("não consegui escrever o protocolo da viabilidade");
           await clicarTexto(/^Continuar$/i, "button,a,input[type=button],input[type=submit]");
         } },
       { nome: "CPF do sócio 1 (responsável)", nav: true, aqui: () => noCad() && !!campoSel("#cpfResponsavel"), fn: async () => {

@@ -542,7 +542,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
           const target = { tabId: sender.tab.id };
           if (!anexados.has(target.tabId)) { await chrome.debugger.attach(target, "1.3"); anexados.add(target.tabId); }
           const k = (type, key, code, vk, mod = 0) => chrome.debugger.sendCommand(target, "Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk, modifiers: mod });
-          await k("rawKeyDown", "a", "KeyA", 65, 2); await k("keyUp", "a", "KeyA", 65, 2);
+          // (antes: Ctrl+A aqui — se o cursor não estivesse no campo, selecionava a página inteira)
+          if (!msg.semSelecionarTudo) { await k("rawKeyDown", "a", "KeyA", 65, 2); await k("keyUp", "a", "KeyA", 65, 2); }
           await chrome.debugger.sendCommand(target, "Input.insertText", { text: msg.text });
           if (msg.tecla === "Tab") { await k("rawKeyDown", "Tab", "Tab", 9); await k("keyUp", "Tab", "Tab", 9); }
           return reply({ ok: true });
