@@ -666,6 +666,28 @@
   const textoTodos = () => documentos().map((d) => (d.body && d.body.innerText) || "").join("\n");
   class Pausa extends Error {}
 
+  // Texto que vem DEPOIS de uma bolinha/caixa (até o próximo campo)
+  function textoDepois(inp) {
+    if (inp.id) { const ls = [...document.querySelectorAll(`label[for="${CSS.escape(inp.id)}"]`)]; if (ls.length === 1 && ls[0].innerText.trim()) return limpaRotulo(ls[0].innerText); }
+    let t = "", n = inp.nextSibling;
+    while (n && t.length < 80) {
+      if (n.nodeType === 1 && (n.matches("input,select,textarea") || n.querySelector("input,select,textarea"))) break;
+      t += " " + (n.textContent || ""); n = n.nextSibling;
+    }
+    t = t.replace(/\s+/g, " ").trim();
+    if (!t && inp.parentElement && inp.parentElement.tagName === "LABEL") t = inp.parentElement.innerText.trim();
+    return limpaRotulo(t);
+  }
+  // Sócio na lista do QSA: o elemento mais "fundo" com o nome (ou o CPF), sem a lixeira
+  function socioNaLista(nome, cpf) {
+    const n = norm(nome), d = digits(cpf);
+    const cands = [...document.querySelectorAll("a,span,td,div,strong,b,p")].filter((e) => vis(e) && (e.innerText || "").length < 200 && !e.querySelector(".fa-trash,[class*=trash],[class*=lixeira],[title*=xclu]"));
+    const porNome = n && cands.filter((e) => norm(e.innerText) === n || norm(e.innerText).startsWith(n + " ")).sort((a, b) => a.innerText.length - b.innerText.length)[0];
+    const porCpf = d.length === 11 && cands.filter((e) => digits(e.innerText).includes(d)).sort((a, b) => a.innerText.length - b.innerText.length)[0];
+    const alvo = porNome || porCpf;
+    return alvo ? (alvo.closest("a") || alvo) : null;
+  }
+
   // Listas de escolha do Coletor Nacional: acha o TEXTO do rótulo ("UF", "Município", "Natureza Jurídica")
   // e usa a caixa logo abaixo dele, com clique de mouse de verdade — funciona com qualquer tipo de lista.
   function rotuloNaTela(reRotulo) {
@@ -734,6 +756,7 @@
       { nome, aqui: () => noCad() && !!campoSel(chave), fn: async () => { await msg({ type: "aceitarAlerta" }); await preencher(); } }
     ];
     const qtd = parseInt(v("qtd_socios") || "1", 10) || 1;
+    const linkDados = () => [...document.querySelectorAll("a,button,li,span")].find((x) => vis(x) && /^Dados do S[óo]cio$/i.test(textoDe(x))) || null;
     return [
       { nome: "Início do DBE (UF, município, natureza e protocolo)", nav: true, aqui: () => noColetorNac() && !!protocolo(), fn: async () => {
           for (const id of ["certificado", "domiciliadaNoExterior"]) { const cb = document.getElementById(id); if (cb && cb.checked) await marcarCaixa(cb, false); }
@@ -782,8 +805,9 @@
         await preencherSel("#emailRepresentante", v("socio_1_email"), "e-mail do representante");
       }),
       ...secao("Porte da Empresa", /^Porte da Empresa$/i, "[name=porteSimples]", async () => {
-        const quer = /^EPP\b/i.test(v("enquadramento")) ? /pequeno porte/i : /^microempresa$/i;
-        const r = [...document.getElementsByName("porteSimples")].find((x) => quer.test(limpaRotulo(rotuloDe(x))));
+        // no coletor o texto de cada opção vem DEPOIS da bolinha ("◯ Microempresa ◯ Empresa de Pequeno Porte")
+        const quer = /^EPP\b/i.test(v("enquadramento")) ? /pequeno porte/i : /^micro\s*empresa$/i;
+        const r = [...document.getElementsByName("porteSimples")].find((x) => quer.test(textoDepois(x)));
         if (!r) throw new Error("não achei a opção de porte " + (v("enquadramento") || "Microempresa"));
         if (!(await marcarRadio(r))) throw new Error("não consegui marcar o porte da empresa");
       }),
@@ -808,10 +832,11 @@
         await preencherSel("#emailContabilista", K.email, "e-mail do contabilista");
       }),
       { nome: "Abrir “Quadro de Sócios”", nav: true, aqui: () => temMenu() && !campoSel("[name=naturezaEventoSocio]"), fn: async () => { const a = await waitFor(() => linkMenu(/^Quadro de S[óo]cios$/i), 10000); if (!a) throw new Error("não achei “Quadro de Sócios” no menu"); a.click(); } },
-      { nome: "Sócio 1 na lista", nav: true, aqui: () => noCad() && !![...document.querySelectorAll("a")].find((a) => vis(a) && digits(textoDe(a)).includes(digits(v("socio_1_cpf")))), fn: async () => {
-          [...document.querySelectorAll("a")].find((a) => vis(a) && digits(textoDe(a)).includes(digits(v("socio_1_cpf")))).click();
+      // na lista de sócios, o clicável é o NOME (fica rosa ao passar o mouse); procura pelo nome ou pelo CPF
+      { nome: "Sócio 1 na lista", nav: true, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !linkDados() && !!socioNaLista(v("socio_1_nome"), v("socio_1_cpf")), fn: async () => {
+          await cliqueMouse(socioNaLista(v("socio_1_nome"), v("socio_1_cpf")));
         } },
-      { nome: "Dados do Sócio 1", nav: true, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !!linkMenu(/^Dados do S[óo]cio$/i), fn: async () => { linkMenu(/^Dados do S[óo]cio$/i).click(); } },
+      { nome: "Dados do Sócio 1", nav: true, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !!linkDados(), fn: async () => { await cliqueMouse(linkDados()); } },
       { nome: "Sócio 1: entrada e participação", aqui: () => noCad() && !!campoSel("[name=naturezaEventoSocio]"), fn: async () => {
           await escolherSel("[name=naturezaEventoSocio]", ["Entrada de sócio/administrador", "Entrada de sócio"], "natureza do evento");
           await preencherSel("#valorParticipacaoTotalSocio", v("socio_1_participacao") || v("capital_social_2c"), "participação no capital (R$)");
