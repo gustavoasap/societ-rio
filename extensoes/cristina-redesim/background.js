@@ -561,6 +561,22 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
             func: () => { window.confirm = () => true; window.alert = () => {}; } });
           return reply({ ok: true });
         }
+        case "chamarNaPagina": {
+          // Executa o clique na própria página (mundo da página): links "javascript:funcao(args)" chamam a função
+          const [r] = await chrome.scripting.executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId || 0] }, world: "MAIN", args: [msg.sel],
+            func: (sel) => {
+              const e = document.querySelector(sel); if (!e) return "sem";
+              const h = (e.getAttribute && e.getAttribute("href")) || "";
+              const m = h.match(/^javascript:\s*([\w.$]+)\s*\((.*)\)\s*;?\s*$/i);
+              if (m) {
+                const args = m[2].trim() ? m[2].split(",").map((a) => { a = a.trim(); if (/^'.*'$|^".*"$/.test(a)) return a.slice(1, -1); if (a !== "" && !isNaN(a)) return Number(a); if (a === "true" || a === "false") return a === "true"; return a; }) : [];
+                const fn = m[1].split(".").reduce((o, k) => (o ? o[k] : undefined), window);
+                if (typeof fn === "function") { fn(...args); return "chamou"; }
+              }
+              e.click(); return "clicou";
+            } });
+          return reply({ ok: true, data: r && r.result });
+        }
         case "realClick": {
           // Clique de mouse de verdade na posição da tela (para bolinhas desenhadas por cima do campo)
           const target = { tabId: sender.tab.id };

@@ -709,9 +709,24 @@
   async function cliqueMouse(el) {
     el.scrollIntoView({ block: "center" }); await sleep(250);
     const r = el.getBoundingClientRect();
-    const ok = await msg({ type: "realClick", x: r.left + Math.min(r.width / 2, 60), y: r.top + r.height / 2 });
+    let x = r.left + Math.min(r.width / 2, 60), y = r.top + r.height / 2, ok = null;
+    // dentro de um quadro (iframe), a posição precisa ser somada à do quadro na tela inteira
+    try {
+      let w = window;
+      while (w !== w.top) { const fe = w.frameElement; if (!fe) throw new Error("quadro de outro site"); const fr = fe.getBoundingClientRect(); x += fr.left + fe.clientLeft; y += fr.top + fe.clientTop; w = w.parent; }
+      ok = await msg({ type: "realClick", x, y });
+    } catch (_) { ok = null; }
     if (!ok || !ok.ok) el.click();
     await sleep(600);
+  }
+  // Links "javascript:funcao(...)" (ex.: Dados do Sócio → iniciaDetalheQsa('qsaDadosSocio', 0)): o Chrome
+  // bloqueia esse clique vindo da extensão, então a função é chamada na própria página.
+  let _seqClique = 0;
+  async function clicarNaPagina(el) {
+    const tag = "c" + Date.now() + "_" + (++_seqClique); el.setAttribute("data-cr-clique", tag);
+    const r = await msg({ type: "chamarNaPagina", sel: `[data-cr-clique="${tag}"]` });
+    if (!r || !r.ok) el.click();
+    await sleep(900);
   }
   async function escolherLista(reRotulo, testes, rotulo, avisos = []) {
     const ts = testes.filter(Boolean).map(norm);
@@ -756,7 +771,7 @@
       { nome, aqui: () => noCad() && !!campoSel(chave), fn: async () => { await msg({ type: "aceitarAlerta" }); await preencher(); } }
     ];
     const qtd = parseInt(v("qtd_socios") || "1", 10) || 1;
-    const botaoNovoSocio = () => [...document.querySelectorAll("a,button,input[type=button]")].find((x) => vis(x) && /novo s[óo]cio/i.test(textoDe(x))) || null;
+    const botaoNovoSocio = () => document.getElementById("btNovoSocio") || [...document.querySelectorAll("a,button,input[type=button]")].find((x) => vis(x) && /novo s[óo]cio/i.test(textoDe(x) + " " + (x.value || ""))) || null;
     const botaoEnderecoSocio = () => [...document.querySelectorAll("a,button,input[type=button]")].find((x) => vis(x) && /endere[cç]o do s[óo]cio/i.test(textoDe(x))) || null;
     const campoPorRotulo = (re) => [...document.querySelectorAll("input:not([type=hidden]):not([type=checkbox]):not([type=radio])")].find((i) => vis(i) && !i.disabled && re.test(limpaRotulo(rotuloDe(i)))) || null;
     // Formulário "Identificação do Sócio/Administrador": natureza → (libera) qualificação 49 e participação
@@ -785,7 +800,7 @@
     };
     // botão que salva o endereço e volta para a lista (clicado numa etapa própria, porque troca de página)
     const botaoSalvarEndSocio = () => [...document.querySelectorAll("button,a,input[type=button],input[type=submit]")].find((b) => vis(b) && /^(salvar|gravar|confirmar|ir para lista de qsa)$/i.test(textoDe(b))) || null;
-    const linkDados = () => [...document.querySelectorAll("a,button,li,span")].find((x) => vis(x) && /^Dados do S[óo]cio$/i.test(textoDe(x))) || null;
+    const linkDados = () => [...document.querySelectorAll("a")].find((x) => vis(x) && (/qsaDadosSocio/.test(x.getAttribute("href") || "") || /^Dados do S[óo]cio$/i.test(textoDe(x)))) || null;
     return [
       { nome: "Início do DBE (UF, município, natureza e protocolo)", nav: true, aqui: () => noColetorNac() && !!protocolo(), fn: async () => {
           for (const id of ["certificado", "domiciliadaNoExterior"]) { const cb = document.getElementById(id); if (cb && cb.checked) await marcarCaixa(cb, false); }
@@ -867,23 +882,23 @@
           if (!linkDados()) {
             const s = socioNaLista(v("socio_1_nome"), v("socio_1_cpf"));
             if (!s) throw new Error(`não achei ${v("socio_1_nome")} (${v("socio_1_cpf")}) na lista de sócios`);
-            await cliqueMouse(s);
-            if (!(await waitFor(() => linkDados() || campoSel("[name=naturezaEventoSocio]"), 5000, 250))) { s.click(); await waitFor(() => linkDados() || campoSel("[name=naturezaEventoSocio]"), 5000, 250); }
+            s.click(); // abre o painel recolhido do sócio (onde ficam “Dados do Sócio” e “Endereço do Sócio”)
+            if (!(await waitFor(() => linkDados() || campoSel("[name=naturezaEventoSocio]"), 4000, 250))) { await cliqueMouse(s); await waitFor(() => linkDados() || campoSel("[name=naturezaEventoSocio]"), 5000, 250); }
           }
-          const d = linkDados(); if (d) await cliqueMouse(d);
+          const d = linkDados(); if (d) await clicarNaPagina(d);
         } },
-      { nome: "Dados do Sócio 1", nav: true, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !!linkDados(), fn: async () => { await cliqueMouse(linkDados()); } },
+      { nome: "Dados do Sócio 1", nav: true, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !!linkDados(), fn: async () => { await clicarNaPagina(linkDados()); } },
       { nome: "Sócio 1: entrada, qualificação e participação", aqui: () => noCad() && !!campoSel("[name=naturezaEventoSocio]"), fn: async () => {
           await dadosSocioQsa(1, false);
         } },
       // Mais sócios: Ir para lista de QSA → Novo sócio/administrador → dados → endereço (um por um)
       ...Array.from({ length: Math.max(0, qtd - 1) }, (_, k) => k + 2).flatMap((n) => [
         { nome: `Voltar para a lista de QSA (sócio ${n})`, nav: true, aqui: () => noCad() && !!campoSel("#botaoListaQsa"), fn: async () => { (await achar("#botaoListaQsa", "IR PARA LISTA DE QSA")).click(); } },
-        { nome: `Novo sócio ${n}`, nav: true, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !!botaoNovoSocio(), fn: async () => { await cliqueMouse(botaoNovoSocio()); } },
+        { nome: `Novo sócio ${n}`, nav: true, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !!botaoNovoSocio(), fn: async () => { await clicarNaPagina(botaoNovoSocio()); } },
         { nome: `Sócio ${n}: dados (${v(`socio_${n}_nome`)})`, aqui: () => noCad() && !!campoSel("[name=naturezaEventoSocio]"), fn: async () => { await dadosSocioQsa(n, true); } },
-        { nome: `Sócio ${n}: abrir endereço`, nav: true, aqui: () => noCad() && !!botaoEnderecoSocio(), fn: async () => { await cliqueMouse(botaoEnderecoSocio()); } },
+        { nome: `Sócio ${n}: abrir endereço`, nav: true, aqui: () => noCad() && !!botaoEnderecoSocio(), fn: async () => { await clicarNaPagina(botaoEnderecoSocio()); } },
         { nome: `Sócio ${n}: endereço`, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !!campoPorRotulo(/^CEP$/i), fn: async () => { await enderecoSocioQsa(n); } },
-        { nome: `Sócio ${n}: salvar e voltar para a lista`, nav: true, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !!campoPorRotulo(/^CEP$/i) && !!botaoSalvarEndSocio(), fn: async () => { await cliqueMouse(botaoSalvarEndSocio()); } }
+        { nome: `Sócio ${n}: salvar e voltar para a lista`, nav: true, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !!campoPorRotulo(/^CEP$/i) && !!botaoSalvarEndSocio(), fn: async () => { await clicarNaPagina(botaoSalvarEndSocio()); } }
       ]),
       { nome: "Verificar Pendências", menu: true, aqui: () => !!btVerificar(), fn: async () => {
           const b = btVerificar();
@@ -905,13 +920,13 @@
           const t = campoSel("#btTransmitir"); if (t) { t.scrollIntoView({ block: "center" }); t.style.outline = "4px solid #ad1457"; }
         } },
       ...(auto ? [
-        { nome: "Transmitir", nav: true, aqui: () => noCad() && !!campoSel("#btTransmitir"), fn: async () => {
+        { nome: "Transmitir", nav: true, menu: true, aqui: () => noCad() && !!campoSel("#btTransmitir"), fn: async () => {
             const { job: j } = await store.get("job"); j.textoAntes = textoTodos().slice(0, 20000); await store.set({ job: j });
             await msg({ type: "aceitarConfirm" });
             (await achar("#btTransmitir", "TRANSMITIR")).click();
             await confirmarModal(4000);
           } },
-        { nome: "Conferir transmissão e atualizar o portal", aqui: () => noCad() && window === window.top, fn: async () => {
+        { nome: "Conferir transmissão e atualizar o portal", menu: true, aqui: () => noCad() && window === window.top, fn: async () => {
             let ok = false, erro = null;
             await waitFor(async () => {
               await confirmarModal(0);
