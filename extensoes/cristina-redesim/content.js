@@ -720,7 +720,12 @@
     const noColetorNac = () => /redesimservicos\.rfb\.gov\.br/i.test(location.host);
     const noCad = () => /receita\.fazenda\.gov\.br$/i.test(location.host);
     const linkMenu = (re) => [...document.querySelectorAll("a")].find((a) => vis(a) && re.test(textoDe(a)));
-    const temMenu = () => noCad() && !!(document.getElementById("finalizacao") || linkMenu(/^Finalizar Preenchimento$/i));
+    // Menu lateral do coletor (FCPJ: Eventos, Identificação… Contabilista; QSA: Quadro de Sócios)
+    const temMenu = () => noCad() && !!linkMenu(/^(Identifica[cç][aã]o|Dados para Contato|Contabilista|Quadro de S[óo]cios|Porte da Empresa)$/i);
+    // “Verificar Pendências” e “Finalizar Preenchimento” podem estar em qualquer lugar da tela (não no menu lateral)
+    const acao = (id, re) => { const e = document.getElementById(id); if (e && vis(e)) return e; return [...document.querySelectorAll("a,button,input[type=button],input[type=submit]")].find((x) => vis(x) && re.test(textoDe(x))) || null; };
+    const btVerificar = () => noCad() ? acao("verificarPendencias", /^Verificar Pend[eê]ncias$/i) : null;
+    const btFinalizar = () => noCad() ? acao("finalizacao", /^Finalizar Preenchimento$/i) : null;
     const socio = (n) => ({ cep: v(`socio_${n}_cep`), numero: v(`socio_${n}_numero`), complemento: v(`socio_${n}_complemento`), tipo: v(`socio_${n}_tipo_logr`), logradouro: v(`socio_${n}_logradouro`), bairro: v(`socio_${n}_bairro`), municipio: v(`socio_${n}_municipio`) });
     const protocolo = () => [...document.querySelectorAll("input")].find((i) => vis(i) && /protocolo/i.test(limpaRotulo(rotuloDe(i)) + " " + (i.getAttribute("formcontrolname") || "") + " " + (i.placeholder || "")));
     // abre uma seção pelo menu (quadro do menu) e preenche (quadro da seção)
@@ -807,19 +812,19 @@
           await preencherSel("#valorParticipacaoTotalSocio", v("socio_1_participacao") || v("capital_social_2c"), "participação no capital (R$)");
         } },
       { nome: "Voltar para a lista de sócios", nav: true, aqui: () => noCad() && !!campoSel("#botaoListaQsa"), fn: async () => { (await achar("#botaoListaQsa", "IR PARA LISTA DE QSA")).click(); } },
-      ...(qtd > 1 ? [{ nome: "Outros sócios", aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !temMenu(), fn: async () => {
+      ...(qtd > 1 ? [{ nome: "Outros sócios", aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !![...document.querySelectorAll("a,button,input[type=button]")].find((x) => vis(x) && /novo s[óo]cio/i.test(textoDe(x))), fn: async () => {
           throw new Pausa(`Esta empresa tem ${qtd} sócios. Incluí o sócio 1. Inclua os outros em “Novo sócio/administrador” (participação de cada: ${Array.from({ length: qtd - 1 }, (_, i) => v(`socio_${i + 2}_participacao`)).join(", ")}; marque que não é residente no exterior) e clique em Continuar aqui.`);
         } }] : []),
-      { nome: "Verificar Pendências", aqui: () => temMenu(), fn: async () => {
-          const b = document.getElementById("verificarPendencias") || linkMenu(/^Verificar Pend[eê]ncias$/i);
+      { nome: "Verificar Pendências", aqui: () => !!btVerificar(), fn: async () => {
+          const b = btVerificar();
           if (!b) throw new Error("não achei “Verificar Pendências”");
           b.click(); await sleep(4500);
           const vermelhas = pendenciasVermelhas();
           if (vermelhas.length) throw new Error("o coletor mostrou PENDÊNCIA (vermelho): " + vermelhas.join(" | ") + ". Parei sem transmitir");
           await fecharAvisosEsperar();
         } },
-      { nome: "Finalizar Preenchimento", nav: true, aqui: () => temMenu(), fn: async () => {
-          const b = document.getElementById("finalizacao") || linkMenu(/^Finalizar Preenchimento$/i); b.click();
+      { nome: "Finalizar Preenchimento", nav: true, aqui: () => !!btFinalizar(), fn: async () => {
+          btFinalizar().click();
         } },
       { nome: "Ciência e CNAEs", aqui: () => noCad() && !!(campoSel("#btTransmitir") || document.getElementsByName("condicaoAtividade").length || document.getElementsByName("condicaoEstabelecimento").length), fn: async () => {
           for (const cb of document.getElementsByName("condicaoEstabelecimento")) if (!(await marcarCaixa(cb, true))) throw new Error("não consegui marcar “Manifesto ciência… SIM”");
