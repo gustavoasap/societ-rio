@@ -40,7 +40,8 @@
   }
   async function waitFor(fn, ms = 12000, step = 250) {
     const t0 = Date.now();
-    while (Date.now() - t0 < ms) { try { const v = fn(); if (v) return v; } catch (_) {} await sleep(step); }
+    // espera também condições assíncronas (antes, uma condição "async" era aceita na primeira olhada, sem esperar)
+    while (Date.now() - t0 < ms) { try { const v = await fn(); if (v) return v; } catch (_) {} await sleep(step); }
     return null;
   }
   const fire = (el, ...tipos) => tipos.forEach((t) => el.dispatchEvent(new Event(t, { bubbles: true })));
@@ -103,8 +104,19 @@
 
   // ---------------- painel (só na janela principal) ----------------
   let painel = null;
+  // Páginas com quadros (frameset, como o coletor da Receita): o painel vai no maior quadro
+  function ondePainel() {
+    const frameset = (d) => { try { return !!(d && d.body && d.body.tagName === "FRAMESET"); } catch (_) { return false; } };
+    if (TOPO) return !frameset(document);
+    let topDoc = null; try { topDoc = window.top.document; } catch (_) { return false; }
+    if (!frameset(topDoc)) return false;
+    const area = (w) => { try { return w.innerWidth * w.innerHeight; } catch (_) { return 0; } };
+    const minha = area(window);
+    for (let i = 0; i < window.top.frames.length; i++) if (window.top.frames[i] !== window && area(window.top.frames[i]) > minha) return false;
+    return true;
+  }
   function mostrarPainel(html, cor = "#ad1457") {
-    if (!TOPO) return;
+    if (!ondePainel()) return;
     if (!painel) {
       painel = document.createElement("div");
       painel.id = "cristina-painel";
@@ -508,6 +520,267 @@
       ] : [])
     ];
   }
+
+  // =====================================================================
+  // 2c) ROTEIRO DO DBE DE ABERTURA – Coletor Nacional (Receita Federal)
+  // Aprendido da aula do Gustavo (02/12/2026) + regras escritas por ele. Tudo vem do card do processo,
+  // exceto o contabilista (ASAP), que é sempre o mesmo. O coletor da Receita usa quadros (menu à esquerda,
+  // seção à direita): cada quadro só faz as etapas que estão nele.
+  // =====================================================================
+  const CONTABILISTA = {
+    cnpj: "63843813000163", classif: "Escritório Individual", uf: "MG", seq: "019939", tipo: "Originário", nome: "ASAP ASSESSORIA CONTABIL LTDA",
+    cpfResp: "157.179.916-81", classifResp: "Profissional", ufResp: "MG", seqResp: "134456", tipoResp: "Originário",
+    cep: "31255720", numero: "410", complemento: "APARTAMENTO 102", ddd: "31", tel: "82306053", email: "legalizacao@asapcont.com"
+  };
+  const campoSel = (sel, doc = document) => [...doc.querySelectorAll(sel)].find((e) => vis(e) && !e.disabled) || null;
+  async function achar(sel, rotulo, ms = 15000) { const e = await waitFor(() => campoSel(sel), ms); if (!e) throw new Error(`não achei o campo “${rotulo || sel}”`); return e; }
+  async function preencherEl(el, valor, tab = false) {
+    el.scrollIntoView({ block: "center" });
+    el.focus(); el.value = valor; fire(el, "input", "keyup", "change");
+    if (tab) { await msg({ type: "realType", text: String(valor), tecla: "Tab" }); await sleep(400); return; }
+    el.blur(); fire(el, "blur", "focusout"); await sleep(250);
+    if (norm(el.value) !== norm(valor) && digits(el.value) !== digits(valor)) { el.focus(); await msg({ type: "realType", text: String(valor), tecla: "Tab" }); await sleep(400); }
+  }
+  async function escolherEl(el, testes, rotulo) {
+    await waitFor(() => el.options.length > 1, 10000);
+    const opts = [...el.options].filter((o) => o.value !== "" || o.text.trim());
+    const ts = testes.filter(Boolean).map(norm);
+    const o = ts.map((t) => opts.find((x) => norm(x.text) === t)).find(Boolean) ||
+      ts.map((t) => opts.find((x) => norm(x.text).endsWith(t) || norm(x.text).startsWith(t))).find(Boolean) ||
+      ts.map((t) => t.length >= 4 && opts.find((x) => norm(x.text).includes(t))).find(Boolean);
+    if (!o) throw new Error(`a opção “${testes.filter(Boolean)[0]}” (${rotulo}) não existe. Opções: ${opts.map((x) => x.text.trim()).filter(Boolean).slice(0, 8).join(", ")}`);
+    if (el.value !== o.value) { el.value = o.value; fire(el, "input", "change"); }
+    await sleep(400);
+  }
+  async function escolherSel(sel, testes, rotulo, opcional = false) {
+    const el = opcional ? await waitFor(() => campoSel(sel), 2500) : await achar(sel, rotulo);
+    if (!el) return false; await escolherEl(el, testes, rotulo); return true;
+  }
+  async function preencherSel(sel, valor, rotulo, tab = false) { if (valor === undefined || valor === null || valor === "") return; await preencherEl(await achar(sel, rotulo), valor, tab); }
+  // Caixa de marcar que pode ser desenhada por cima do campo de verdade (como as do final do coletor)
+  async function marcarCaixa(cb, ligado = true) {
+    if (cb.checked === ligado) return true;
+    const alvo = vis(cb) ? cb : [cb.nextElementSibling, cb.parentElement, cb.closest("label,td")].find((e) => e && vis(e)) || cb;
+    alvo.click(); await sleep(250);
+    if (cb.checked !== ligado) { cb.click(); await sleep(150); }
+    if (cb.checked !== ligado) { cb.checked = ligado; fire(cb, "input", "change"); }
+    return cb.checked === ligado;
+  }
+  // Complemento do card ("Apt. 73, Bloco B", "BL 03 AP64"...) → [{tipo:"BLOCO", valor:"B"}, {tipo:"APARTAMENTO", valor:"73"}]
+  const TIPO_COMPL = { BLOCO: "BLOCO", BLOC: "BLOCO", BL: "BLOCO", TORRE: "TORRE", TR: "TORRE", QUADRA: "QUADRA", QD: "QUADRA", LOTE: "LOTE", LT: "LOTE",
+    APARTAMENTO: "APARTAMENTO", APTO: "APARTAMENTO", APT: "APARTAMENTO", AP: "APARTAMENTO", CASA: "CASA", CS: "CASA", SALA: "SALA", SL: "SALA",
+    CONJUNTO: "CONJUNTO", CONJ: "CONJUNTO", CJ: "CONJUNTO", ANDAR: "ANDAR", AND: "ANDAR", LOJA: "LOJA", LJ: "LOJA", BOX: "BOX", FUNDOS: "FUNDOS", FDS: "FUNDOS" };
+  const ORDEM_COMPL = ["BLOCO", "TORRE", "QUADRA", "LOTE"];
+  function partesComplementoDbe(txt) {
+    const t = norm(txt).replace(/[,;]/g, " ");
+    const re = /\b(BLOCO|BLOC|BL|TORRE|TR|QUADRA|QD|LOTE|LT|APARTAMENTO|APTO|APT|AP|CASA|CS|SALA|SL|CONJUNTO|CONJ|CJ|ANDAR|AND|LOJA|LJ|BOX|FUNDOS|FDS)\.?\s*([A-Z0-9][A-Z0-9\-\/]*)?/g;
+    const out = []; let m;
+    while ((m = re.exec(t))) out.push({ tipo: TIPO_COMPL[m[1]], valor: (m[2] || "").trim() });
+    out.sort((a, b) => (ORDEM_COMPL.includes(b.tipo) ? 1 : 0) - (ORDEM_COMPL.includes(a.tipo) ? 1 : 0));
+    return out.length ? out : null;
+  }
+  async function complementoDbe(txt, avisos, quem) {
+    if (!txt) return;
+    const partes = partesComplementoDbe(txt);
+    if (!partes) { avisos.push(`Complemento “${txt}” (${quem}) não começa com APTO/BLOCO/SALA…: preencha à mão.`); return; }
+    const btn = await achar("#btnComplemGroup", "botão … do complemento");
+    btn.click();
+    await waitFor(() => campoSel("[name=tipoComplemento]"), 8000);
+    for (let i = 0; i < partes.length; i++) {
+      let sels = [...document.getElementsByName("tipoComplemento")].filter(vis);
+      if (i >= sels.length) {
+        // procura um botão de adicionar outra linha no pop-up
+        const pop = sels[0] && (sels[0].closest(".modal,[role=dialog],.ui-dialog,.popover") || sels[0].closest("form") || document);
+        const add = pop && [...pop.querySelectorAll("button,a,input[type=button]")].find((b) => vis(b) && b.id !== "btnSaveComp" && /^\+$|adicionar|incluir|novo/i.test(textoDe(b) || b.title || ""));
+        if (add) { add.click(); await waitFor(() => [...document.getElementsByName("tipoComplemento")].filter(vis).length > i, 4000); }
+        sels = [...document.getElementsByName("tipoComplemento")].filter(vis);
+      }
+      const sel = sels[Math.min(i, sels.length - 1)];
+      const descs = [...document.querySelectorAll("[name=descricaoComplemento],#descricaoComplemento")].filter(vis);
+      const desc = descs[Math.min(i, descs.length - 1)];
+      await escolherEl(sel, [partes[i].tipo], "tipo de complemento");
+      if (desc && partes[i].valor) await preencherEl(desc, partes[i].valor);
+    }
+    const salvar = await achar("#btnSaveComp", "botão verde Salvar do complemento");
+    salvar.click(); await sleep(900);
+  }
+  // CEP + Tab; se a Receita não trouxer o endereço, preenche pelo card
+  async function enderecoDbe(suf, d, avisos, quem) {
+    await preencherSel(`#cep${suf}`, digits(d.cep), `CEP (${quem})`, true);
+    const logr = await waitFor(() => { const e = campoSel(`#logradouro${suf}`); return e && e.value.trim() ? e : null; }, 7000, 300);
+    if (!logr) {
+      avisos.push(`O CEP de ${quem} não trouxe o endereço: preenchi pelo card, confira.`);
+      if (d.tipo) await escolherSel(`[name=descricaoTipoLogradouro${suf}]`, [d.tipo], "tipo de logradouro", true).catch(() => {});
+      if (d.logradouro) await preencherSel(`#logradouro${suf}`, d.logradouro, "logradouro").catch(() => {});
+      if (d.bairro) await preencherSel(`#bairro${suf}`, d.bairro, "bairro").catch(() => {});
+      if (d.municipio) await preencherSel(`[name=nomeMunicipio${suf}]`, d.municipio, "município").catch(() => {});
+    }
+    await preencherSel(`#numero${suf}`, d.numero, `número (${quem})`);
+    await complementoDbe(d.complemento, avisos, quem);
+  }
+  // Pendências vermelhas na tela (em qualquer quadro da página)
+  function documentos() {
+    const docs = [];
+    const andar = (w) => { try { if (w.document) docs.push(w.document); } catch (_) { return; } for (let i = 0; i < w.frames.length; i++) andar(w.frames[i]); };
+    try { andar(window.top); } catch (_) { andar(window); }
+    return docs;
+  }
+  function pendenciasVermelhas() {
+    const achadas = [];
+    for (const doc of documentos()) {
+      const win = doc.defaultView; if (!win || !doc.body) continue;
+      for (const el of doc.querySelectorAll("img,i,span,svg,td,li,div,font")) {
+        const r = el.getBoundingClientRect(); if (!r.width || !r.height) continue;
+        const marca = ((el.getAttribute("src") || "") + " " + (el.getAttribute("class") || "") + " " + (el.getAttribute("title") || "") + " " + (el.getAttribute("alt") || "")).toLowerCase();
+        let vermelho = /erro|error|vermelh|impediment|bloque|danger|fa-times-circle|pendencia-grave/.test(marca) && !/advert|warning|alert-warning|amarel/.test(marca);
+        if (!vermelho && el.childElementCount === 0 && (el.textContent || "").trim().length <= 3) {
+          const m = (win.getComputedStyle(el).color || "").match(/(\d+),\s*(\d+),\s*(\d+)/);
+          if (m && +m[1] > 170 && +m[2] < 80 && +m[3] < 80) vermelho = true;
+        }
+        if (!vermelho) continue;
+        const linha = (el.closest("tr,li,p") || el.parentElement || el).innerText.replace(/\s+/g, " ").trim();
+        if (linha && linha.length > 3 && !achadas.includes(linha)) achadas.push(linha.slice(0, 160));
+      }
+    }
+    return achadas.slice(0, 6);
+  }
+  const textoTodos = () => documentos().map((d) => (d.body && d.body.innerText) || "").join("\n");
+  class Pausa extends Error {}
+
+  function etapasDbe(D, avisos, auto) {
+    const v = (k) => D[k] || "";
+    const noColetorNac = () => /redesimservicos\.rfb\.gov\.br/i.test(location.host);
+    const noCad = () => /receita\.fazenda\.gov\.br$/i.test(location.host);
+    const linkMenu = (re) => [...document.querySelectorAll("a")].find((a) => vis(a) && re.test(textoDe(a)));
+    const temMenu = () => noCad() && !!(document.getElementById("finalizacao") || linkMenu(/^Finalizar Preenchimento$/i));
+    const socio = (n) => ({ cep: v(`socio_${n}_cep`), numero: v(`socio_${n}_numero`), complemento: v(`socio_${n}_complemento`), tipo: v(`socio_${n}_tipo_logr`), logradouro: v(`socio_${n}_logradouro`), bairro: v(`socio_${n}_bairro`), municipio: v(`socio_${n}_municipio`) });
+    const protocolo = () => [...document.querySelectorAll("input")].find((i) => vis(i) && /protocolo/i.test(limpaRotulo(rotuloDe(i)) + " " + (i.getAttribute("formcontrolname") || "") + " " + (i.placeholder || "")));
+    // abre uma seção pelo menu (quadro do menu) e preenche (quadro da seção)
+    const secao = (nome, reMenu, chave, preencher) => [
+      { nome: `Abrir “${nome}”`, nav: true, aqui: () => temMenu() && !campoSel(chave), fn: async () => { const a = await waitFor(() => linkMenu(reMenu), 10000); if (!a) throw new Error(`não achei “${nome}” no menu`); a.click(); } },
+      { nome, aqui: () => noCad() && !!campoSel(chave), fn: async () => { await msg({ type: "aceitarAlerta" }); await preencher(); } }
+    ];
+    const qtd = parseInt(v("qtd_socios") || "1", 10) || 1;
+    return [
+      { nome: "Início do DBE (UF, município, natureza e protocolo)", nav: true, aqui: () => noColetorNac() && !!protocolo(), fn: async () => {
+          for (const id of ["certificado", "domiciliadaNoExterior"]) { const cb = document.getElementById(id); if (cb && cb.checked) await marcarCaixa(cb, false); }
+          const corpo = norm(document.body.innerText);
+          if (!/SAO PAULO/.test(corpo) && !/SÃO PAULO/i.test(document.body.innerText)) avisos.push("Confira UF e município na primeira tela (esperava São Paulo).");
+          if (!corpo.includes(digits(v("natureza_codigo"))) && !/LIMITADA/.test(corpo)) avisos.push("Confira a natureza jurídica na primeira tela (Limitada).");
+          const inp = protocolo(); inp.focus(); inp.value = ""; await msg({ type: "realType", text: v("numero_viabilidade"), tecla: "Tab" }); await sleep(500);
+          await clicarTexto(/^Continuar$/i, "button,a,input[type=button],input[type=submit]");
+        } },
+      { nome: "CPF do sócio 1 (responsável)", nav: true, aqui: () => noCad() && !!campoSel("#cpfResponsavel"), fn: async () => {
+          await preencherSel("#cpfResponsavel", v("socio_1_cpf"), "CPF do responsável");
+          (await achar("#btn_ok", "botão RECUPERAR")).click();
+        } },
+      ...secao("Identificação", /^Identifica[cç][aã]o$/i, "#capitalSocial", async () => {
+        const nao = await waitFor(() => [...document.querySelectorAll("button,a,input[type=button]")].find((b) => vis(b) && /^N[ÃA]O$/i.test(textoDe(b))), 4000);
+        if (nao) { nao.click(); await sleep(600); }
+        await preencherSel("#capitalSocial", v("capital_social_2c"), "Capital Social");
+        if (v("nome_fantasia_card")) await preencherSel("#nomeFantasiaEstab", v("nome_fantasia_card"), "Nome Fantasia");
+      }),
+      ...secao("Dados para Contato", /^Dados para Contato$/i, "#ddd1Estab", async () => {
+        await preencherSel("#ddd1Estab", v("tel_ddd"), "DDD"); await preencherSel("#telefone1Estab", v("tel_8"), "Telefone 1");
+        await preencherSel("#emailEstab", v("email"), "Correio Eletrônico");
+        await enderecoDbe("Correspondencia", socio(1), avisos, "correspondência (endereço do sócio 1)");
+      }),
+      ...secao("Representante/Preposto", /^Representante\s*\/\s*Preposto$/i, "#nomeRespPj", async () => {
+        const rep = [...document.getElementsByName("REPRESENTANTE_PREPOSTO")].find((r) => /^Representante$/i.test(limpaRotulo(rotuloDe(r))));
+        if (rep && !rep.checked) await marcarRadio(rep);
+        const cpf = campoSel("#cpfRespPj"); if (cpf && !digits(cpf.value)) await preencherEl(cpf, v("socio_1_cpf"));
+        await preencherSel("#nomeRespPj", v("socio_1_nome"), "Nome do Representante");
+        await escolherSel("[name=qualificacaoRespPj]", ["49 - Sócio-Administrador", "Sócio-Administrador"], "qualificação do representante");
+      }),
+      ...secao("Endereço do Representante", /^Endere[cç]o do Representante/i, "#cepRepresentante", async () => {
+        await enderecoDbe("Representante", socio(1), avisos, "representante (sócio 1)");
+        await preencherSel("#dddRepresentante", v("socio_1_tel_ddd"), "DDD do representante"); await preencherSel("#telefoneRepresentante", v("socio_1_tel_8"), "Telefone do representante");
+        await preencherSel("#emailRepresentante", v("socio_1_email"), "e-mail do representante");
+      }),
+      ...secao("Porte da Empresa", /^Porte da Empresa$/i, "[name=porteSimples]", async () => {
+        const quer = /^EPP\b/i.test(v("enquadramento")) ? /pequeno porte/i : /^microempresa$/i;
+        const r = [...document.getElementsByName("porteSimples")].find((x) => quer.test(limpaRotulo(rotuloDe(x))));
+        if (!r) throw new Error("não achei a opção de porte " + (v("enquadramento") || "Microempresa"));
+        if (!(await marcarRadio(r))) throw new Error("não consegui marcar o porte da empresa");
+      }),
+      ...secao("Contabilista", /^Contabilista$/i, "#cpfCnpjContab", async () => {
+        const K = CONTABILISTA;
+        await preencherSel("#cpfCnpjContab", K.cnpj, "CNPJ do contabilista");
+        await escolherSel("#classifCrcContab,[name=classifCrcContab]", [K.classif], "classificação CRC");
+        await escolherSel("[name=ufCrcContab]", [K.uf], "UF CRC");
+        const ok = await waitFor(() => [...document.querySelectorAll("button,input[type=button]")].find((b) => vis(b) && /^OK$/i.test(textoDe(b))), 2500);
+        if (ok) { ok.click(); await sleep(1200); }
+        await preencherSel("#sequencialCrcContab", K.seq, "SEQ CRC"); await escolherSel("[name=tipoCrcContab]", [K.tipo], "tipo CRC");
+        await preencherSel("#nomeEmpresarialContab", K.nome, "nome do contabilista");
+        await preencherSel("#cpfRespContab", K.cpfResp, "CPF do contador responsável");
+        await escolherSel("[name=classiCrcRespContab]", [K.classifResp], "classificação CRC (responsável)", true);
+        await escolherSel("[name=ufCrcRespContab]", [K.ufResp], "UF CRC (responsável)");
+        await preencherSel("#sequencialCrcRespContab", K.seqResp, "SEQ CRC (responsável)"); await escolherSel("[name=tipoCrcRespContab]", [K.tipoResp], "tipo CRC (responsável)");
+      }),
+      ...secao("Endereço do Contabilista", /^Endere[cç]o do Contabilista/i, "#cepContabilista", async () => {
+        const K = CONTABILISTA;
+        await enderecoDbe("Contabilista", { cep: K.cep, numero: K.numero, complemento: K.complemento }, avisos, "contabilista");
+        await preencherSel("#dddContabilista", K.ddd, "DDD do contabilista"); await preencherSel("#telefoneContabilista", K.tel, "telefone do contabilista");
+        await preencherSel("#emailContabilista", K.email, "e-mail do contabilista");
+      }),
+      { nome: "Abrir “Quadro de Sócios”", nav: true, aqui: () => temMenu() && !campoSel("[name=naturezaEventoSocio]"), fn: async () => { const a = await waitFor(() => linkMenu(/^Quadro de S[óo]cios$/i), 10000); if (!a) throw new Error("não achei “Quadro de Sócios” no menu"); a.click(); } },
+      { nome: "Sócio 1 na lista", nav: true, aqui: () => noCad() && !![...document.querySelectorAll("a")].find((a) => vis(a) && digits(textoDe(a)).includes(digits(v("socio_1_cpf")))), fn: async () => {
+          [...document.querySelectorAll("a")].find((a) => vis(a) && digits(textoDe(a)).includes(digits(v("socio_1_cpf")))).click();
+        } },
+      { nome: "Dados do Sócio 1", nav: true, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !!linkMenu(/^Dados do S[óo]cio$/i), fn: async () => { linkMenu(/^Dados do S[óo]cio$/i).click(); } },
+      { nome: "Sócio 1: entrada e participação", aqui: () => noCad() && !!campoSel("[name=naturezaEventoSocio]"), fn: async () => {
+          await escolherSel("[name=naturezaEventoSocio]", ["Entrada de sócio/administrador", "Entrada de sócio"], "natureza do evento");
+          await preencherSel("#valorParticipacaoTotalSocio", v("socio_1_participacao") || v("capital_social_2c"), "participação no capital (R$)");
+        } },
+      { nome: "Voltar para a lista de sócios", nav: true, aqui: () => noCad() && !!campoSel("#botaoListaQsa"), fn: async () => { (await achar("#botaoListaQsa", "IR PARA LISTA DE QSA")).click(); } },
+      ...(qtd > 1 ? [{ nome: "Outros sócios", aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !temMenu(), fn: async () => {
+          throw new Pausa(`Esta empresa tem ${qtd} sócios. Incluí o sócio 1. Inclua os outros em “Novo sócio/administrador” (participação de cada: ${Array.from({ length: qtd - 1 }, (_, i) => v(`socio_${i + 2}_participacao`)).join(", ")}; marque que não é residente no exterior) e clique em Continuar aqui.`);
+        } }] : []),
+      { nome: "Verificar Pendências", aqui: () => temMenu(), fn: async () => {
+          const b = document.getElementById("verificarPendencias") || linkMenu(/^Verificar Pend[eê]ncias$/i);
+          if (!b) throw new Error("não achei “Verificar Pendências”");
+          b.click(); await sleep(4500);
+          const vermelhas = pendenciasVermelhas();
+          if (vermelhas.length) throw new Error("o coletor mostrou PENDÊNCIA (vermelho): " + vermelhas.join(" | ") + ". Parei sem transmitir");
+          await fecharAvisosEsperar();
+        } },
+      { nome: "Finalizar Preenchimento", nav: true, aqui: () => temMenu(), fn: async () => {
+          const b = document.getElementById("finalizacao") || linkMenu(/^Finalizar Preenchimento$/i); b.click();
+        } },
+      { nome: "Ciência e CNAEs", aqui: () => noCad() && !!(campoSel("#btTransmitir") || document.getElementsByName("condicaoAtividade").length || document.getElementsByName("condicaoEstabelecimento").length), fn: async () => {
+          for (const cb of document.getElementsByName("condicaoEstabelecimento")) if (!(await marcarCaixa(cb, true))) throw new Error("não consegui marcar “Manifesto ciência… SIM”");
+          const ativ = [...document.getElementsByName("condicaoAtividade")];
+          for (const cb of ativ) await marcarCaixa(cb, true);
+          const faltam = ativ.filter((cb) => !cb.checked).length;
+          if (faltam) throw new Error(`${faltam} CNAE(s) ficaram sem marcar na finalização`);
+          const t = campoSel("#btTransmitir"); if (t) { t.scrollIntoView({ block: "center" }); t.style.outline = "4px solid #ad1457"; }
+        } },
+      ...(auto ? [
+        { nome: "Transmitir", nav: true, aqui: () => noCad() && !!campoSel("#btTransmitir"), fn: async () => {
+            const { job: j } = await store.get("job"); j.textoAntes = textoTodos().slice(0, 20000); await store.set({ job: j });
+            await msg({ type: "aceitarConfirm" });
+            (await achar("#btTransmitir", "TRANSMITIR")).click();
+            await confirmarModal(4000);
+          } },
+        { nome: "Conferir transmissão e atualizar o portal", aqui: () => noCad() && window === window.top, fn: async () => {
+            let ok = false, erro = null;
+            await waitFor(async () => {
+              await confirmarModal(0);
+              const t = textoTodos();
+              ok = /transmitid[oa]|transmiss[aã]o (realizada|efetuada|conclu)|com sucesso|recibo de entrega|n[uú]mero do recibo|foi recebid/i.test(t);
+              erro = (errosNaTela()[0] || null);
+              return ok || erro;
+            }, 90000, 1500);
+            if (!ok) throw new Error(erro ? `a Receita não aceitou: ${erro}` : "cliquei em Transmitir, mas não vi a confirmação em 90 s. Confira no coletor e mude o DBE no portal à mão");
+            const { job: j } = await store.get("job");
+            const r = await msg({ type: "salvarDbe", id: j.processo.id });
+            if (!r.ok) throw new Error(`DBE transmitido, mas não consegui atualizar o portal: ${r.error}. Mude o DBE para Em análise à mão`);
+            j.concluidoTexto = `${j.processo.razao}: DBE transmitido e marcado como Em análise no portal.`; await store.set({ job: j });
+          } }
+      ] : [])
+    ];
+  }
+
   // Números de protocolo na tela (3 letras + 10 números, ex.: SPN2633893093); os "SP…" vêm primeiro
   function numerosNaTela() {
     const t = (document.body && document.body.innerText) || "";
@@ -550,7 +823,8 @@
       if (!job || !job.ativo) return;
       const D = Object.fromEntries((job.dic || []).map((x) => [x.chave, x.valor]));
       const avisos = job.log || [];
-      const etapas = etapasAbertura(D, avisos, !!job.autoFinalizar);
+      const dbe = job.roteiro === "dbe_abertura";
+      const etapas = dbe ? etapasDbe(D, avisos, !!job.autoFinalizar) : etapasAbertura(D, avisos, !!job.autoFinalizar);
       if (job.tabId && job.tabId !== (await meuTab())) {
         // Outra aba é a da Cristina. Se ESTA aba está na tela que ela precisa agora (ex.: o login do gov.br
         // abriu o Redesim numa aba nova), pede para assumir o trabalho. Quem decide é o background.
@@ -560,6 +834,21 @@
         const r = await msg({ type: "assumir" });
         if (!r.ok || !r.data) return;
         continue; // agora esta aba é a dela
+      }
+      if (job.pausado) { // esperando o Gustavo fazer algo à mão (ex.: incluir outros sócios)
+        {
+          mostrarPainel(`⏸️ <b>${esc(job.processo.razao)}</b><br>${esc(job.pausado)}<br><button id="cr-cont">Continuar</button><button id="cr-parar">Parar</button>`, "#e65100");
+          const bc = document.getElementById("cr-cont"); if (bc) bc.onclick = async () => { const { job: j } = await store.get("job"); if (j) { j.pausado = null; j.passo++; await store.set({ job: j }); } };
+          const bp = document.getElementById("cr-parar"); if (bp) bp.onclick = async () => { await msg({ type: "parar" }); esconderPainel(); };
+        }
+        return;
+      }
+      if (job.passo >= etapas.length && job.concluidoTexto) {
+        await msg({ type: "soltar" });
+        const txt = job.concluidoTexto + (avisos.length ? " Atenção: " + avisos.join(" ") : "");
+        await msg({ type: "fim", status: "concluida", texto: txt });
+        mostrarPainel(`✅ ${esc(job.concluidoTexto)}` + (job.naFila ? "<br><small>Indo para a próxima da fila…</small>" : "") + (avisos.length ? `<br><small>⚠️ ${avisos.map(esc).join("<br>⚠️ ")}</small>` : ""), "#2e7d32");
+        return;
       }
       if (job.passo >= etapas.length && job.numero) {
         await msg({ type: "soltar" });
@@ -571,9 +860,10 @@
       }
       if (job.passo >= etapas.length) {
         await msg({ type: "soltar" });
-        const txt = `${job.processo.razao}: preenchi a viabilidade pelo card do processo. Revise e clique em “Finalizar Solicitação”.` + (avisos.length ? " Atenção: " + avisos.join(" ") : "");
+        const botaoFinal = dbe ? "TRANSMITIR" : "Finalizar Solicitação";
+        const txt = `${job.processo.razao}: preenchi ${dbe ? "o DBE" : "a viabilidade"} pelo card do processo. Revise e clique em “${botaoFinal}”.` + (avisos.length ? " Atenção: " + avisos.join(" ") : "");
         await msg({ type: "fim", status: "revisar", texto: txt });
-        mostrarPainel(`✋ Preenchi <b>${esc(job.processo.razao)}</b> pelo card.<br>Revise e clique você em <b>Finalizar Solicitação</b> (contornei de rosa).` + (avisos.length ? `<br><small>⚠️ ${avisos.map(esc).join("<br>⚠️ ")}</small>` : "") +
+        mostrarPainel(`✋ Preenchi <b>${esc(job.processo.razao)}</b> pelo card.<br>Revise e clique você em <b>${botaoFinal}</b> (contornei de rosa).` + (avisos.length ? `<br><small>⚠️ ${avisos.map(esc).join("<br>⚠️ ")}</small>` : "") +
           (job.naFila ? `<br><button id="cr-prox">Já finalizei: próxima da fila</button><button id="cr-parar-fila">Parar a fila</button>` : ""), "#2e7d32");
         if (job.naFila) {
           document.getElementById("cr-prox").onclick = async () => { mostrarPainel("Indo para a próxima…"); await msg({ type: "proximaFila" }); };
@@ -587,12 +877,12 @@
         // etapa de navegação já feita (você abriu a tela direto)? pula para a primeira etapa desta página
         const prox = etapas.findIndex((e, i) => i > job.passo && e.aqui());
         if (prox > job.passo && etapas.slice(job.passo, prox).every((e) => e.nav)) { job.passo = prox; await store.set({ job }); continue; }
-        if (TOPO) { mostrarPainel(`Viabilidade de <b>${esc(job.processo.razao)}</b><br>Etapa ${job.passo + 1}/${etapas.length}: ${esc(et.nome)}<br><small>Esperando a tela certa (faça o login gov.br se pedir).</small><br><button id="cr-parar">Parar</button>`);
+        if (TOPO && !window.frames.length) { mostrarPainel(`${dbe ? "DBE" : "Viabilidade"} de <b>${esc(job.processo.razao)}</b><br>Etapa ${job.passo + 1}/${etapas.length}: ${esc(et.nome)}<br><small>Esperando a tela certa (faça o login gov.br se pedir).</small><br><button id="cr-parar">Parar</button>`);
           store.set({ robo: { tabId: await meuTab(), etapa: `${job.passo + 1}/${etapas.length} ${et.nome}`, esperando: true, url: location.host + location.pathname } }); }
         const bp = document.getElementById("cr-parar"); if (bp) bp.onclick = async () => { await msg({ type: "parar" }); esconderPainel(); };
         return; // outra aba/página continua
       }
-      mostrarPainel(`Viabilidade de <b>${esc(job.processo.razao)}</b><br>Etapa ${job.passo + 1}/${etapas.length}: ${esc(et.nome)}<br><button id="cr-parar">Parar</button>`);
+      mostrarPainel(`${dbe ? "DBE" : "Viabilidade"} de <b>${esc(job.processo.razao)}</b><br>Etapa ${job.passo + 1}/${etapas.length}: ${esc(et.nome)}<br><button id="cr-parar">Parar</button>`);
       store.set({ robo: { tabId: await meuTab(), etapa: `${job.passo + 1}/${etapas.length} ${et.nome}`, esperando: false, url: location.host + location.pathname } });
       const bp = document.getElementById("cr-parar"); if (bp) bp.onclick = async () => { await msg({ type: "parar" }); esconderPainel(); };
       try {
@@ -605,6 +895,12 @@
           atual.passo = job.passo + 1; atual.log = avisos; await store.set({ job: atual });
         }
       } catch (e) {
+        if (e instanceof Pausa) { // precisa de você (ex.: incluir outros sócios); o resto continua depois
+          const { job: j } = await store.get("job"); if (j) { j.pausado = e.message; j.log = avisos; await store.set({ job: j }); }
+          await msg({ type: "soltar" });
+          await msg({ type: "pausa", texto: `${job.processo.razao}: ${e.message}` });
+          continue;
+        }
         await msg({ type: "soltar" });
         await msg({ type: "fim", status: "erro", texto: `${job.processo.razao}: parei em “${et.nome}” – ${e.message}.` });
         mostrarPainel(`⚠️ Parei em <b>${esc(et.nome)}</b>:<br>${esc(e.message)}.<br><small>Termine à mão ou corrija o card e peça de novo.</small>`, "#c62828");

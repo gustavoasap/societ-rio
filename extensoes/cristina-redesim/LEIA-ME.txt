@@ -1,4 +1,4 @@
-CRISTINA – VIABILIDADE E DBE (ASAP) · versão 0.5
+CRISTINA – VIABILIDADE E DBE (ASAP) · versão 0.6
 
 O QUE ELA FAZ
 Preenche a viabilidade (consulta prévia) no VRE | REDESIM SP com os dados do processo
@@ -23,14 +23,21 @@ INSTALAR (igual à Cláudia)
 5. Clique em "Baixar aula" e mande o arquivo para o Claude: ele revisa os passos,
    corrige o que ficou frágil e devolve uma Cristina mais esperta.
 
-DBE (aprendendo – versão 0.5)
-1. No popup, aba "DBE": aparecem os processos com número da viabilidade e DBE pendente.
-2. Clique no nome do processo → "Aprender o DBE com o processo em destaque".
-3. Abra o coletor do DBE e preencha normalmente até o fim. Se o painel rosa NÃO aparecer
-   no site, clique em "Ligar a Cristina no site desta aba", aceite e atualize a página.
-4. "Terminei: salvar a aula" → "Baixar aula" → mande ao Claude com prints das telas.
-Ela já conhece todos os dados dos sócios do card (CPF, RG, nascimento, estado civil,
-regime de bens, filiação, endereço residencial...), capital social e o nº da viabilidade.
+DBE DE ABERTURA (versão 0.6) – Coletor Nacional
+Popup → aba "DBE" (só aparecem os processos com DBE "Pendente" e número da viabilidade).
+Marque e clique em "Fazer os N DBEs em sequência". Esteja logado no gov.br.
+Ela faz, lendo do card: protocolo da viabilidade; CPF do sócio 1; Identificação ("Não" na
+caixa, capital social, nome fantasia); Dados para contato (DDD + telefone com 8 dígitos,
+e-mail da empresa, endereço de correspondência = endereço do sócio 1 pelo CEP, número e
+complemento – bloco antes do apartamento); Representante (nome do sócio 1, Sócio-
+Administrador); Endereço do representante (sócio 1, telefone e e-mail do sócio); Porte
+(pelo enquadramento); Contabilista e endereço do contabilista (dados fixos da ASAP);
+Quadro de sócios (entrada de sócio, participação = capital dividido igual).
+Mais de 1 sócio: inclui o sócio 1 e PAUSA para você incluir os outros (mostra o valor de
+cada um); depois clique em Continuar no painel.
+Verificar Pendências: advertência (amarela) ignora; pendência vermelha → PARA e avisa.
+Finalizar → marca "Manifesto ciência… SIM" e todos os CNAEs → TRANSMITIR (com "Finalizar/
+transmitir sozinha" ligado) → confere a confirmação → no portal: DBE "Em análise".
 
 VÁRIOS DE UMA VEZ (fila)
 1. No popup, filtre por Todos / Abertura / Alteração (e busque por nome ou CNPJ).

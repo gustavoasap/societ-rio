@@ -62,11 +62,31 @@ const CAMPOS_PROC = "id,tipo,status,razao_social,nome_fantasia,cnpj,municipio,na
 // etapa "viabilidade": viabilidade pendente. etapa "dbe": já tem número da viabilidade e o DBE está pendente.
 async function pendentes(etapa = "viabilidade") {
   const filtro = etapa === "dbe" ? "status_dbe=eq.pendente&numero_viabilidade=not.is.null" : "status_viabilidade=eq.pendente";
-  const lista = await rest(`soc_processos?select=id,tipo,razao_social,nome_fantasia,cnpj,municipio,status,status_viabilidade,numero_viabilidade,created_at,enquadramento,natureza_juridica,objeto_social,cep,numero,cnae_principal,iptu,area_estabelecimento,area_imovel&tipo=in.(abertura,alteracao)&${filtro}&order=created_at.desc&limit=200`);
+  const lista = await rest(`soc_processos?select=id,tipo,razao_social,nome_fantasia,cnpj,municipio,status,status_viabilidade,numero_viabilidade,created_at,enquadramento,natureza_juridica,objeto_social,cep,numero,cnae_principal,iptu,area_estabelecimento,area_imovel,capital_social,telefone,email,socios&tipo=in.(abertura,alteracao)&${filtro}&order=created_at.desc&limit=200`);
   return (lista || []).filter((p) => !/conclu|cancel|arquiv/i.test(p.status || ""))
     .map((p) => ({ id: p.id, tipo: p.tipo, razao_social: p.razao_social, nome_fantasia: p.nome_fantasia, cnpj: p.cnpj, municipio: p.municipio,
       numero_viabilidade: p.numero_viabilidade, status_viabilidade: p.status_viabilidade,
-      faltando: etapa === "dbe" ? [] : faltandoDe(p), sabeFazer: etapa === "dbe" ? false : p.tipo === "abertura" }));
+      qtdSocios: Array.isArray(p.socios) ? p.socios.filter((s) => s && (s.cpf || s.nome)).length : 0,
+      faltando: etapa === "dbe" ? faltandoDbe(p) : faltandoDe(p), sabeFazer: p.tipo === "abertura" }));
+}
+
+// O que falta no card para a Cristina conseguir fazer o DBE
+function faltandoDbe(p) {
+  const f = [];
+  if (p.tipo !== "abertura") return f;
+  const s = (Array.isArray(p.socios) ? p.socios.filter((x) => x && (x.cpf || x.nome)) : [])[0];
+  if (!p.numero_viabilidade) f.push("número da viabilidade");
+  if (p.capital_social == null || p.capital_social === "") f.push("capital social");
+  if (!p.email) f.push("e-mail da empresa");
+  if (soDigitos(p.telefone).length < 10) f.push("telefone da empresa (com DDD)");
+  if (!s) { f.push("sócios"); return f; }
+  if (soDigitos(s.cpf).length !== 11) f.push("CPF do sócio 1");
+  if (!s.nome) f.push("nome do sócio 1");
+  if (soDigitos(s.cep).length !== 8) f.push("CEP do sócio 1");
+  if (!s.numero) f.push("número do endereço do sócio 1");
+  if (soDigitos(s.telefone).length < 10) f.push("telefone do sócio 1 (com DDD)");
+  if (!s.email) f.push("e-mail do sócio 1");
+  return f;
 }
 
 // O que falta no card para a Cristina conseguir fazer a viabilidade
@@ -170,6 +190,25 @@ function dicionario(p) {
     add(`socio_${n}_complemento`, r("complemento residencial"), s.complemento);
   });
   add("qtd_socios", "Quantidade de sócios", socios.length || "");
+  // Telefone para a Receita: DDD (2 dígitos) + número com 8 dígitos (sem o 9 da frente)
+  const tel = (t) => { let d = soDigitos(t); if (d.length > 11 && d.startsWith("55")) d = d.slice(2); if (d.startsWith("0")) d = d.slice(1); const ddd = d.slice(0, 2); let n = d.slice(2); if (n.length === 9 && n.startsWith("9")) n = n.slice(1); return d.length >= 10 ? { ddd, n } : null; };
+  const te = tel(p.telefone); if (te) { add("tel_ddd", "Telefone da empresa – DDD", te.ddd); add("tel_8", "Telefone da empresa – 8 dígitos", te.n); }
+  // Endereço "Rua X, Bairro, Cidade/UF" separado (usado só se o CEP não preencher sozinho)
+  const TIPOS_LOGR = { R: "RUA", RUA: "RUA", AV: "AVENIDA", AVENIDA: "AVENIDA", AL: "ALAMEDA", ALAMEDA: "ALAMEDA", TV: "TRAVESSA", TRAVESSA: "TRAVESSA", EST: "ESTRADA", ESTRADA: "ESTRADA", ROD: "RODOVIA", RODOVIA: "RODOVIA", PC: "PRACA", PRACA: "PRACA", LGO: "LARGO", LARGO: "LARGO", VIELA: "VIELA", VILA: "VILA" };
+  const semAcento = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim();
+  const partesEnd = (e) => { const [l = "", bairro = "", cid = ""] = String(e || "").split(",").map((x) => x.trim()); const pw = semAcento(l).split(/\s+/); const t = TIPOS_LOGR[pw[0].replace(/\./g, "")]; const [mun = "", uf = ""] = cid.split("/").map((x) => x.trim()); return { tipo: t || "", logradouro: semAcento(t ? pw.slice(1).join(" ") : l), bairro: semAcento(bairro), municipio: semAcento(mun), uf: semAcento(uf) }; };
+  const cap = Number(p.capital_social || 0), qtd = socios.length || 1;
+  const cota = Math.floor((cap / qtd) * 100) / 100;
+  socios.forEach((s, i) => {
+    const n = i + 1, r = (campo) => `Sócio ${n} – ${campo}`;
+    const t = tel(s.telefone); if (t) { add(`socio_${n}_tel_ddd`, r("telefone DDD"), t.ddd); add(`socio_${n}_tel_8`, r("telefone 8 dígitos"), t.n); }
+    const e = partesEnd(s.endereco);
+    add(`socio_${n}_tipo_logr`, r("tipo de logradouro"), e.tipo); add(`socio_${n}_logradouro`, r("logradouro"), e.logradouro);
+    add(`socio_${n}_bairro`, r("bairro"), e.bairro); add(`socio_${n}_municipio`, r("município"), e.municipio); add(`socio_${n}_uf`, r("UF"), e.uf);
+    // participação: dividido igual; o último fica com a sobra dos centavos
+    if (cap) { const v = n === qtd ? Math.round((cap - cota * (qtd - 1)) * 100) / 100 : cota; add(`socio_${n}_participacao`, r("participação no capital (R$)"), v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })); }
+  });
+  add("nome_fantasia_card", "Nome fantasia (como está no card)", p.nome_fantasia);
   add("numero_viabilidade", "Número da viabilidade (protocolo)", p.numero_viabilidade);
   add("capital_social_num", "Capital social (só números)", p.capital_social != null ? String(Math.round(Number(p.capital_social) * 100)) : "");
   add("capital_social_2c", "Capital social (com centavos)", p.capital_social != null ? Number(p.capital_social).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "");
@@ -177,12 +216,26 @@ function dicionario(p) {
   return d;
 }
 
-async function dadosProcesso(id) {
-  const r = await rest(`soc_processos?select=${CAMPOS_PROC}&id=eq.${encodeURIComponent(id)}&limit=1`);
+async function dadosProcesso(id, etapa = "viabilidade") {
+  const r = await rest(`soc_processos?select=${CAMPOS_PROC},status_dbe&id=eq.${encodeURIComponent(id)}&limit=1`);
   if (!r || !r.length) throw new Error("Processo não encontrado em Processos Societários.");
   const p = r[0];
-  const faltando = faltandoDe(p);
-  return { id: p.id, tipo: p.tipo, razao: p.razao_social || "", viabilidade: p.numero_viabilidade || "", statusViab: p.status_viabilidade, faltando, dic: dicionario(p) };
+  const faltando = etapa === "dbe" ? faltandoDbe(p) : faltandoDe(p);
+  return { id: p.id, tipo: p.tipo, razao: p.razao_social || "", viabilidade: p.numero_viabilidade || "", statusViab: p.status_viabilidade, statusDbe: p.status_dbe, faltando, dic: dicionario(p) };
+}
+
+// DBE transmitido: no portal, DBE → "Em análise" e o card segue a regra do portal (etapa iniciada → Em andamento)
+async function salvarDbe(id) {
+  const atual = await rest(`soc_processos?select=status,status_dbe&id=eq.${encodeURIComponent(id)}`);
+  if (!atual || !atual[0]) throw new Error("Processo não encontrado no portal.");
+  const status = statusComNumero(atual[0].status);
+  await rest(`soc_processos?id=eq.${encodeURIComponent(id)}`, {
+    method: "PATCH", headers: { Prefer: "return=minimal" },
+    body: JSON.stringify({ status_dbe: "em_analise", status, updated_at: new Date().toISOString() })
+  });
+  const r = await rest(`soc_processos?select=status_dbe&id=eq.${encodeURIComponent(id)}`);
+  if (!r || !r[0] || r[0].status_dbe !== "em_analise") throw new Error("Não consegui marcar o DBE como Em análise no portal.");
+  return true;
 }
 
 // Lança o número da viabilidade no portal e põe o status "Em análise"
@@ -254,15 +307,23 @@ async function pararGravacao() {
 }
 
 const URL_NOVA_VIAB = "https://www.jucesp.sp.gov.br/integradorpaulista/";
+const URL_DBE = "https://redesimservicos.rfb.gov.br/coletor-nacional/opcoes/inscricao-matriz";
+// Abre (ou reaproveita) a aba do Coletor Nacional (DBE)
+async function abaColetor() {
+  const abas = await chrome.tabs.query({ url: ["https://*.rfb.gov.br/*", "https://*.receita.fazenda.gov.br/*"] });
+  const tab = abas[0] || await chrome.tabs.create({ url: URL_DBE, active: true });
+  return tab;
+}
 async function comecarPreenchimento(processoId, extra = {}) {
-  const proc = await dadosProcesso(processoId);
-  // Abertura: roteiro próprio da JUCESP (aprendido da aula do Gustavo), lendo tudo do card do processo.
-  // Outros tipos: ainda precisam de uma aula específica.
-  const roteiro = proc.tipo === "abertura" ? "jucesp_abertura" : null;
-  if (!roteiro) throw new Error("Por enquanto eu só faço viabilidade de ABERTURA. Para alteração, me ensine com uma aula de alteração.");
+  const etapa = extra.etapa || "viabilidade";
+  const proc = await dadosProcesso(processoId, etapa);
+  // Abertura: roteiros próprios (aprendidos das aulas do Gustavo), lendo tudo do card do processo.
+  if (proc.tipo !== "abertura") throw new Error(`Por enquanto eu só faço ${etapa === "dbe" ? "DBE" : "viabilidade"} de ABERTURA.`);
+  if (etapa === "dbe" && proc.statusDbe !== "pendente") throw new Error(`${proc.razao}: o DBE não está "Pendente" no portal (está "${proc.statusDbe || "vazio"}"). Só faço DBE pendente.`);
+  const roteiro = etapa === "dbe" ? "dbe_abertura" : "jucesp_abertura";
   const { autoFinalizar = true } = await chrome.storage.local.get("autoFinalizar");
-  const tab = await abaRedesim(true);
-  await chrome.tabs.update(tab.id, { url: extra.recomecar ? URL_NOVA_VIAB : C.URL_REDESIM, active: true });
+  const tab = etapa === "dbe" ? await abaColetor() : await abaRedesim(true);
+  await chrome.tabs.update(tab.id, { url: etapa === "dbe" ? URL_DBE : extra.recomecar ? URL_NOVA_VIAB : C.URL_REDESIM, active: true });
   try { await chrome.windows.update(tab.windowId, { focused: true }); } catch (_) {}
   await chrome.storage.local.set({ ultimoProcesso: { id: proc.id, razao: proc.razao }, job: { ativo: true, roteiro, autoFinalizar, naFila: !!extra.naFila, tabId: tab.id, passo: 0, processo: { id: proc.id, razao: proc.razao }, dic: proc.dic, log: [], inicio: Date.now(), tarefaSasuke: extra.tarefaSasuke || null } });
   try { await chrome.tabs.sendMessage(tab.id, { type: "acordar" }); } catch (_) {}
@@ -295,8 +356,8 @@ async function fimPreenchimento(status, texto) {
 async function comecarFila(ids, extra = {}) {
   if (!ids || !ids.length) throw new Error("Selecione pelo menos um processo.");
   const { job } = await chrome.storage.local.get("job");
-  if (job && job.ativo) throw new Error("Já estou fazendo uma viabilidade. Pare antes ou espere terminar.");
-  await chrome.storage.local.set({ fila: { ativa: true, ids, i: 0, resultados: [], tarefaSasuke: extra.tarefaSasuke || null, inicio: Date.now() } });
+  if (job && job.ativo) throw new Error("Já estou trabalhando (viabilidade ou DBE). Pare antes ou espere terminar.");
+  await chrome.storage.local.set({ fila: { ativa: true, etapa: extra.etapa || "viabilidade", ids, i: 0, resultados: [], tarefaSasuke: extra.tarefaSasuke || null, inicio: Date.now() } });
   await proximoDaFila();
   return { total: ids.length };
 }
@@ -308,11 +369,13 @@ async function proximoDaFila() {
   while (fila.i < fila.ids.length) {
     const id = fila.ids[fila.i];
     try {
-      const proc = await dadosProcesso(id);
+      const etapa = fila.etapa || "viabilidade";
+      const proc = await dadosProcesso(id, etapa);
       if (proc.tipo !== "abertura") { fila.resultados.push({ razao: proc.razao, status: "pulado", texto: "alteração: ainda não sei fazer" }); fila.i++; continue; }
       if (proc.faltando.length) { fila.resultados.push({ razao: proc.razao, status: "pulado", texto: "falta no card: " + proc.faltando.join(", ") }); fila.i++; continue; }
+      if (etapa === "dbe" && proc.statusDbe !== "pendente") { fila.resultados.push({ razao: proc.razao, status: "pulado", texto: "DBE não está Pendente no portal" }); fila.i++; continue; }
       await chrome.storage.local.set({ fila });
-      await comecarPreenchimento(id, { naFila: true, recomecar: fila.i > 0 || fila.resultados.length > 0 });
+      await comecarPreenchimento(id, { etapa, naFila: true, recomecar: fila.i > 0 || fila.resultados.length > 0 });
       return;
     } catch (e) { fila.resultados.push({ razao: id, status: "erro", texto: e.message }); fila.i++; }
   }
@@ -412,7 +475,7 @@ async function assumirAba(tabId) {
   if (job.tabId === tabId) return true;
   let url = null;
   try { url = (await chrome.tabs.get(job.tabId)).url || ""; } catch (_) { url = null; }
-  const foraDoRedesim = url !== null && !/^https:\/\/[^/]*\.sp\.gov\.br\//i.test(url); // VRE, JUCESP, Portal Facilita…
+  const foraDoRedesim = url !== null && !/^https:\/\/[^/]*\.(sp\.gov\.br|rfb\.gov\.br|receita\.fazenda\.gov\.br)\//i.test(url); // VRE, JUCESP, Portal Facilita, coletor do DBE…
   const parada = !!(robo && robo.tabId === job.tabId && robo.esperando);
   if (url === null || foraDoRedesim || parada) {
     job.tabId = tabId; await chrome.storage.local.set({ job, avisoParada: null });
@@ -459,13 +522,20 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
           if (job && job.ativo) { job.naFila = false; await chrome.storage.local.set({ job }); await fimPreenchimento("erro", "Parada por você."); }
           return reply({ ok: true });
         }
-        case "fila": return reply({ ok: true, data: await comecarFila(msg.ids) });
+        case "fila": return reply({ ok: true, data: await comecarFila(msg.ids, { etapa: msg.etapa }) });
         case "proximaFila": await proximoDaFila(); return reply({ ok: true });
         case "estadoFila": { const { fila } = await chrome.storage.local.get("fila"); return reply({ ok: true, data: fila || null }); }
         case "estadoRobo": return reply({ ok: true, data: await estadoRobo() });
         case "verAba": { const { job } = await chrome.storage.local.get("job"); if (job && job.tabId) { const t = await chrome.tabs.get(job.tabId); await chrome.windows.update(t.windowId, { focused: true }); await chrome.tabs.update(t.id, { active: true }); } return reply({ ok: true }); }
         case "fim": await fimPreenchimento(msg.status, msg.texto); return reply({ ok: true });
+        case "pausa": avisar("Cristina precisa de você", msg.texto, "cristina-pausa"); return reply({ ok: true });
         case "salvarViabilidade": return reply({ ok: true, data: await salvarViabilidade(msg.id, msg.numero) });
+        case "salvarDbe": return reply({ ok: true, data: await salvarDbe(msg.id) });
+        case "aceitarAlerta": {
+          // Só os avisos simples (alert) do coletor: responde OK sozinho. Perguntas (confirm) continuam normais.
+          await chrome.scripting.executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId || 0] }, world: "MAIN", func: () => { window.alert = () => {}; } });
+          return reply({ ok: true });
+        }
         case "historico": { const { historico = [] } = await chrome.storage.local.get("historico"); return reply({ ok: true, data: historico.slice(0, 5) }); }
         case "realType": {
           // Digita como teclado de verdade (para campos com máscara que ignoram o preenchimento direto)

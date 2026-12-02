@@ -43,8 +43,8 @@ function desenharLista() {
   else $("lista").innerHTML = lista.map((p) => `<div class="it${atual && atual.id === p.id ? " sel" : ""}">
       <input type="checkbox" data-id="${esc(p.id)}" ${marcados.has(p.id) ? "checked" : ""} ${pronto(p) ? "" : "disabled"}>
       <span class="nm" data-ver="${esc(p.id)}"><span class="tag${p.tipo === "alteracao" ? " alt" : ""}">${esc(TIPO[p.tipo] || p.tipo)}</span>${esc(p.razao_social || p.nome_fantasia || "(sem nome)")}
-      ${etapa === "dbe" ? `<span class="viab">Viabilidade ${esc(p.numero_viabilidade || "")}${p.status_viabilidade === "em_analise" ? " (ainda em análise)" : ""}</span><span class="nao">DBE: ainda aprendendo – clique no nome e grave a aula</span>`
-        : !p.sabeFazer ? `<span class="nao">Ainda não sei fazer alteração</span>` : p.faltando.length ? `<span class="falta">Falta no card: ${esc(p.faltando.join(", "))}</span>` : ""}</span></div>`).join("");
+      ${etapa === "dbe" ? `<span class="viab">Viabilidade ${esc(p.numero_viabilidade || "")}${p.status_viabilidade === "em_analise" ? " (ainda em análise)" : ""}${p.qtdSocios > 1 ? ` · ${p.qtdSocios} sócios (vou pausar para você incluir os outros)` : ""}</span>` : ""}
+      ${!p.sabeFazer ? `<span class="nao">Ainda não sei fazer alteração</span>` : p.faltando.length ? `<span class="falta">Falta no card: ${esc(p.faltando.join(", "))}</span>` : ""}</span></div>`).join("");
   $("lista").querySelectorAll("input[data-id]").forEach((cb) => (cb.onchange = () => { cb.checked ? marcados.add(cb.dataset.id) : marcados.delete(cb.dataset.id); contar(); }));
   $("lista").querySelectorAll("[data-ver]").forEach((s) => (s.onclick = () => preview(s.dataset.ver)));
   const prontos = lista.filter(pronto);
@@ -54,7 +54,8 @@ function desenharLista() {
 function contar() {
   const n = marcados.size;
   $("contSel").textContent = n ? `${n} selecionado(s)` : "";
-  $("btnFila").textContent = n ? `Fazer os ${n} selecionados em sequência` : "Fazer os selecionados";
+  const oque = etapa === "dbe" ? "DBEs" : "selecionados";
+  $("btnFila").textContent = n ? `Fazer os ${n} ${oque} em sequência` : `Fazer os ${oque}`;
   $("btnFila").disabled = !n;
 }
 document.querySelectorAll(".filtro").forEach((b) => (b.onclick = () => {
@@ -147,10 +148,12 @@ $("btnGravar").onclick = async () => {
 $("btnFila").onclick = async () => {
   const ids = processos.filter((p) => marcados.has(p.id)).map((p) => p.id); // na ordem da lista
   if (!ids.length) return;
-  const r = await send({ type: "fila", ids });
+  const r = await send({ type: "fila", ids, etapa });
   if (!r.ok) return aviso(r.error, "erro");
   marcados.clear(); desenharLista();
-  aviso(`Começando a fila com ${r.data.total} processo(s). Faça login no Redesim se pedir e não mexa na aba dela.` + ($("autoFin").checked ? " Vou finalizar e lançar cada número no portal." : " Vou parar antes de cada Finalizar; depois clique em “Próxima” no painel."), "ok");
+  aviso(etapa === "dbe"
+    ? `Começando ${r.data.total} DBE(s) no Coletor Nacional. Esteja logado no gov.br e não mexa na aba dela.` + ($("autoFin").checked ? " Vou transmitir e marcar o DBE como Em análise no portal." : " Vou parar antes de cada TRANSMITIR.")
+    : `Começando a fila com ${r.data.total} processo(s). Faça login no Redesim se pedir e não mexa na aba dela.` + ($("autoFin").checked ? " Vou finalizar e lançar cada número no portal." : " Vou parar antes de cada Finalizar; depois clique em “Próxima” no painel."), "ok");
   mostrarFila();
 };
 $("btnBaixar").onclick = async () => {
