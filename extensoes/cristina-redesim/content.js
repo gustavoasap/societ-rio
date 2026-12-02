@@ -752,7 +752,7 @@
     const protocolo = () => [...document.querySelectorAll("input")].find((i) => vis(i) && /protocolo/i.test(limpaRotulo(rotuloDe(i)) + " " + (i.getAttribute("formcontrolname") || "") + " " + (i.placeholder || "")));
     // abre uma seção pelo menu (quadro do menu) e preenche (quadro da seção)
     const secao = (nome, reMenu, chave, preencher) => [
-      { nome: `Abrir “${nome}”`, nav: true, aqui: () => temMenu() && !campoSel(chave), fn: async () => { const a = await waitFor(() => linkMenu(reMenu), 10000); if (!a) throw new Error(`não achei “${nome}” no menu`); a.click(); } },
+      { nome: `Abrir “${nome}”`, nav: true, menu: true, aqui: () => temMenu() && !campoSel(chave), fn: async () => { const a = await waitFor(() => linkMenu(reMenu), 10000); if (!a) throw new Error(`não achei “${nome}” no menu`); a.click(); } },
       { nome, aqui: () => noCad() && !!campoSel(chave), fn: async () => { await msg({ type: "aceitarAlerta" }); await preencher(); } }
     ];
     const qtd = parseInt(v("qtd_socios") || "1", 10) || 1;
@@ -831,10 +831,17 @@
         await preencherSel("#dddContabilista", K.ddd, "DDD do contabilista"); await preencherSel("#telefoneContabilista", K.tel, "telefone do contabilista");
         await preencherSel("#emailContabilista", K.email, "e-mail do contabilista");
       }),
-      { nome: "Abrir “Quadro de Sócios”", nav: true, aqui: () => temMenu() && !campoSel("[name=naturezaEventoSocio]"), fn: async () => { const a = await waitFor(() => linkMenu(/^Quadro de S[óo]cios$/i), 10000); if (!a) throw new Error("não achei “Quadro de Sócios” no menu"); a.click(); } },
+      { nome: "Abrir “Quadro de Sócios”", nav: true, menu: true, aqui: () => temMenu() && !campoSel("[name=naturezaEventoSocio]"), fn: async () => { const a = await waitFor(() => linkMenu(/^Quadro de S[óo]cios$/i), 10000); if (!a) throw new Error("não achei “Quadro de Sócios” no menu"); a.click(); } },
       // na lista de sócios, o clicável é o NOME (fica rosa ao passar o mouse); procura pelo nome ou pelo CPF
-      { nome: "Sócio 1 na lista", nav: true, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !linkDados() && !!socioNaLista(v("socio_1_nome"), v("socio_1_cpf")), fn: async () => {
-          await cliqueMouse(socioNaLista(v("socio_1_nome"), v("socio_1_cpf")));
+      // Clicar no nome do sócio abre, na própria tela, “Dados do Sócio”; depois disso vem o formulário
+      { nome: "Abrir os dados do sócio 1", nav: true, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !!(linkDados() || socioNaLista(v("socio_1_nome"), v("socio_1_cpf"))), fn: async () => {
+          if (!linkDados()) {
+            const s = socioNaLista(v("socio_1_nome"), v("socio_1_cpf"));
+            if (!s) throw new Error(`não achei ${v("socio_1_nome")} (${v("socio_1_cpf")}) na lista de sócios`);
+            await cliqueMouse(s);
+            if (!(await waitFor(() => linkDados() || campoSel("[name=naturezaEventoSocio]"), 5000, 250))) { s.click(); await waitFor(() => linkDados() || campoSel("[name=naturezaEventoSocio]"), 5000, 250); }
+          }
+          const d = linkDados(); if (d) await cliqueMouse(d);
         } },
       { nome: "Dados do Sócio 1", nav: true, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !!linkDados(), fn: async () => { await cliqueMouse(linkDados()); } },
       { nome: "Sócio 1: entrada e participação", aqui: () => noCad() && !!campoSel("[name=naturezaEventoSocio]"), fn: async () => {
@@ -845,7 +852,7 @@
       ...(qtd > 1 ? [{ nome: "Outros sócios", aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !![...document.querySelectorAll("a,button,input[type=button]")].find((x) => vis(x) && /novo s[óo]cio/i.test(textoDe(x))), fn: async () => {
           throw new Pausa(`Esta empresa tem ${qtd} sócios. Incluí o sócio 1. Inclua os outros em “Novo sócio/administrador” (participação de cada: ${Array.from({ length: qtd - 1 }, (_, i) => v(`socio_${i + 2}_participacao`)).join(", ")}; marque que não é residente no exterior) e clique em Continuar aqui.`);
         } }] : []),
-      { nome: "Verificar Pendências", aqui: () => !!btVerificar(), fn: async () => {
+      { nome: "Verificar Pendências", menu: true, aqui: () => !!btVerificar(), fn: async () => {
           const b = btVerificar();
           if (!b) throw new Error("não achei “Verificar Pendências”");
           b.click(); await sleep(4500);
@@ -853,7 +860,7 @@
           if (vermelhas.length) throw new Error("o coletor mostrou PENDÊNCIA (vermelho): " + vermelhas.join(" | ") + ". Parei sem transmitir");
           await fecharAvisosEsperar();
         } },
-      { nome: "Finalizar Preenchimento", nav: true, aqui: () => !!btFinalizar(), fn: async () => {
+      { nome: "Finalizar Preenchimento", nav: true, menu: true, aqui: () => !!btFinalizar(), fn: async () => {
           btFinalizar().click();
         } },
       { nome: "Ciência e CNAEs", aqui: () => noCad() && !!(campoSel("#btTransmitir") || document.getElementsByName("condicaoAtividade").length || document.getElementsByName("condicaoEstabelecimento").length), fn: async () => {
@@ -986,7 +993,15 @@
         // etapa de navegação já feita (você abriu a tela direto)? pula para a primeira etapa desta página
         const prox = etapas.findIndex((e, i) => i > job.passo && e.aqui());
         if (prox > job.passo && etapas.slice(job.passo, prox).every((e) => e.nav)) { job.passo = prox; await store.set({ job }); continue; }
-        if (TOPO && !window.frames.length) { mostrarPainel(`${dbe ? "DBE" : "Viabilidade"} de <b>${esc(job.processo.razao)}</b><br>Etapa ${job.passo + 1}/${etapas.length}: ${esc(et.nome)}<br><small>Esperando a tela certa (faça o login gov.br se pedir).</small><br><button id="cr-parar">Parar</button>`);
+        // tem uma etapa mais adiante que é ESTA tela? oferece continuar daqui (você decide pular)
+        // (itens de menu/barra aparecem em todas as telas do coletor: não contam)
+        const adiante = etapas.findIndex((e, i) => i > job.passo && !e.menu && e.aqui());
+        if (adiante > job.passo && ondePainel()) {
+          const pulos = etapas.slice(job.passo, adiante).map((e) => e.nome).join(", ");
+          mostrarPainel(`${dbe ? "DBE" : "Viabilidade"} de <b>${esc(job.processo.razao)}</b><br>Etapa ${job.passo + 1}/${etapas.length}: ${esc(et.nome)}<br><small>Esperando a tela dessa etapa. Esta tela é da etapa ${adiante + 1}: “${esc(etapas[adiante].nome)}”.</small><br><button id="cr-pular">Continuar desta tela</button><button id="cr-parar">Parar</button><br><small>Pula: ${esc(pulos)}</small>`, "#e65100");
+          const bpu = document.getElementById("cr-pular");
+          if (bpu) bpu.onclick = async () => { const { job: j } = await store.get("job"); if (j && j.passo === job.passo) { j.passo = adiante; await store.set({ job: j }); } };
+        } else if (TOPO && !window.frames.length) { mostrarPainel(`${dbe ? "DBE" : "Viabilidade"} de <b>${esc(job.processo.razao)}</b><br>Etapa ${job.passo + 1}/${etapas.length}: ${esc(et.nome)}<br><small>Esperando a tela certa (faça o login gov.br se pedir).</small><br><button id="cr-parar">Parar</button>`);
           store.set({ robo: { tabId: await meuTab(), etapa: `${job.passo + 1}/${etapas.length} ${et.nome}`, esperando: true, url: location.host + location.pathname } }); }
         const bp = document.getElementById("cr-parar"); if (bp) bp.onclick = async () => { await msg({ type: "parar" }); esconderPainel(); };
         // a tela pode ainda estar sendo montada pelo site: olha de novo daqui a pouco
