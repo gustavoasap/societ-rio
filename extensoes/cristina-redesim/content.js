@@ -112,7 +112,7 @@
       document.documentElement.appendChild(painel);
     }
     painel.style.background = cor;
-    painel.innerHTML = `<div style="font-weight:700;margin-bottom:4px">Cristina · Viabilidade</div>${html}`;
+    painel.innerHTML = `<div style="font-weight:700;margin-bottom:4px">Cristina · ASAP</div>${html}`;
     painel.querySelectorAll("button").forEach((b) => (b.style.cssText = "margin:6px 6px 0 0;padding:5px 9px;border:0;border-radius:7px;background:#fff;color:#ad1457;font-weight:600;cursor:pointer"));
     return painel;
   }

@@ -400,7 +400,7 @@ async function vigiarParada() {
 // Ao instalar/atualizar: coloca a Cristina nova nas abas que já estavam abertas (sem precisar de F5)
 chrome.runtime.onInstalled.addListener(async () => {
   const extras = (await chrome.scripting.getRegisteredContentScripts()).flatMap((s) => s.matches || []);
-  const padroes = ["https://*.sp.gov.br/*", "https://*.receita.fazenda.gov.br/*", "https://*.redesim.gov.br/*", ...extras];
+  const padroes = ["https://*.sp.gov.br/*", "https://*.receita.fazenda.gov.br/*", "https://*.redesim.gov.br/*", "https://*.rfb.gov.br/*", ...extras];
   const abas = await chrome.tabs.query({ url: padroes });
   for (const t of abas) { try { await chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files: ["content.js"] }); } catch (_) {} }
 });

@@ -68,14 +68,18 @@ document.querySelectorAll(".etapa").forEach((b) => (b.onclick = async () => {
   marcados.clear(); atual = null; $("preview").innerHTML = ""; $("lista").innerHTML = "<small>Carregando…</small>";
   await carregarProcessos();
 }));
-$("btnLigar").onclick = async () => {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  let origem; try { origem = new URL(tab.url).origin; } catch (_) { return aviso("Abra o site (ex.: o coletor do DBE) nesta aba e tente de novo.", "erro"); }
+// A aba é lida quando o popup abre: o Chrome só mostra o pedido de permissão se ele sair
+// no mesmo instante do clique (sem esperar nada antes).
+let abaAtual = null;
+chrome.tabs.query({ active: true, currentWindow: true }).then(([t]) => { abaAtual = t || null; });
+$("btnLigar").onclick = () => {
+  let origem; try { origem = new URL(abaAtual.url).origin; } catch (_) { return aviso("Abra o site (ex.: o coletor do DBE) nesta aba, feche e abra o popup de novo.", "erro"); }
   if (!/^https:/.test(origem)) return aviso("Só funciona em sites https.", "erro");
-  const ok = await chrome.permissions.request({ origins: [origem + "/*"] });
-  if (!ok) return aviso("Sem a sua permissão eu não consigo trabalhar nesse site.", "erro");
-  const r = await send({ type: "ligarSite", origem, tabId: tab.id });
-  aviso(r.ok ? `Pronto: a partir de agora eu funciono em ${origem}.` : r.error, r.ok ? "ok" : "erro");
+  chrome.permissions.request({ origins: [origem + "/*"] }).then(async (ok) => {
+    if (!ok) return aviso("Sem a sua permissão eu não consigo trabalhar nesse site.", "erro");
+    const r = await send({ type: "ligarSite", origem, tabId: abaAtual.id });
+    aviso(r.ok ? `Pronto: a partir de agora eu funciono em ${origem}. Atualize a página (F5).` : r.error, r.ok ? "ok" : "erro");
+  }).catch((e) => aviso("O Chrome não deixou: " + e.message, "erro"));
 };
 $("todosProntos").onchange = () => { visiveis().filter(pronto).forEach((p) => ($("todosProntos").checked ? marcados.add(p.id) : marcados.delete(p.id))); desenharLista(); };
 
