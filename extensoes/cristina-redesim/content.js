@@ -756,6 +756,11 @@
       ...secao("Identificação", /^Identifica[cç][aã]o$/i, "#capitalSocial", async () => {
         const nao = await waitFor(() => [...document.querySelectorAll("button,a,input[type=button]")].find((b) => vis(b) && /^N[ÃA]O$/i.test(textoDe(b))), 4000);
         if (nao) { nao.click(); await sleep(600); }
+        // trava de segurança (principalmente quando continua um DBE já começado): a tela é desta empresa?
+        const nomeTela = (document.getElementById("nomeEmpresarialEstab") || {}).value || "";
+        const base = (t) => norm(t).replace(/\b(LTDA|EIRELI|ME|EPP|S\/?A|SOCIEDADE|LIMITADA)\b/g, "").replace(/[^A-Z0-9]/g, "");
+        if (nomeTela && base(nomeTela) && base(v("razao_social")) && base(nomeTela) !== base(v("razao_social")))
+          throw new Error(`a tela aberta é do DBE de “${nomeTela}”, não de “${v("razao_social")}”. Parei para não preencher a empresa errada`);
         await preencherSel("#capitalSocial", v("capital_social_2c"), "Capital Social");
         if (v("nome_fantasia_card")) await preencherSel("#nomeFantasiaEstab", v("nome_fantasia_card"), "Nome Fantasia");
       }),

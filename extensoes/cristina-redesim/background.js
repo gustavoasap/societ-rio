@@ -311,7 +311,8 @@ const URL_DBE = "https://redesimservicos.rfb.gov.br/coletor-nacional/opcoes/insc
 // Abre (ou reaproveita) a aba do Coletor Nacional (DBE)
 async function abaColetor() {
   const abas = await chrome.tabs.query({ url: ["https://*.rfb.gov.br/*", "https://*.receita.fazenda.gov.br/*"] });
-  const tab = abas[0] || await chrome.tabs.create({ url: URL_DBE, active: true });
+  // prefere uma aba que já está no meio de um DBE (coletor da Receita), depois qualquer aba do coletor
+  const tab = abas.find((t) => /receita\.fazenda\.gov\.br\/cadsincnac/i.test(t.url || "")) || abas[0] || await chrome.tabs.create({ url: URL_DBE, active: true });
   return tab;
 }
 async function comecarPreenchimento(processoId, extra = {}) {
@@ -323,7 +324,11 @@ async function comecarPreenchimento(processoId, extra = {}) {
   const roteiro = etapa === "dbe" ? "dbe_abertura" : "jucesp_abertura";
   const { autoFinalizar = true } = await chrome.storage.local.get("autoFinalizar");
   const tab = etapa === "dbe" ? await abaColetor() : await abaRedesim(true);
-  await chrome.tabs.update(tab.id, { url: etapa === "dbe" ? URL_DBE : extra.recomecar ? URL_NOVA_VIAB : C.URL_REDESIM, active: true });
+  // DBE já começado (aba no coletor da Receita, com o menu FCPJ): continua dali, sem voltar ao início.
+  // Na fila, só o primeiro aproveita; os outros começam do zero.
+  const continuarDaqui = etapa === "dbe" && !extra.recomecar && /receita\.fazenda\.gov\.br\/cadsincnac/i.test(tab.url || "");
+  if (continuarDaqui) await chrome.tabs.update(tab.id, { active: true });
+  else await chrome.tabs.update(tab.id, { url: etapa === "dbe" ? URL_DBE : extra.recomecar ? URL_NOVA_VIAB : C.URL_REDESIM, active: true });
   try { await chrome.windows.update(tab.windowId, { focused: true }); } catch (_) {}
   await chrome.storage.local.set({ ultimoProcesso: { id: proc.id, razao: proc.razao }, job: { ativo: true, roteiro, autoFinalizar, naFila: !!extra.naFila, tabId: tab.id, passo: 0, processo: { id: proc.id, razao: proc.razao }, dic: proc.dic, log: [], inicio: Date.now(), tarefaSasuke: extra.tarefaSasuke || null } });
   try { await chrome.tabs.sendMessage(tab.id, { type: "acordar" }); } catch (_) {}
