@@ -756,6 +756,35 @@
       { nome, aqui: () => noCad() && !!campoSel(chave), fn: async () => { await msg({ type: "aceitarAlerta" }); await preencher(); } }
     ];
     const qtd = parseInt(v("qtd_socios") || "1", 10) || 1;
+    const botaoNovoSocio = () => [...document.querySelectorAll("a,button,input[type=button]")].find((x) => vis(x) && /novo s[óo]cio/i.test(textoDe(x))) || null;
+    const botaoEnderecoSocio = () => [...document.querySelectorAll("a,button,input[type=button]")].find((x) => vis(x) && /endere[cç]o do s[óo]cio/i.test(textoDe(x))) || null;
+    const campoPorRotulo = (re) => [...document.querySelectorAll("input:not([type=hidden]):not([type=checkbox]):not([type=radio])")].find((i) => vis(i) && !i.disabled && re.test(limpaRotulo(rotuloDe(i)))) || null;
+    // Formulário "Identificação do Sócio/Administrador": natureza → (libera) qualificação 49 e participação
+    const dadosSocioQsa = async (n, novo) => {
+      await escolherSel("[name=naturezaEventoSocio]", ["Entrada de sócio/administrador", "Entrada de sócio"], "natureza do evento");
+      if (novo) {
+        const cpf = await achar("#cpfCnpjSocio", `CPF do sócio ${n}`); if (digits(cpf.value) !== digits(v(`socio_${n}_cpf`))) await preencherEl(cpf, v(`socio_${n}_cpf`), true);
+        await sleep(800);
+        const nome = await achar("#nomeSocio", `nome do sócio ${n}`); if (norm(nome.value) !== norm(v(`socio_${n}_nome`))) await preencherEl(nome, v(`socio_${n}_nome`));
+      }
+      await escolherSel("[name=qualificacaoSocio]", ["49 Sócio-Administrador", "49 - Sócio-Administrador", "Sócio-Administrador"], "qualificação do sócio");
+      await preencherSel("#valorParticipacaoTotalSocio", v(`socio_${n}_participacao`) || v("capital_social_2c"), `participação do sócio ${n} (R$)`);
+    };
+    // Endereço do sócio novo: CEP + Tab, número, complemento e "não residente no exterior"
+    const enderecoSocioQsa = async (n) => {
+      const pausa = (o) => new Pausa(`Sócio ${n} (${v(`socio_${n}_nome`)}): ${o} Preencha à mão (CEP ${v(`socio_${n}_cep`)}, nº ${v(`socio_${n}_numero`)}${v(`socio_${n}_complemento`) ? ", " + v(`socio_${n}_complemento`) : ""}; não residente no exterior), salve e clique em Continuar aqui.`);
+      const ext = [...document.querySelectorAll("input[type=radio],input[type=checkbox]")].filter((r) => vis(r) || (r.nextSibling && r.parentElement && vis(r.parentElement)));
+      const naoExt = ext.find((r) => /^N[ãa]o$/i.test(textoDepois(r)) && /exterior/i.test((r.closest("div,fieldset,tr,td") || document.body).innerText));
+      if (naoExt && !naoExt.checked) await marcarRadio(naoExt);
+      const cep = campoPorRotulo(/^CEP$/i); if (!cep) throw pausa("não achei o CEP do endereço.");
+      await preencherEl(cep, digits(v(`socio_${n}_cep`)), true);
+      await waitFor(() => { const l = campoPorRotulo(/^Logradouro$/i); return l && l.value.trim(); }, 7000, 300);
+      const num = campoPorRotulo(/^N[úu]mero$/i); if (!num) throw pausa("não achei o campo Número.");
+      await preencherEl(num, v(`socio_${n}_numero`));
+      if (v(`socio_${n}_complemento`)) { if (campoSel("#btnComplemGroup")) await complementoDbe(v(`socio_${n}_complemento`), avisos, `sócio ${n}`); else avisos.push(`Complemento do sócio ${n} não preenchido: confira.`); }
+    };
+    // botão que salva o endereço e volta para a lista (clicado numa etapa própria, porque troca de página)
+    const botaoSalvarEndSocio = () => [...document.querySelectorAll("button,a,input[type=button],input[type=submit]")].find((b) => vis(b) && /^(salvar|gravar|confirmar|ir para lista de qsa)$/i.test(textoDe(b))) || null;
     const linkDados = () => [...document.querySelectorAll("a,button,li,span")].find((x) => vis(x) && /^Dados do S[óo]cio$/i.test(textoDe(x))) || null;
     return [
       { nome: "Início do DBE (UF, município, natureza e protocolo)", nav: true, aqui: () => noColetorNac() && !!protocolo(), fn: async () => {
@@ -844,14 +873,18 @@
           const d = linkDados(); if (d) await cliqueMouse(d);
         } },
       { nome: "Dados do Sócio 1", nav: true, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !!linkDados(), fn: async () => { await cliqueMouse(linkDados()); } },
-      { nome: "Sócio 1: entrada e participação", aqui: () => noCad() && !!campoSel("[name=naturezaEventoSocio]"), fn: async () => {
-          await escolherSel("[name=naturezaEventoSocio]", ["Entrada de sócio/administrador", "Entrada de sócio"], "natureza do evento");
-          await preencherSel("#valorParticipacaoTotalSocio", v("socio_1_participacao") || v("capital_social_2c"), "participação no capital (R$)");
+      { nome: "Sócio 1: entrada, qualificação e participação", aqui: () => noCad() && !!campoSel("[name=naturezaEventoSocio]"), fn: async () => {
+          await dadosSocioQsa(1, false);
         } },
-      { nome: "Voltar para a lista de sócios", nav: true, aqui: () => noCad() && !!campoSel("#botaoListaQsa"), fn: async () => { (await achar("#botaoListaQsa", "IR PARA LISTA DE QSA")).click(); } },
-      ...(qtd > 1 ? [{ nome: "Outros sócios", aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !![...document.querySelectorAll("a,button,input[type=button]")].find((x) => vis(x) && /novo s[óo]cio/i.test(textoDe(x))), fn: async () => {
-          throw new Pausa(`Esta empresa tem ${qtd} sócios. Incluí o sócio 1. Inclua os outros em “Novo sócio/administrador” (participação de cada: ${Array.from({ length: qtd - 1 }, (_, i) => v(`socio_${i + 2}_participacao`)).join(", ")}; marque que não é residente no exterior) e clique em Continuar aqui.`);
-        } }] : []),
+      // Mais sócios: Ir para lista de QSA → Novo sócio/administrador → dados → endereço (um por um)
+      ...Array.from({ length: Math.max(0, qtd - 1) }, (_, k) => k + 2).flatMap((n) => [
+        { nome: `Voltar para a lista de QSA (sócio ${n})`, nav: true, aqui: () => noCad() && !!campoSel("#botaoListaQsa"), fn: async () => { (await achar("#botaoListaQsa", "IR PARA LISTA DE QSA")).click(); } },
+        { nome: `Novo sócio ${n}`, nav: true, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !!botaoNovoSocio(), fn: async () => { await cliqueMouse(botaoNovoSocio()); } },
+        { nome: `Sócio ${n}: dados (${v(`socio_${n}_nome`)})`, aqui: () => noCad() && !!campoSel("[name=naturezaEventoSocio]"), fn: async () => { await dadosSocioQsa(n, true); } },
+        { nome: `Sócio ${n}: abrir endereço`, nav: true, aqui: () => noCad() && !!botaoEnderecoSocio(), fn: async () => { await cliqueMouse(botaoEnderecoSocio()); } },
+        { nome: `Sócio ${n}: endereço`, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !!campoPorRotulo(/^CEP$/i), fn: async () => { await enderecoSocioQsa(n); } },
+        { nome: `Sócio ${n}: salvar e voltar para a lista`, nav: true, aqui: () => noCad() && !campoSel("[name=naturezaEventoSocio]") && !!campoPorRotulo(/^CEP$/i) && !!botaoSalvarEndSocio(), fn: async () => { await cliqueMouse(botaoSalvarEndSocio()); } }
+      ]),
       { nome: "Verificar Pendências", menu: true, aqui: () => !!btVerificar(), fn: async () => {
           const b = btVerificar();
           if (!b) throw new Error("não achei “Verificar Pendências”");

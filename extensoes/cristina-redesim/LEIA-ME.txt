@@ -1,4 +1,4 @@
-CRISTINA – VIABILIDADE E DBE (ASAP) · versão 0.6
+CRISTINA – VIABILIDADE E DBE (ASAP) · versão 0.6.7
 
 O QUE ELA FAZ
 Preenche a viabilidade (consulta prévia) no VRE | REDESIM SP com os dados do processo
@@ -33,8 +33,10 @@ complemento – bloco antes do apartamento); Representante (nome do sócio 1, S�
 Administrador); Endereço do representante (sócio 1, telefone e e-mail do sócio); Porte
 (pelo enquadramento); Contabilista e endereço do contabilista (dados fixos da ASAP);
 Quadro de sócios (entrada de sócio, participação = capital dividido igual).
-Mais de 1 sócio: inclui o sócio 1 e PAUSA para você incluir os outros (mostra o valor de
-cada um); depois clique em Continuar no painel.
+Sócio 1: clica no nome → Dados do Sócio → Entrada de sócio/administrador, 49 Sócio-
+Administrador e a participação. Mais sócios: Ir para lista de QSA → Novo sócio → natureza,
+CPF, nome, 49, participação → Endereço do sócio (CEP, número, complemento, não residente
+no exterior). Se a tela de endereço tiver campos diferentes, ela PAUSA e você completa.
 Verificar Pendências: advertência (amarela) ignora; pendência vermelha → PARA e avisa.
 Finalizar → marca "Manifesto ciência… SIM" e todos os CNAEs → TRANSMITIR (com "Finalizar/
 transmitir sozinha" ligado) → confere a confirmação → no portal: DBE "Em análise".

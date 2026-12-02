@@ -43,7 +43,7 @@ function desenharLista() {
   else $("lista").innerHTML = lista.map((p) => `<div class="it${atual && atual.id === p.id ? " sel" : ""}">
       <input type="checkbox" data-id="${esc(p.id)}" ${marcados.has(p.id) ? "checked" : ""} ${pronto(p) ? "" : "disabled"}>
       <span class="nm" data-ver="${esc(p.id)}"><span class="tag${p.tipo === "alteracao" ? " alt" : ""}">${esc(TIPO[p.tipo] || p.tipo)}</span>${esc(p.razao_social || p.nome_fantasia || "(sem nome)")}
-      ${etapa === "dbe" ? `<span class="viab">Viabilidade ${esc(p.numero_viabilidade || "")}${p.status_viabilidade === "em_analise" ? " (ainda em análise)" : ""}${p.qtdSocios > 1 ? ` · ${p.qtdSocios} sócios (vou pausar para você incluir os outros)` : ""}</span>` : ""}
+      ${etapa === "dbe" ? `<span class="viab">Viabilidade ${esc(p.numero_viabilidade || "")}${p.status_viabilidade === "em_analise" ? " (ainda em análise)" : ""}${p.qtdSocios > 1 ? ` · ${p.qtdSocios} sócios` : ""}</span>` : ""}
       ${!p.sabeFazer ? `<span class="nao">Ainda não sei fazer alteração</span>` : p.faltando.length ? `<span class="falta">Falta no card: ${esc(p.faltando.join(", "))}</span>` : ""}</span></div>`).join("");
   $("lista").querySelectorAll("input[data-id]").forEach((cb) => (cb.onchange = () => { cb.checked ? marcados.add(cb.dataset.id) : marcados.delete(cb.dataset.id); contar(); }));
   $("lista").querySelectorAll("[data-ver]").forEach((s) => (s.onclick = () => preview(s.dataset.ver)));
