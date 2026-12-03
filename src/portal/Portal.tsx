@@ -16,6 +16,7 @@ import { Tributario } from '../tributario/components/Tributario'
 import { Cmv } from '../contabil/cmv/Cmv'
 import { ConciliacaoFornecedores } from '../contabil/fornecedores/ConciliacaoFornecedores'
 import { Gerencial } from '../contabil/gerencial/Gerencial'
+import { ConciliacaoBancaria } from '../contabil/bancaria/ConciliacaoBancaria'
 import { EsocialSemMovimento } from '../pessoal/esocial/EsocialSemMovimento'
 import { Admin } from './Admin'
 import { DepartamentoForm, ModuloForm } from './Formularios'
@@ -42,6 +43,7 @@ const FERRAMENTAS_INTERNAS: Record<string, ComponentType<{ session: Session }>> 
   '/contabil/cmv': Cmv,
   '/contabil/conciliacao-fornecedores': ConciliacaoFornecedores,
   '/contabil/relatorio-gerencial': Gerencial,
+  '/contabil/conciliacao-bancaria': ConciliacaoBancaria,
   '/fiscal/fechamento': FechamentoFiscal,
   '/pessoal/fechamento': FechamentoPessoal,
   '/pessoal/esocial': EsocialSemMovimento,
