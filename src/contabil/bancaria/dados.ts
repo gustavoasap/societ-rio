@@ -1,7 +1,8 @@
 // Acesso ao Supabase da Conciliação Bancária (tabelas cb_*).
 import { supabase } from '../../lib/supabase'
 import { alcance } from './lancamentos'
-import type { ContaBancaria, ContaPlano, Historico, Movimento, Regra } from './tipos'
+import type { Baixa, FonteFornecedores, MovVinculado, NotaLida } from './documentos'
+import type { ContaBancaria, ContaNota, ContaPlano, Excecao, Historico, Movimento, Nota, Regra, TipoNota } from './tipos'
 
 const PAGINA = 1000
 
@@ -53,9 +54,10 @@ const normalizarMov = (m: Movimento): Movimento => ({
   tem_nf: !!m.tem_nf,
   nf_numero: m.nf_numero ?? '',
   exportado_em: m.exportado_em ?? null,
+  vinculos: Array.isArray(m.vinculos) ? m.vinculos : [],
 })
 
-const COLS_MOV = 'id, cliente_id, conta_bancaria_id, data, descricao, documento, valor, natureza, chave, contrapartida, historico, complemento, tem_nf, nf_numero, regra_id, arquivo, exportado_em'
+const COLS_MOV = 'id, cliente_id, conta_bancaria_id, data, descricao, documento, valor, natureza, chave, contrapartida, historico, complemento, tem_nf, nf_numero, regra_id, arquivo, exportado_em, vinculos'
 
 export async function carregarMovimentos(clienteId: string, ini: string, fim: string) {
   const r = await todas<Movimento>((de, ate) =>
@@ -91,7 +93,9 @@ export async function atualizarMovimentos(ids: string[], patch: Partial<Moviment
   }
 }
 
-export async function excluirMovimentos(ids: string[]) {
+export async function excluirMovimentos(ids: string[], comNotas: Movimento[] = []) {
+  // antes de excluir, desfaz as baixas (a nota volta a ficar em aberto)
+  if (comNotas.length) await baixarNotas(comNotas.map((m) => ({ id: m.id, contrapartida: '', historico: m.historico, complemento: m.complemento, tem_nf: false, nf_numero: '', vinculos: [] })))
   for (let i = 0; i < ids.length; i += 200) {
     const { error } = await supabase.from('cb_movimentos').delete().in('id', ids.slice(i, i + 200))
     if (error) throw new Error(error.message)
@@ -126,4 +130,106 @@ export async function resumoSemConta(clienteId: string) {
   const ini = (a.data as { data: string }[] | null)?.[0]?.data ?? null
   const fim = (b.data as { data: string }[] | null)?.[0]?.data ?? null
   return { n: a.count ?? 0, ini, fim }
+}
+
+// ---------------------------------------------------------------- notas (baixa de pagamentos/recebimentos)
+
+/** Notas da empresa ainda em aberto (relatório importado). */
+export async function carregarNotasAbertas(clienteId: string) {
+  const r = await todas<Nota>((de, ate) => supabase.from('cb_notas').select('*').eq('cliente_id', clienteId).gt('aberto', 0.004).order('data').order('id').range(de, ate))
+  return r.map((n) => ({ ...n, valor: Number(n.valor), valor_liquido: Number(n.valor_liquido), pago: Number(n.pago), aberto: Number(n.aberto) }))
+}
+
+/** Quantas notas a empresa tem de cada tipo (todas e em aberto). */
+export async function contarNotas(clienteId: string) {
+  const r: Partial<Record<TipoNota, { total: number; abertas: number }>> = {}
+  const tipos: TipoNota[] = ['entrada', 'servico_tomado', 'servico_prestado', 'saida']
+  await Promise.all(
+    tipos.map(async (t) => {
+      const [a, b] = await Promise.all([
+        supabase.from('cb_notas').select('id', { count: 'exact', head: true }).eq('cliente_id', clienteId).eq('tipo', t),
+        supabase.from('cb_notas').select('id', { count: 'exact', head: true }).eq('cliente_id', clienteId).eq('tipo', t).gt('aberto', 0.004),
+      ])
+      r[t] = { total: a.count ?? 0, abertas: b.count ?? 0 }
+    }),
+  )
+  return r
+}
+
+/** Grava as notas do relatório; as que já existem (mesma chave) ficam como estão. Devolve quantas eram novas. */
+export async function inserirNotas(clienteId: string, notas: NotaLida[], arquivo: string) {
+  const existentes = new Set<string>()
+  const chaves = notas.map((n) => n.chave)
+  for (let i = 0; i < chaves.length; i += 300) {
+    const { data, error } = await supabase.from('cb_notas').select('chave').eq('cliente_id', clienteId).in('chave', chaves.slice(i, i + 300))
+    if (error) throw new Error(error.message)
+    for (const x of (data as { chave: string }[]) ?? []) existentes.add(x.chave)
+  }
+  const novas = notas.filter((n) => !existentes.has(n.chave)).map((n) => ({ ...n, cliente_id: clienteId, arquivo }))
+  await inserirEmLotes('cb_notas', novas)
+  return novas.length
+}
+
+export async function excluirNotas(clienteId: string, tipo: TipoNota, soSemBaixa: boolean) {
+  let q = supabase.from('cb_notas').delete().eq('cliente_id', clienteId).eq('tipo', tipo)
+  if (soSemBaixa) q = q.eq('pago', 0)
+  const { error } = await q
+  if (error) throw new Error(error.message)
+}
+
+/** Notas em aberto da Conciliação de Fornecedores (o razão já importado lá). */
+export async function carregarFontesFornecedores(clienteId: string): Promise<FonteFornecedores[]> {
+  const { data, error } = await supabase.from('conc_fornecedores').select('id, conta, dados').eq('cliente_id', clienteId)
+  if (error) return []
+  return (data as FonteFornecedores[]) ?? []
+}
+
+/** Movimentos da empresa que já baixaram notas (todos os períodos). */
+export async function carregarVinculados(clienteId: string) {
+  const r = await todas<MovVinculado>((de, ate) => supabase.from('cb_movimentos').select('id, data, descricao, vinculos').eq('cliente_id', clienteId).neq('vinculos', '[]').order('id').range(de, ate))
+  return r.map((m) => ({ ...m, vinculos: Array.isArray(m.vinculos) ? m.vinculos : [] }))
+}
+
+/** Grava baixas (ou desfaz) numa chamada só por bloco e recalcula o pago das notas. */
+export async function baixarNotas(itens: Baixa[]) {
+  let n = 0
+  for (let i = 0; i < itens.length; i += 300) {
+    const { data, error } = await supabase.rpc('cb_baixar_notas', { p_itens: itens.slice(i, i + 300) })
+    if (error) throw new Error(error.message)
+    n += Number(data ?? 0)
+  }
+  return n
+}
+
+export async function carregarContasNotas(clienteId: string) {
+  const { data, error } = await supabase.from('cb_notas_contas').select('*').or(`cliente_id.is.null,cliente_id.eq.${clienteId}`)
+  if (error) return []
+  return (data as ContaNota[]) ?? []
+}
+
+export async function salvarContaNota(c: ContaNota) {
+  const { error } = await supabase.from('cb_notas_contas').upsert({ cliente_id: c.cliente_id, tipo: c.tipo, conta: c.conta, historico: c.historico }, { onConflict: 'cliente_id,tipo' })
+  if (error) throw new Error(error.message)
+}
+
+export async function excluirContaNota(clienteId: string, tipo: TipoNota) {
+  const { error } = await supabase.from('cb_notas_contas').delete().eq('cliente_id', clienteId).eq('tipo', tipo)
+  if (error) throw new Error(error.message)
+}
+
+export async function carregarExcecoes(clienteId: string) {
+  const { data, error } = await supabase.from('cb_excecoes').select('id, cliente_id, texto').or(`cliente_id.is.null,cliente_id.eq.${clienteId}`).order('texto')
+  if (error) return []
+  return (data as Excecao[]) ?? []
+}
+
+export async function incluirExcecao(clienteId: string | null, texto: string) {
+  const { data, error } = await supabase.from('cb_excecoes').insert({ cliente_id: clienteId, texto: texto.trim() }).select('id, cliente_id, texto').single()
+  if (error) throw new Error(error.message)
+  return data as Excecao
+}
+
+export async function excluirExcecao(id: string) {
+  const { error } = await supabase.from('cb_excecoes').delete().eq('id', id)
+  if (error) throw new Error(error.message)
 }

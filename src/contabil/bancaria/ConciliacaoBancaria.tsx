@@ -16,6 +16,7 @@ import {
   Landmark,
   Loader2,
   LogOut,
+  Receipt,
   Sparkles,
   Trash2,
   Wand2,
@@ -31,7 +32,30 @@ import { fmtCnpj, fmtMoeda } from '../cmv/util'
 import { CampoCodigo } from './CampoCodigo'
 import { ModalCadastros, ModalRegra, nomeContaBancaria, type AbaCadastro } from './Cadastros'
 import { useCatalogo } from './catalogo'
-import { atualizarMovimentos, classificarLote, resumoSemConta, type Classificacao, carregarContasBancarias, carregarHistoricos, carregarMovimentos, carregarPlano, carregarRegras, excluirMovimentos, movimentosPendentes, ultimaData } from './dados'
+import {
+  atualizarMovimentos,
+  baixarNotas,
+  carregarContasBancarias,
+  carregarContasNotas,
+  carregarExcecoes,
+  carregarFontesFornecedores,
+  carregarHistoricos,
+  carregarMovimentos,
+  carregarNotasAbertas,
+  carregarPlano,
+  carregarRegras,
+  carregarVinculados,
+  classificarLote,
+  excluirMovimentos,
+  incluirExcecao,
+  movimentosPendentes,
+  resumoSemConta,
+  ultimaData,
+  type Classificacao,
+} from './dados'
+import { completarCnpjs, contaDoTipo, docsDeFornecedores, docsDeNotas, montarBaixa, sugerirTodas, type Baixa, type FonteFornecedores, type MovVinculado, type SugestaoNota } from './documentos'
+import { ModalBaixa, ModalSugestoes } from './ModalBaixa'
+import { ModalNotas, type AbaNotas } from './ModalNotas'
 import { gerarArquivoLancamentos } from './exportar'
 import { ModalImportar } from './ModalImportar'
 import {
@@ -50,7 +74,7 @@ import {
   type Periodo,
   type TipoPeriodo,
 } from './lancamentos'
-import type { ContaBancaria, ContaPlano, Historico, Movimento, Regra } from './tipos'
+import type { ContaBancaria, ContaNota, ContaPlano, Excecao, Historico, Movimento, Nota, Regra, TipoNota } from './tipos'
 
 interface Empresa {
   id: string
@@ -101,6 +125,15 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
   const [pagina, setPagina] = useState(0)
   const [semConta, setSemConta] = useState<{ n: number; ini: string | null; fim: string | null } | null>(null)
   const [exportando, setExportando] = useState(false)
+  // notas para baixa (relatório importado + Conciliação de Fornecedores)
+  const [notas, setNotas] = useState<Nota[]>([])
+  const [fontesForn, setFontesForn] = useState<FonteFornecedores[]>([])
+  const [vinculados, setVinculados] = useState<MovVinculado[]>([])
+  const [contasNotas, setContasNotas] = useState<ContaNota[]>([])
+  const [excecoes, setExcecoes] = useState<Excecao[]>([])
+  const [baixaMov, setBaixaMov] = useState<Movimento | null>(null)
+  const [modalNotas, setModalNotas] = useState<AbaNotas | null>(null)
+  const [revisarSugestoes, setRevisarSugestoes] = useState(false)
   const catalogo = useCatalogo(plano, historicos)
   const pendentes = useRef(new Map<string, Partial<Movimento>>())
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -146,6 +179,20 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     }
   }, [clienteId])
 
+  const recarregarNotas = useCallback(async () => {
+    if (!clienteId) return
+    try {
+      const [n, f, v, c, e] = await Promise.all([carregarNotasAbertas(clienteId), carregarFontesFornecedores(clienteId), carregarVinculados(clienteId), carregarContasNotas(clienteId), carregarExcecoes(clienteId)])
+      setNotas(n)
+      setFontesForn(f)
+      setVinculados(v)
+      setContasNotas(c)
+      setExcecoes(e)
+    } catch {
+      // sem a migration das notas, segue sem a baixa
+    }
+  }, [clienteId])
+
   const atualizarSemConta = useCallback(async () => {
     if (!clienteId) return setSemConta(null)
     try {
@@ -180,6 +227,12 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     setRegras([])
     recarregarEmpresa()
   }, [recarregarEmpresa])
+  useEffect(() => {
+    setNotas([])
+    setFontesForn([])
+    setVinculados([])
+    recarregarNotas()
+  }, [recarregarNotas])
   useEffect(() => {
     recarregarMovs()
   }, [recarregarMovs])
@@ -304,7 +357,9 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     const ids = selecionados.map((m) => m.id)
     if (!ids.length || !confirm(`Excluir ${ids.length} movimento(s) importado(s)? Se importar o extrato de novo, eles voltam.`)) return
     try {
-      await excluirMovimentos(ids)
+      const comNotas = selecionados.filter((m) => m.vinculos.length)
+      await excluirMovimentos(ids, comNotas)
+      if (comNotas.length) recarregarNotas()
       setMovs((ms) => ms.filter((m) => !sel.has(m.id)))
       setSel(new Set())
       atualizarSemConta()
@@ -365,6 +420,46 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     })
   }, [])
   const regrasMap = useMemo(() => new Map(regras.map((r) => [r.id, r])), [regras])
+
+  // ----- baixa de notas -----
+  const docs = useMemo(() => completarCnpjs([...docsDeNotas(notas), ...docsDeFornecedores(fontesForn, vinculados)], vinculados), [notas, fontesForn, vinculados])
+  const sugestoes = useMemo(() => sugerirTodas(movs, docs, excecoes), [movs, docs, excecoes])
+  const fortes = useMemo(() => [...sugestoes.values()].filter((s) => s.forte).length, [sugestoes])
+  const contaDoTipoCb = useCallback((t: TipoNota) => contaDoTipo(t, contasNotas, clienteId, plano), [contasNotas, clienteId, plano])
+
+  const aplicarBaixas = useCallback(
+    async (itens: Baixa[], msg: string) => {
+      if (timer.current) {
+        clearTimeout(timer.current)
+        await gravar()
+      }
+      await baixarNotas(itens)
+      const porId = new Map(itens.map((b) => [b.id, b]))
+      setMovs((ms) =>
+        ms.map((m) => {
+          const b = porId.get(m.id)
+          return b ? { ...m, contrapartida: b.contrapartida, historico: b.historico, complemento: b.complemento, tem_nf: b.tem_nf, nf_numero: b.nf_numero, vinculos: b.vinculos, regra_id: null } : m
+        }),
+      )
+      setBaixaMov(null)
+      setRevisarSugestoes(false)
+      setAviso(msg)
+      await Promise.all([recarregarNotas(), semContaRef.current()])
+    },
+    [gravar, recarregarNotas],
+  )
+
+  /** Aceita a sugestão da linha (um clique). Sem conta configurada, abre a janela para escolher. */
+  const aceitarSugestao = useCallback(
+    (m: Movimento, s: SugestaoNota) => {
+      const c = contaDoTipoCb(s.partes[0].doc.tipo)
+      if (!c.conta) return setBaixaMov(m)
+      aplicarBaixas([montarBaixa(m, s.partes, c.conta, c.historico)], `Baixa lançada: NF ${s.partes.map((p) => p.doc.numero || '—').join(', ')} de ${s.partes[0].doc.nome}.`).catch((e) =>
+        setErro(e instanceof Error ? e.message : String(e)),
+      )
+    },
+    [contaDoTipoCb, aplicarBaixas],
+  )
 
   const filtrosAtivos = filtroStatus !== 'todos' || filtroNat !== '' || busca.trim() !== '' || filtroConta !== ''
   function limparFiltros() {
@@ -462,6 +557,9 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
               <button className="btn-secondary btn-sm h-[2.6rem]" onClick={() => setExportando(true)} disabled={!clienteId || !movs.length}>
                 <Download className="h-4 w-4" /> Exportar lançamentos
               </button>
+              <button className="btn-secondary btn-sm h-[2.6rem]" onClick={() => setModalNotas('notas')} disabled={!clienteId} title="Relatórios de notas (entradas, serviços tomados e prestados, saídas), conta de cada tipo e exceções">
+                <Receipt className="h-4 w-4" /> Notas
+              </button>
               <button className="btn-secondary btn-sm h-[2.6rem]" onClick={() => setCadastros(clienteId ? 'regras' : 'plano')}>
                 <BookOpen className="h-4 w-4" /> Cadastros
               </button>
@@ -474,7 +572,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
               </span>
               <span>
                 Plano de contas: <b className="text-slate-700">{plano.length} contas</b> · Históricos: <b className="text-slate-700">{historicos.length}</b> · Lançamentos padrão:{' '}
-                <b className="text-slate-700">{regras.length}</b>
+                <b className="text-slate-700">{regras.length}</b> · Notas em aberto: <b className="text-slate-700">{docs.length}</b>
               </span>
               <span className="ml-auto">{indicador}</span>
             </div>
@@ -582,7 +680,12 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
                     <X className="h-4 w-4" /> Limpar filtros
                   </button>
                 )}
-                <button className="btn-secondary btn-sm ml-auto" onClick={() => aplicarRegras()} disabled={!regras.length} title="Classifica os movimentos sem conta que se encaixam nos lançamentos padrão">
+                {sugestoes.size > 0 && (
+                  <button className="btn-secondary btn-sm ml-auto border-brand-200 text-brand-700" onClick={() => setRevisarSugestoes(true)} title="Pagamentos e recebimentos que batem com notas em aberto">
+                    <Receipt className="h-4 w-4" /> Baixar notas sugeridas ({fortes || sugestoes.size})
+                  </button>
+                )}
+                <button className={`btn-secondary btn-sm ${sugestoes.size ? '' : 'ml-auto'}`} onClick={() => aplicarRegras()} disabled={!regras.length} title="Classifica os movimentos sem conta que se encaixam nos lançamentos padrão">
                   <Wand2 className="h-4 w-4" /> Aplicar lançamentos padrão
                 </button>
               </div>
@@ -631,6 +734,9 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
                         onEditar={editar}
                         onNovaRegra={novaRegraDe}
                         regra={m.regra_id ? regrasMap.get(m.regra_id) : undefined}
+                        sugestao={sugestoes.get(m.id)}
+                        onBaixa={setBaixaMov}
+                        onAceitar={aceitarSugestao}
                       />
                     ))}
                     {!visiveis.length && (
@@ -731,6 +837,42 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
           }}
         />
       )}
+      {baixaMov && (
+        <ModalBaixa
+          m={baixaMov}
+          docs={docs}
+          sugestao={sugestoes.get(baixaMov.id)}
+          catalogo={catalogo}
+          contaDoTipo={contaDoTipoCb}
+          onClose={() => setBaixaMov(null)}
+          onBaixar={(b, msg) => aplicarBaixas([b], msg)}
+          onExcecao={async (texto) => {
+            await incluirExcecao(null, texto)
+            setBaixaMov(null)
+            setAviso(`Exceção incluída: movimentos com "${texto}" não procuram mais nota.`)
+            await recarregarNotas()
+          }}
+          onAbrirNotas={() => {
+            setBaixaMov(null)
+            setModalNotas('notas')
+          }}
+        />
+      )}
+      {revisarSugestoes && (
+        <ModalSugestoes movs={movs} sugestoes={sugestoes} contaDoTipo={contaDoTipoCb} catalogo={catalogo} onClose={() => setRevisarSugestoes(false)} onBaixar={aplicarBaixas} />
+      )}
+      {modalNotas && clienteId && (
+        <ModalNotas
+          aba={modalNotas}
+          clienteId={clienteId}
+          empresaNome={empresa?.razao_social ?? ''}
+          catalogo={catalogo}
+          configs={contasNotas}
+          excecoes={excecoes}
+          onClose={() => setModalNotas(null)}
+          onMudou={recarregarNotas}
+        />
+      )}
       {exportando && empresa && (
         <ModalExportar
           empresa={empresa}
@@ -820,6 +962,9 @@ const LinhaMovimento = memo(function LinhaMovimento({
   onMarcar,
   onEditar,
   onNovaRegra,
+  sugestao,
+  onBaixa,
+  onAceitar,
 }: {
   m: Movimento
   conta: ContaBancaria | undefined
@@ -830,6 +975,9 @@ const LinhaMovimento = memo(function LinhaMovimento({
   onMarcar: (id: string, v: boolean) => void
   onEditar: (id: string, p: Partial<Movimento>) => void
   onNovaRegra: (m: Movimento) => void
+  sugestao: SugestaoNota | undefined
+  onBaixa: (m: Movimento) => void
+  onAceitar: (m: Movimento, s: SugestaoNota) => void
 }) {
   const cp = catalogo.conta(m.contrapartida)
   const hist = catalogo.historico(m.historico)
@@ -853,6 +1001,29 @@ const LinhaMovimento = memo(function LinhaMovimento({
             </span>
           )}
         </div>
+        {m.vinculos.length > 0 ? (
+          <button className="mt-1 inline-flex max-w-full cursor-pointer items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100" onClick={() => onBaixa(m)} title="Ver ou desfazer a baixa">
+            <Receipt className="h-3 w-3 shrink-0" />
+            <span className="truncate">
+              Baixou {m.vinculos.map((v) => `NF ${v.nf || '—'}`).join(', ')} · {m.vinculos[0].nome}
+            </span>
+          </button>
+        ) : (
+          sugestao && (
+            <div className={`mt-1 flex max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-xs ${sugestao.forte ? 'bg-brand-50 text-brand-800' : 'bg-amber-50 text-amber-800'}`}>
+              <Receipt className="h-3 w-3 shrink-0" />
+              <span className="min-w-0 flex-1 truncate" title={sugestao.motivo}>
+                {sugestao.forte ? 'Sugestão' : 'Possível'}: NF {sugestao.partes.map((p) => p.doc.numero || '—').join(', ')} · {sugestao.partes[0].doc.nome}
+              </span>
+              <button className="shrink-0 cursor-pointer rounded-md bg-white px-1.5 py-0.5 font-semibold text-brand-700 ring-1 ring-brand-200 hover:bg-brand-600 hover:text-white" onClick={() => onAceitar(m, sugestao)} title={`Lançar a baixa (${sugestao.motivo})`}>
+                Baixar
+              </button>
+              <button className="shrink-0 cursor-pointer font-semibold hover:underline" onClick={() => onBaixa(m)}>
+                ver
+              </button>
+            </div>
+          )
+        )}
       </td>
       <td className="px-2 py-2 text-right whitespace-nowrap">
         <div className={`font-semibold tabular-nums ${entrada ? 'text-emerald-700' : 'text-rose-700'}`}>{fmtMoeda(m.valor)}</div>
@@ -927,6 +1098,9 @@ const LinhaMovimento = memo(function LinhaMovimento({
             <CheckCircle2 className="inline h-4 w-4" />
           </span>
         )}
+        <button className="icon-btn" title={m.natureza === 'D' ? 'Baixar pagamento em nota de entrada / serviço tomado' : 'Baixar recebimento em nota de serviço prestado / venda'} onClick={() => onBaixa(m)}>
+          <Receipt className="h-4 w-4" />
+        </button>
         <button className="icon-btn" title="Criar lançamento padrão a partir deste movimento" onClick={() => onNovaRegra(m)}>
           <Sparkles className="h-4 w-4" />
         </button>
