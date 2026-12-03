@@ -1,0 +1,1008 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Session } from '@supabase/supabase-js'
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  BookOpen,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  CloudOff,
+  Download,
+  FileUp,
+  House,
+  Info,
+  Landmark,
+  Loader2,
+  LogOut,
+  Sparkles,
+  Trash2,
+  Wand2,
+} from 'lucide-react'
+import { supabase } from '../../lib/supabase'
+import { Link } from '../../lib/rotas'
+import { comRetentativa } from '../../lib/retentar'
+import { baixarArquivo, TIPO_XLSX } from '../../lib/planilha'
+import { BuscaCliente } from '../../components/BuscaCliente'
+import { Modal } from '../../components/ui'
+import { fmtCnpj, fmtMoeda } from '../cmv/util'
+import { CampoCodigo } from './CampoCodigo'
+import { ModalCadastros, ModalRegra, nomeContaBancaria, type AbaCadastro } from './Cadastros'
+import { useCatalogo } from './catalogo'
+import { atualizarMovimentos, carregarContasBancarias, carregarHistoricos, carregarMovimentos, carregarPlano, carregarRegras, excluirMovimentos, movimentosPendentes, ultimaData } from './dados'
+import { gerarArquivoLancamentos } from './exportar'
+import { ModalImportar } from './ModalImportar'
+import {
+  complementoDaRegra,
+  complementoFinal,
+  dataBr,
+  deslocar,
+  linhasExportacao,
+  NOMES_PERIODO,
+  partidas,
+  pendencias,
+  periodoDe,
+  regraPara,
+  rotuloPeriodo,
+  sugerirTextoRegra,
+  type Periodo,
+  type TipoPeriodo,
+} from './lancamentos'
+import type { ContaBancaria, ContaPlano, Historico, Movimento, Regra } from './tipos'
+
+interface Empresa {
+  id: string
+  codigo: number
+  razao_social: string
+  cnpj: string | null
+}
+
+type FiltroStatus = 'todos' | 'pendentes' | 'classificados' | 'exportar' | 'exportados'
+const NOMES_STATUS: Record<FiltroStatus, string> = {
+  todos: 'Todos',
+  pendentes: 'Sem classificação',
+  classificados: 'Classificados',
+  exportar: 'Prontos, não exportados',
+  exportados: 'Já exportados',
+}
+const TIPOS: TipoPeriodo[] = ['dia', 'semana', 'mes', 'bimestre', 'trimestre', 'semestre', 'ano', 'livre']
+const hoje = () => new Date().toISOString().slice(0, 10)
+
+function lerEndereco() {
+  const q = new URLSearchParams(window.location.search)
+  const tipo = q.get('tipo') as TipoPeriodo | null
+  const ini = q.get('ini')
+  const fim = q.get('fim')
+  const per = tipo && TIPOS.includes(tipo) && ini && /^\d{4}-\d{2}-\d{2}$/.test(ini) ? (tipo === 'livre' ? { tipo, ini, fim: fim ?? ini } : periodoDe(tipo, ini)) : null
+  return { empresa: q.get('empresa') ?? '', per }
+}
+
+type EstadoSalvar = { s: 'ok'; quando: string } | { s: 'pendente' } | { s: 'erro'; msg: string }
+
+export function ConciliacaoBancaria({ session }: { session: Session }) {
+  const inicial = useRef(lerEndereco())
+  const [empresas, setEmpresas] = useState<Empresa[]>([])
+  const [clienteId, setClienteId] = useState(inicial.current.empresa)
+  const [plano, setPlano] = useState<ContaPlano[]>([])
+  const [historicos, setHistoricos] = useState<Historico[]>([])
+  const [contas, setContas] = useState<ContaBancaria[]>([])
+  const [regras, setRegras] = useState<Regra[]>([])
+  const [movs, setMovs] = useState<Movimento[]>([])
+  const [per, setPer] = useState<Periodo>(inicial.current.per ?? periodoDe('mes', hoje()))
+  const [filtroConta, setFiltroConta] = useState('')
+  const [filtroStatus, setFiltroStatus] = useState<FiltroStatus>('todos')
+  const [filtroNat, setFiltroNat] = useState<'' | 'C' | 'D'>('')
+  const [busca, setBusca] = useState('')
+  const [sel, setSel] = useState<Set<string>>(new Set())
+  const [carregando, setCarregando] = useState(false)
+  const [erro, setErro] = useState<string | null>(null)
+  const [aviso, setAviso] = useState<string | null>(null)
+  const [salvar, setSalvar] = useState<EstadoSalvar>({ s: 'ok', quando: '' })
+  const [importando, setImportando] = useState(false)
+  const [cadastros, setCadastros] = useState<AbaCadastro | null>(null)
+  const [regraEdit, setRegraEdit] = useState<Partial<Regra> | null>(null)
+  const [exportando, setExportando] = useState(false)
+  const catalogo = useCatalogo(plano, historicos)
+  const pendentes = useRef(new Map<string, Partial<Movimento>>())
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pedido = useRef(0)
+
+  // empresas (Base de Clientes) e catálogo (plano + históricos)
+  const recarregarCatalogo = useCallback(async () => {
+    try {
+      const [p, h] = await Promise.all([carregarPlano(), carregarHistoricos()])
+      setPlano(p)
+      setHistoricos(h)
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e))
+    }
+  }, [])
+  useEffect(() => {
+    comRetentativa(() => Promise.all([supabase.rpc('fech_empresas', { p_departamento: 'contabil' })])).then(([{ data, error }]) => {
+      if (error) setErro(error.message)
+      setEmpresas((data as Empresa[]) ?? [])
+    })
+    recarregarCatalogo()
+  }, [recarregarCatalogo])
+
+  // empresa e período no endereço (F5 volta para a mesma tela)
+  useEffect(() => {
+    const q = new URLSearchParams()
+    if (clienteId) q.set('empresa', clienteId)
+    q.set('tipo', per.tipo)
+    q.set('ini', per.ini)
+    if (per.tipo === 'livre') q.set('fim', per.fim)
+    const novo = `${window.location.pathname}?${q.toString()}`
+    if (novo !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(window.history.state, '', novo)
+  }, [clienteId, per])
+
+  const recarregarEmpresa = useCallback(async () => {
+    if (!clienteId) return
+    try {
+      const [c, r] = await Promise.all([carregarContasBancarias(clienteId), carregarRegras(clienteId)])
+      setContas(c)
+      setRegras(r)
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e))
+    }
+  }, [clienteId])
+
+  const recarregarMovs = useCallback(async () => {
+    if (!clienteId) return
+    const n = ++pedido.current
+    setCarregando(true)
+    try {
+      const m = await carregarMovimentos(clienteId, per.ini, per.fim)
+      if (n !== pedido.current) return
+      setMovs(m)
+      setSel(new Set())
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e))
+    }
+    if (n === pedido.current) setCarregando(false)
+  }, [clienteId, per.ini, per.fim])
+
+  useEffect(() => {
+    setContas([])
+    setRegras([])
+    recarregarEmpresa()
+  }, [recarregarEmpresa])
+  useEffect(() => {
+    recarregarMovs()
+  }, [recarregarMovs])
+
+  // gravação das edições (agrupadas)
+  const gravar = useCallback(async () => {
+    timer.current = null
+    const lote = [...pendentes.current.entries()]
+    pendentes.current.clear()
+    if (!lote.length) return
+    try {
+      for (const [id, patch] of lote) {
+        const { error } = await supabase.from('cb_movimentos').update(patch).eq('id', id)
+        if (error) throw new Error(error.message)
+      }
+      if (!pendentes.current.size) setSalvar({ s: 'ok', quando: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) })
+    } catch (e) {
+      for (const [id, patch] of lote) pendentes.current.set(id, { ...patch, ...pendentes.current.get(id) })
+      setSalvar({ s: 'erro', msg: e instanceof Error ? e.message : String(e) })
+    }
+  }, [])
+
+  useEffect(() => {
+    if (salvar.s !== 'pendente') return
+    const avisar = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', avisar)
+    return () => window.removeEventListener('beforeunload', avisar)
+  }, [salvar.s])
+
+  const editar = useCallback(
+    (id: string, patch: Partial<Movimento>) => {
+      setMovs((ms) => ms.map((m) => (m.id === id ? { ...m, ...patch } : m)))
+      pendentes.current.set(id, { ...pendentes.current.get(id), ...patch })
+      setSalvar({ s: 'pendente' })
+      if (timer.current) clearTimeout(timer.current)
+      timer.current = setTimeout(gravar, 700)
+    },
+    [gravar],
+  )
+
+  async function gravarJa() {
+    if (timer.current) {
+      clearTimeout(timer.current)
+      await gravar()
+    }
+  }
+
+  async function escolherEmpresa(id: string) {
+    await gravarJa()
+    setClienteId(id)
+    setMovs([])
+    setFiltroConta('')
+    if (!id) return
+    const ult = await ultimaData(id)
+    if (ult && (ult < per.ini || ult > per.fim)) setPer(periodoDe(per.tipo === 'livre' ? 'mes' : per.tipo, ult))
+  }
+
+  const contasMap = useMemo(() => new Map(contas.map((c) => [c.id, c])), [contas])
+  const empresa = empresas.find((e) => e.id === clienteId) ?? null
+
+  const visiveis = useMemo(() => {
+    const t = busca.trim().toLowerCase()
+    return movs.filter((m) => {
+      if (filtroConta && m.conta_bancaria_id !== filtroConta) return false
+      if (filtroNat && m.natureza !== filtroNat) return false
+      const pend = pendencias(m, contasMap.get(m.conta_bancaria_id))
+      if (filtroStatus === 'pendentes' && m.contrapartida) return false
+      if (filtroStatus === 'classificados' && !m.contrapartida) return false
+      if (filtroStatus === 'exportar' && (pend.length || m.exportado_em)) return false
+      if (filtroStatus === 'exportados' && !m.exportado_em) return false
+      if (t && !`${m.descricao} ${m.documento} ${m.complemento} ${m.nf_numero} ${m.contrapartida} ${m.valor.toFixed(2).replace('.', ',')}`.toLowerCase().includes(t)) return false
+      return true
+    })
+  }, [movs, filtroConta, filtroNat, filtroStatus, busca, contasMap])
+
+  const resumo = useMemo(() => {
+    const base = movs.filter((m) => !filtroConta || m.conta_bancaria_id === filtroConta)
+    let ent = 0
+    let sai = 0
+    let classif = 0
+    let export_ = 0
+    let prontos = 0
+    for (const m of base) {
+      if (m.natureza === 'C') ent += m.valor
+      else sai += m.valor
+      if (m.contrapartida) classif++
+      if (m.exportado_em) export_++
+      else if (!pendencias(m, contasMap.get(m.conta_bancaria_id)).length) prontos++
+    }
+    return { ent, sai, total: base.length, classif, export_, prontos }
+  }, [movs, filtroConta, contasMap])
+
+  // ----- ações em lote -----
+  const selecionados = visiveis.filter((m) => sel.has(m.id))
+
+  async function emLote(patch: Partial<Movimento>, msg: string) {
+    const ids = selecionados.map((m) => m.id)
+    if (!ids.length) return
+    await gravarJa()
+    try {
+      await atualizarMovimentos(ids, patch)
+      setMovs((ms) => ms.map((m) => (sel.has(m.id) ? { ...m, ...patch } : m)))
+      setAviso(`${ids.length} movimento(s): ${msg}.`)
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  async function excluirSelecionados() {
+    const ids = selecionados.map((m) => m.id)
+    if (!ids.length || !confirm(`Excluir ${ids.length} movimento(s) importado(s)? Se importar o extrato de novo, eles voltam.`)) return
+    try {
+      await excluirMovimentos(ids)
+      setMovs((ms) => ms.filter((m) => !sel.has(m.id)))
+      setSel(new Set())
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  /** Aplica os lançamentos padrão nos movimentos sem classificação (todos os períodos, ainda não exportados). */
+  async function aplicarRegras(lista?: Regra[]) {
+    if (!clienteId) return
+    await gravarJa()
+    try {
+      const rs = lista ?? regras
+      const pend = await movimentosPendentes(clienteId)
+      let n = 0
+      for (const m of pend) {
+        const r = regraPara(rs, m, clienteId)
+        if (!r) continue
+        const cb = contasMap.get(m.conta_bancaria_id)
+        const patch: Partial<Movimento> = {
+          contrapartida: r.conta,
+          historico: r.historico || m.historico || (m.natureza === 'C' ? cb?.historico_credito : cb?.historico_debito) || '',
+          complemento: complementoDaRegra(r, m.descricao),
+          tem_nf: r.tem_nf || m.tem_nf,
+          regra_id: r.id,
+        }
+        const { error } = await supabase.from('cb_movimentos').update(patch).eq('id', m.id)
+        if (error) throw new Error(error.message)
+        n++
+      }
+      setAviso(n ? `${n} movimento(s) sem classificação foram classificados pelos lançamentos padrão.` : 'Nenhum movimento sem classificação se encaixa nos lançamentos padrão.')
+      await recarregarMovs()
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  const novaRegraDe = useCallback(
+    (m: Movimento) =>
+      setRegraEdit({
+        cliente_id: m.cliente_id,
+        texto: sugerirTextoRegra(m.descricao),
+        natureza: m.natureza,
+        conta: m.contrapartida,
+        historico: m.historico,
+        tem_nf: m.tem_nf,
+      }),
+    [],
+  )
+
+  const indicador =
+    salvar.s === 'pendente' ? (
+      <span className="flex items-center gap-1.5 text-xs text-slate-500">
+        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Salvando...
+      </span>
+    ) : salvar.s === 'erro' ? (
+      <button className="flex items-center gap-1.5 text-xs font-semibold text-rose-600" onClick={() => gravar()} title={salvar.msg}>
+        <CloudOff className="h-3.5 w-3.5" /> Erro ao salvar — tentar de novo
+      </button>
+    ) : (
+      <span className="flex items-center gap-1.5 text-xs text-emerald-600">
+        <CheckCircle2 className="h-3.5 w-3.5" /> {salvar.quando ? `Salvo às ${salvar.quando}` : 'Tudo salvo'}
+      </span>
+    )
+
+  const todosMarcados = visiveis.length > 0 && visiveis.every((m) => sel.has(m.id))
+  const semCatalogo = !plano.length || !historicos.length
+
+  return (
+    <div className="min-h-screen">
+      <div className="relative overflow-hidden bg-gradient-to-br from-asap-950 via-asap-900 to-asap-700 text-white">
+        <div className="pointer-events-none absolute -top-24 -right-24 h-72 w-72 rounded-full bg-brand-500/25 blur-3xl" />
+        <header className="relative flex w-full max-w-none items-center gap-4 px-3 py-4 sm:px-4 md:px-6 lg:px-8">
+          <Link para="/" aria-label="Ir para a página inicial do portal">
+            <img src="/logo-asap.png" alt="ASAP Assessoria Contábil" className="h-9 w-auto sm:h-10" />
+          </Link>
+          <Link para="/" className="btn btn-sm bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20">
+            <House className="h-4 w-4" />
+            <span className="hidden sm:inline">Página inicial</span>
+          </Link>
+          <div className="ml-auto flex items-center gap-2">
+            <span className="hidden text-sm text-white/70 md:inline">{session.user.email}</span>
+            <button className="btn btn-sm bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20" onClick={() => supabase.auth.signOut()} title="Sair">
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        </header>
+        <div className="relative w-full max-w-none px-3 pt-4 pb-8 sm:px-4 md:px-6 lg:px-8">
+          <p className="text-sm font-medium text-cyan-300">
+            <Link para="/" className="hover:underline">
+              Página inicial
+            </Link>{' '}
+            ›{' '}
+            <Link para="/d/contabil" className="hover:underline">
+              Contábil
+            </Link>{' '}
+            · Conciliação Bancária
+          </p>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Conciliação Bancária</h1>
+          <p className="mt-1 text-sm text-white/60">
+            Importe o extrato, classifique cada movimento numa conta do plano (entrada no extrato = débito no banco; saída = crédito no banco) e exporte os lançamentos para o sistema contábil.
+          </p>
+        </div>
+      </div>
+
+      <main className="w-full max-w-none space-y-5 px-3 py-6 sm:px-4 md:px-6 lg:px-8">
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_3px_rgba(16,24,40,0.05)]">
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_16rem_auto]">
+            <div>
+              <span className="mb-1.5 block text-xs font-semibold text-slate-600">Empresa</span>
+              <BuscaCliente itens={empresas} value={clienteId} onChange={escolherEmpresa} />
+            </div>
+            <div>
+              <span className="mb-1.5 block text-xs font-semibold text-slate-600">Conta bancária</span>
+              <select className="input cursor-pointer py-2" value={filtroConta} onChange={(e) => setFiltroConta(e.target.value)} disabled={!clienteId}>
+                <option value="">Todas as contas ({contas.length})</option>
+                {contas.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {nomeContaBancaria(c)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-wrap items-end gap-2">
+              <button className="btn-primary btn-sm h-[2.6rem]" onClick={() => setImportando(true)} disabled={!clienteId}>
+                <FileUp className="h-4 w-4" /> Importar extrato
+              </button>
+              <button className="btn-secondary btn-sm h-[2.6rem]" onClick={() => setExportando(true)} disabled={!clienteId || !movs.length}>
+                <Download className="h-4 w-4" /> Exportar lançamentos
+              </button>
+              <button className="btn-secondary btn-sm h-[2.6rem]" onClick={() => setCadastros(clienteId ? 'regras' : 'plano')}>
+                <BookOpen className="h-4 w-4" /> Cadastros
+              </button>
+            </div>
+          </div>
+          {empresa && (
+            <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1 text-xs text-slate-500">
+              <span>
+                CNPJ: <b className="text-slate-700">{fmtCnpj(empresa.cnpj)}</b>
+              </span>
+              <span>
+                Plano de contas: <b className="text-slate-700">{plano.length} contas</b> · Históricos: <b className="text-slate-700">{historicos.length}</b> · Lançamentos padrão:{' '}
+                <b className="text-slate-700">{regras.length}</b>
+              </span>
+              <span className="ml-auto">{indicador}</span>
+            </div>
+          )}
+        </section>
+
+        {semCatalogo && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span className="flex-1">
+              {!plano.length && 'Importe o plano de contas'}
+              {!plano.length && !historicos.length && ' e '}
+              {!historicos.length && (plano.length ? 'Importe os históricos padrão' : 'os históricos padrão')} (valem para todas as empresas) para classificar os movimentos.
+            </span>
+            <button className="btn-secondary btn-sm" onClick={() => setCadastros(!plano.length ? 'plano' : 'historicos')}>
+              Abrir cadastros
+            </button>
+          </div>
+        )}
+        {erro && (
+          <div className="flex items-start gap-2 rounded-xl bg-rose-50 px-4 py-3 text-sm font-medium whitespace-pre-line text-rose-600">
+            <span className="flex-1">{erro}</span>
+            <button className="text-xs font-semibold hover:underline" onClick={() => setErro(null)}>
+              Fechar
+            </button>
+          </div>
+        )}
+        {aviso && (
+          <div className="flex items-start gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-sm whitespace-pre-line text-emerald-800">
+            <Info className="mt-0.5 h-4 w-4 shrink-0" />
+            <span className="flex-1">{aviso}</span>
+            <button className="text-xs font-semibold hover:underline" onClick={() => setAviso(null)}>
+              Fechar
+            </button>
+          </div>
+        )}
+
+        {!clienteId ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white/60 p-10 text-center text-sm text-slate-500">
+            <Landmark className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+            Escolha a empresa para importar e classificar o extrato bancário.
+          </div>
+        ) : (
+          <>
+            <BarraPeriodo per={per} onChange={setPer} />
+
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+              <Cartao rotulo="Entradas no período" valor={fmtMoeda(resumo.ent)} cor="text-emerald-700" onClick={() => setFiltroNat(filtroNat === 'C' ? '' : 'C')} ativo={filtroNat === 'C'} />
+              <Cartao rotulo="Saídas no período" valor={fmtMoeda(resumo.sai)} cor="text-rose-700" onClick={() => setFiltroNat(filtroNat === 'D' ? '' : 'D')} ativo={filtroNat === 'D'} />
+              <Cartao rotulo="Movimento líquido" valor={fmtMoeda(resumo.ent - resumo.sai)} />
+              <Cartao
+                rotulo="Classificados"
+                valor={`${resumo.classif} de ${resumo.total}`}
+                sub={resumo.total - resumo.classif ? `${resumo.total - resumo.classif} sem classificação` : 'tudo classificado'}
+                cor={resumo.total && resumo.classif === resumo.total ? 'text-emerald-700' : 'text-amber-700'}
+                onClick={() => setFiltroStatus(filtroStatus === 'pendentes' ? 'todos' : 'pendentes')}
+                ativo={filtroStatus === 'pendentes'}
+              />
+              <Cartao rotulo="Exportados" valor={`${resumo.export_} de ${resumo.total}`} sub={`${resumo.prontos} pronto(s) para exportar`} onClick={() => setFiltroStatus(filtroStatus === 'exportar' ? 'todos' : 'exportar')} ativo={filtroStatus === 'exportar'} />
+            </div>
+
+            <section className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(16,24,40,0.05)]">
+              <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-3">
+                <select className="input w-auto cursor-pointer py-1.5 text-sm" value={filtroStatus} onChange={(e) => setFiltroStatus(e.target.value as FiltroStatus)}>
+                  {(Object.keys(NOMES_STATUS) as FiltroStatus[]).map((s) => (
+                    <option key={s} value={s}>
+                      {NOMES_STATUS[s]}
+                    </option>
+                  ))}
+                </select>
+                <select className="input w-auto cursor-pointer py-1.5 text-sm" value={filtroNat} onChange={(e) => setFiltroNat(e.target.value as '' | 'C' | 'D')}>
+                  <option value="">Entradas e saídas</option>
+                  <option value="C">Só entradas</option>
+                  <option value="D">Só saídas</option>
+                </select>
+                <input className="input w-64 py-1.5 text-sm" placeholder="Buscar descrição, valor, NF..." value={busca} onChange={(e) => setBusca(e.target.value)} />
+                <span className="text-xs text-slate-400">{visiveis.length} movimento(s)</span>
+                <button className="btn-secondary btn-sm ml-auto" onClick={() => aplicarRegras()} disabled={!regras.length} title="Classifica os movimentos sem conta que se encaixam nos lançamentos padrão">
+                  <Wand2 className="h-4 w-4" /> Aplicar lançamentos padrão
+                </button>
+              </div>
+
+              {sel.size > 0 && (
+                <BarraLote
+                  n={selecionados.length}
+                  catalogo={catalogo}
+                  onConta={(c) => emLote({ contrapartida: c }, `conta ${c}`)}
+                  onHistorico={(h) => emLote({ historico: h }, `histórico ${h}`)}
+                  onNf={(v) => emLote({ tem_nf: v }, v ? 'marcados com "Tem NF"' : 'desmarcado "Tem NF"')}
+                  onDesexportar={() => emLote({ exportado_em: null }, 'voltaram para "não exportado"')}
+                  onExcluir={excluirSelecionados}
+                  onLimpar={() => setSel(new Set())}
+                />
+              )}
+
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[78rem] text-sm">
+                  <thead className="bg-slate-50 text-left text-xs text-slate-500">
+                    <tr>
+                      <th className="w-8 px-3 py-2">
+                        <input type="checkbox" checked={todosMarcados} onChange={() => setSel(todosMarcados ? new Set() : new Set(visiveis.map((m) => m.id)))} />
+                      </th>
+                      <th className="px-2 py-2">Data</th>
+                      <th className="px-2 py-2">Descrição no extrato</th>
+                      <th className="px-2 py-2 text-right">Valor</th>
+                      <th className="w-52 px-2 py-2">Conta</th>
+                      <th className="w-44 px-2 py-2">Histórico</th>
+                      <th className="px-2 py-2">Complemento (editável)</th>
+                      <th className="w-36 px-2 py-2">NF</th>
+                      <th className="px-2 py-2 whitespace-nowrap">D / C</th>
+                      <th className="w-20" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visiveis.map((m) => (
+                      <LinhaMovimento
+                        key={m.id}
+                        m={m}
+                        conta={contasMap.get(m.conta_bancaria_id)}
+                        variasContas={contas.length > 1 && !filtroConta}
+                        marcado={sel.has(m.id)}
+                        catalogo={catalogo}
+                        onMarcar={(v) =>
+                          setSel((s) => {
+                            const n = new Set(s)
+                            if (v) n.add(m.id)
+                            else n.delete(m.id)
+                            return n
+                          })
+                        }
+                        onEditar={editar}
+                        onNovaRegra={novaRegraDe}
+                        regra={m.regra_id ? regras.find((r) => r.id === m.regra_id) : undefined}
+                      />
+                    ))}
+                    {!visiveis.length && (
+                      <tr>
+                        <td colSpan={10} className="px-3 py-12 text-center text-slate-400">
+                          {carregando ? (
+                            <Loader2 className="mx-auto h-5 w-5 animate-spin" />
+                          ) : movs.length ? (
+                            'Nenhum movimento com esses filtros.'
+                          ) : (
+                            <>
+                              Nenhum movimento em {rotuloPeriodo(per)}.{' '}
+                              <button className="font-semibold text-brand-600 hover:underline" onClick={() => setImportando(true)}>
+                                Importar extrato
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </>
+        )}
+      </main>
+
+      {importando && clienteId && (
+        <ModalImportar
+          clienteId={clienteId}
+          catalogo={catalogo}
+          contas={contas}
+          regras={regras}
+          onClose={() => setImportando(false)}
+          onImportado={async ({ ultimaData: ult, mensagem }) => {
+            setImportando(false)
+            setAviso(mensagem)
+            await recarregarEmpresa()
+            const novo = per.tipo === 'livre' || ult < per.ini || ult > per.fim ? periodoDe(per.tipo === 'livre' ? 'mes' : per.tipo, ult) : null
+            if (novo && (novo.ini !== per.ini || novo.fim !== per.fim)) setPer(novo)
+            else await recarregarMovs()
+          }}
+        />
+      )}
+      {cadastros && (
+        <ModalCadastros
+          aba={cadastros}
+          catalogo={catalogo}
+          clienteId={clienteId}
+          empresaNome={empresa?.razao_social ?? ''}
+          regras={regras}
+          contas={contas}
+          onClose={() => setCadastros(null)}
+          recarregarCatalogo={recarregarCatalogo}
+          recarregarEmpresa={async () => {
+            await recarregarEmpresa()
+            await recarregarMovs()
+          }}
+          editarRegra={(r) => setRegraEdit(r)}
+        />
+      )}
+      {regraEdit && clienteId && (
+        <ModalRegra
+          inicial={regraEdit}
+          catalogo={catalogo}
+          clienteId={clienteId}
+          empresaNome={empresa?.razao_social ?? ''}
+          onClose={() => setRegraEdit(null)}
+          onSalvo={async (r, aplicar) => {
+            setRegraEdit(null)
+            const lista = [...regras.filter((x) => x.id !== r.id), r]
+            setRegras(lista)
+            if (aplicar) await aplicarRegras(lista)
+            else setAviso('Lançamento padrão salvo. Ele será usado nas próximas importações.')
+          }}
+        />
+      )}
+      {exportando && empresa && (
+        <ModalExportar
+          empresa={empresa}
+          per={per}
+          movs={movs.filter((m) => !filtroConta || m.conta_bancaria_id === filtroConta)}
+          contas={contasMap}
+          contaNome={filtroConta ? nomeContaBancaria(contasMap.get(filtroConta)!) : ''}
+          onClose={() => setExportando(false)}
+          onExportado={async (ids) => {
+            setExportando(false)
+            if (ids.length) {
+              const agora = new Date().toISOString()
+              setMovs((ms) => ms.map((m) => (ids.includes(m.id) ? { ...m, exportado_em: agora } : m)))
+            }
+          }}
+          gravarJa={gravarJa}
+        />
+      )}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------------------------------------
+
+function Cartao({ rotulo, valor, sub, cor = 'text-slate-800', onClick, ativo }: { rotulo: string; valor: string; sub?: string; cor?: string; onClick?: () => void; ativo?: boolean }) {
+  return (
+    <button
+      className={`rounded-2xl border bg-white p-4 text-left shadow-[0_1px_3px_rgba(16,24,40,0.05)] transition ${onClick ? 'cursor-pointer hover:border-brand-300' : 'cursor-default'} ${ativo ? 'border-brand-400 ring-2 ring-brand-100' : 'border-slate-200/80'}`}
+      onClick={onClick}
+      type="button"
+    >
+      <div className="text-xs font-semibold text-slate-500">{rotulo}</div>
+      <div className={`mt-1 text-xl font-bold tabular-nums ${cor}`}>{valor}</div>
+      {sub && <div className="mt-0.5 text-xs text-slate-400">{sub}</div>}
+    </button>
+  )
+}
+
+function BarraPeriodo({ per, onChange }: { per: Periodo; onChange: (p: Periodo) => void }) {
+  return (
+    <section className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200/80 bg-white p-3 shadow-[0_1px_3px_rgba(16,24,40,0.05)]">
+      <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
+        {TIPOS.map((t) => (
+          <button
+            key={t}
+            className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition ${per.tipo === t ? 'bg-white text-asap-900 shadow' : 'text-slate-500 hover:text-slate-800'}`}
+            onClick={() => onChange(t === 'livre' ? { tipo: 'livre', ini: per.ini, fim: per.fim } : periodoDe(t, per.tipo === 'livre' ? per.fim : per.ini))}
+          >
+            {NOMES_PERIODO[t]}
+          </button>
+        ))}
+      </div>
+      <div className="flex items-center gap-1">
+        <button className="icon-btn" title="Período anterior" onClick={() => onChange(deslocar(per, -1))}>
+          <ChevronLeft className="h-5 w-5" />
+        </button>
+        {per.tipo === 'livre' ? (
+          <div className="flex items-center gap-1 text-sm text-slate-500">
+            <input type="date" className="input w-40 py-1.5 text-sm" value={per.ini} onChange={(e) => e.target.value && onChange({ ...per, ini: e.target.value, fim: e.target.value > per.fim ? e.target.value : per.fim })} />
+            a
+            <input type="date" className="input w-40 py-1.5 text-sm" value={per.fim} onChange={(e) => e.target.value && onChange({ ...per, fim: e.target.value, ini: e.target.value < per.ini ? e.target.value : per.ini })} />
+          </div>
+        ) : (
+          <input type="date" className="input w-40 py-1.5 text-sm" value={per.ini} title="Escolha uma data dentro do período" onChange={(e) => e.target.value && onChange(periodoDe(per.tipo, e.target.value))} />
+        )}
+        <button className="icon-btn" title="Próximo período" onClick={() => onChange(deslocar(per, 1))}>
+          <ChevronRight className="h-5 w-5" />
+        </button>
+      </div>
+      <span className="text-sm font-bold text-slate-800 first-letter:uppercase">{rotuloPeriodo(per)}</span>
+      {per.tipo !== 'dia' && per.tipo !== 'livre' && (
+        <span className="text-xs text-slate-400">
+          {dataBr(per.ini)} a {dataBr(per.fim)}
+        </span>
+      )}
+    </section>
+  )
+}
+
+const LinhaMovimento = memo(function LinhaMovimento({
+  m,
+  conta,
+  variasContas,
+  marcado,
+  catalogo,
+  regra,
+  onMarcar,
+  onEditar,
+  onNovaRegra,
+}: {
+  m: Movimento
+  conta: ContaBancaria | undefined
+  variasContas: boolean
+  marcado: boolean
+  catalogo: ReturnType<typeof useCatalogo>
+  regra: Regra | undefined
+  onMarcar: (v: boolean) => void
+  onEditar: (id: string, p: Partial<Movimento>) => void
+  onNovaRegra: (m: Movimento) => void
+}) {
+  const cp = catalogo.conta(m.contrapartida)
+  const hist = catalogo.historico(m.historico)
+  const { debito, credito } = partidas(m, conta?.conta_contabil ?? '')
+  const pend = pendencias(m, conta)
+  const entrada = m.natureza === 'C'
+  return (
+    <tr className={`border-t border-slate-100 align-top ${marcado ? 'bg-brand-50/60' : m.exportado_em ? 'bg-slate-50/70' : ''}`}>
+      <td className="px-3 py-2">
+        <input type="checkbox" checked={marcado} onChange={(e) => onMarcar(e.target.checked)} />
+      </td>
+      <td className="px-2 py-2 whitespace-nowrap tabular-nums text-slate-600">{dataBr(m.data)}</td>
+      <td className="max-w-[26rem] min-w-[15rem] px-2 py-2">
+        <div className="text-slate-800">{m.descricao || <i className="text-slate-400">sem descrição</i>}</div>
+        <div className="text-xs text-slate-400">
+          {m.documento && <>Doc. {m.documento} · </>}
+          {variasContas && conta && <>{nomeContaBancaria(conta)} · </>}
+          {regra && (
+            <span className="text-brand-600" title={`Lançamento padrão: ${regra.texto}`}>
+              ✦ {regra.nome || regra.texto}
+            </span>
+          )}
+        </div>
+      </td>
+      <td className="px-2 py-2 text-right whitespace-nowrap">
+        <div className={`font-semibold tabular-nums ${entrada ? 'text-emerald-700' : 'text-rose-700'}`}>{fmtMoeda(m.valor)}</div>
+        <button
+          className={`mt-0.5 inline-flex cursor-pointer items-center gap-0.5 rounded-full px-1.5 text-[0.6875rem] font-semibold ${entrada ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}
+          title="Inverter entrada/saída (se o extrato foi lido errado)"
+          onClick={() => confirm('Inverter este movimento entre entrada e saída?') && onEditar(m.id, { natureza: entrada ? 'D' : 'C' })}
+        >
+          {entrada ? <ArrowDownLeft className="h-3 w-3" /> : <ArrowUpRight className="h-3 w-3" />}
+          {entrada ? 'Entrada' : 'Saída'}
+        </button>
+      </td>
+      <td className="px-2 py-2">
+        <CampoCodigo
+          valor={m.contrapartida}
+          onChange={(v) => onEditar(m.id, { contrapartida: v, regra_id: null })}
+          buscar={catalogo.buscarConta}
+          resolver={catalogo.resolverConta}
+          placeholder="Conta"
+          titulo={cp ? `${cp.classificacao} ${cp.descricao}` : undefined}
+          className={`input py-1 text-sm ${!m.contrapartida ? 'border-amber-300 bg-amber-50/50' : ''}`}
+        />
+        <div className="mt-0.5 truncate text-xs text-slate-500" title={cp?.descricao}>
+          {cp ? cp.descricao : m.contrapartida ? <span className="text-rose-600">não está no plano</span> : ' '}
+        </div>
+      </td>
+      <td className="px-2 py-2">
+        <CampoCodigo
+          valor={m.historico}
+          onChange={(v) => onEditar(m.id, { historico: v })}
+          buscar={catalogo.buscarHistorico}
+          resolver={catalogo.resolverHistorico}
+          placeholder="Histórico"
+          titulo={hist?.descricao}
+          className="input py-1 text-sm"
+        />
+        <div className="mt-0.5 truncate text-xs text-slate-500" title={hist?.descricao}>
+          {hist?.descricao ?? ' '}
+        </div>
+      </td>
+      <td className="px-2 py-2">
+        <CampoTexto valor={m.complemento} onChange={(v) => onEditar(m.id, { complemento: v })} />
+        {m.tem_nf && m.nf_numero && <div className="mt-0.5 truncate text-xs text-slate-500">→ {complementoFinal(m)}</div>}
+      </td>
+      <td className="px-2 py-2">
+        <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+          <input type="checkbox" checked={m.tem_nf} onChange={(e) => onEditar(m.id, { tem_nf: e.target.checked })} /> Tem NF
+        </label>
+        {m.tem_nf && (
+          <CampoTexto valor={m.nf_numero} onChange={(v) => onEditar(m.id, { nf_numero: v })} placeholder="Nº da NF" className={`mt-1 ${!m.nf_numero.trim() ? 'border-amber-300 bg-amber-50/50' : ''}`} />
+        )}
+      </td>
+      <td className="px-2 py-2 text-xs whitespace-nowrap text-slate-600 tabular-nums">
+        <div>
+          D <b>{debito || '—'}</b>
+        </div>
+        <div>
+          C <b>{credito || '—'}</b>
+        </div>
+      </td>
+      <td className="px-2 py-2 text-right whitespace-nowrap">
+        {m.exportado_em ? (
+          <span className="mr-1 rounded-full bg-slate-200 px-2 py-0.5 text-[0.6875rem] font-semibold text-slate-600" title={`Exportado em ${new Date(m.exportado_em).toLocaleString('pt-BR')}`}>
+            Exportado
+          </span>
+        ) : pend.length ? (
+          <span className="mr-1 text-amber-500" title={`Pendente: ${pend.join(', ')}`}>
+            <AlertTriangle className="inline h-4 w-4" />
+          </span>
+        ) : (
+          <span className="mr-1 text-emerald-500" title="Pronto para exportar">
+            <CheckCircle2 className="inline h-4 w-4" />
+          </span>
+        )}
+        <button className="icon-btn" title="Criar lançamento padrão a partir deste movimento" onClick={() => onNovaRegra(m)}>
+          <Sparkles className="h-4 w-4" />
+        </button>
+      </td>
+    </tr>
+  )
+})
+
+/** Texto que só grava ao sair do campo (ou Enter), para não salvar a cada tecla. */
+function CampoTexto({ valor, onChange, placeholder, className = '' }: { valor: string; onChange: (v: string) => void; placeholder?: string; className?: string }) {
+  const [t, setT] = useState(valor)
+  useEffect(() => setT(valor), [valor])
+  return (
+    <input
+      className={`input py-1 text-sm ${className}`}
+      value={t}
+      placeholder={placeholder}
+      onChange={(e) => setT(e.target.value)}
+      onBlur={() => t !== valor && onChange(t)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+        if (e.key === 'Escape') setT(valor)
+      }}
+    />
+  )
+}
+
+function BarraLote({
+  n,
+  catalogo,
+  onConta,
+  onHistorico,
+  onNf,
+  onDesexportar,
+  onExcluir,
+  onLimpar,
+}: {
+  n: number
+  catalogo: ReturnType<typeof useCatalogo>
+  onConta: (c: string) => void
+  onHistorico: (h: string) => void
+  onNf: (v: boolean) => void
+  onDesexportar: () => void
+  onExcluir: () => void
+  onLimpar: () => void
+}) {
+  const [conta, setConta] = useState('')
+  const [hist, setHist] = useState('')
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-brand-100 bg-brand-50/60 px-3 py-2 text-sm">
+      <b className="text-brand-800">{n} selecionado(s):</b>
+      <div className="w-36">
+        <CampoCodigo valor={conta} onChange={setConta} buscar={catalogo.buscarConta} resolver={catalogo.resolverConta} placeholder="Conta" className="input py-1 text-sm" />
+      </div>
+      <button className="btn-secondary btn-sm" disabled={!conta} onClick={() => onConta(conta)}>
+        Aplicar conta
+      </button>
+      <div className="w-28">
+        <CampoCodigo valor={hist} onChange={setHist} buscar={catalogo.buscarHistorico} resolver={catalogo.resolverHistorico} placeholder="Histórico" className="input py-1 text-sm" />
+      </div>
+      <button className="btn-secondary btn-sm" disabled={!hist} onClick={() => onHistorico(hist)}>
+        Aplicar histórico
+      </button>
+      <button className="btn-secondary btn-sm" onClick={() => onNf(true)}>
+        Tem NF
+      </button>
+      <button className="btn-secondary btn-sm" onClick={() => onNf(false)}>
+        Sem NF
+      </button>
+      <button className="btn-secondary btn-sm" onClick={onDesexportar} title="Para exportar de novo">
+        Marcar como não exportado
+      </button>
+      <button className="btn-danger btn-sm" onClick={onExcluir}>
+        <Trash2 className="h-4 w-4" /> Excluir
+      </button>
+      <button className="ml-auto text-xs font-semibold text-slate-500 hover:underline" onClick={onLimpar}>
+        Limpar seleção
+      </button>
+    </div>
+  )
+}
+
+function ModalExportar({
+  empresa,
+  per,
+  movs,
+  contas,
+  contaNome,
+  onClose,
+  onExportado,
+  gravarJa,
+}: {
+  empresa: Empresa
+  per: Periodo
+  movs: Movimento[]
+  contas: Map<string, ContaBancaria>
+  contaNome: string
+  onClose: () => void
+  onExportado: (ids: string[]) => void
+  gravarJa: () => Promise<void>
+}) {
+  const [soNovos, setSoNovos] = useState(true)
+  const [marcar, setMarcar] = useState(true)
+  const [gerando, setGerando] = useState(false)
+  const [erro, setErro] = useState<string | null>(null)
+  const base = movs.filter((m) => !soNovos || !m.exportado_em)
+  const comPend = base.filter((m) => pendencias(m, contas.get(m.conta_bancaria_id)).length)
+  const prontos = base.filter((m) => !pendencias(m, contas.get(m.conta_bancaria_id)).length)
+  const total = prontos.reduce((s, m) => s + m.valor, 0)
+
+  async function exportar() {
+    setGerando(true)
+    setErro(null)
+    try {
+      await gravarJa()
+      const arq = gerarArquivoLancamentos(linhasExportacao(prontos, contas))
+      const nome = `Lancamentos - ${String(empresa.codigo).padStart(3, '0')} - ${empresa.razao_social.replace(/[\\/:*?"<>|]/g, '').slice(0, 40)} - ${per.ini} a ${per.fim}.xlsx`
+      baixarArquivo(nome, arq, TIPO_XLSX)
+      const ids = prontos.map((m) => m.id)
+      if (marcar && ids.length) await atualizarMovimentos(ids, { exportado_em: new Date().toISOString() })
+      onExportado(marcar ? ids : [])
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e))
+    }
+    setGerando(false)
+  }
+
+  return (
+    <Modal
+      title="Exportar lançamentos"
+      subtitulo={`${empresa.razao_social} · ${rotuloPeriodo(per)}${contaNome ? ` · ${contaNome}` : ' · todas as contas bancárias'}`}
+      onClose={onClose}
+      largura="max-w-2xl"
+      footer={
+        <>
+          <button className="btn-secondary btn-sm" onClick={onClose}>
+            Cancelar
+          </button>
+          <button className="btn-primary btn-sm" onClick={exportar} disabled={!prontos.length || gerando}>
+            {gerando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Exportar {prontos.length} lançamento(s)
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3 rounded-2xl bg-white p-4 text-sm ring-1 ring-slate-200">
+        <p className="text-slate-600">
+          Gera o Excel no layout de importação de lançamentos simples: aba <b>Lancamentos</b>, colunas <b>Data, Conta, Valor, Debito, Credito, Historico, SCP, Departamento, Documento, CNPJ</b>{' '}
+          (Conta = complemento do histórico; Debito/Credito = código reduzido; Historico = código do histórico padrão; Documento = nº da NF).
+        </p>
+        <label className="flex items-center gap-2 text-slate-700">
+          <input type="checkbox" checked={soNovos} onChange={(e) => setSoNovos(e.target.checked)} /> Só os que ainda não foram exportados
+        </label>
+        <label className="flex items-center gap-2 text-slate-700">
+          <input type="checkbox" checked={marcar} onChange={(e) => setMarcar(e.target.checked)} /> Marcar como exportados depois de gerar o arquivo
+        </label>
+        <div className="rounded-xl bg-slate-50 px-4 py-3">
+          <div>
+            <b className="text-emerald-700">{prontos.length}</b> lançamento(s) prontos, total {fmtMoeda(total)}
+          </div>
+          {comPend.length > 0 && (
+            <div className="mt-1 text-amber-700">
+              <AlertTriangle className="mr-1 inline h-4 w-4" />
+              {comPend.length} movimento(s) com pendência ficam de fora (sem conta, sem histórico, conta do banco não cadastrada ou "Tem NF" sem número).
+            </div>
+          )}
+        </div>
+        {erro && <p className="text-rose-600">{erro}</p>}
+      </div>
+    </Modal>
+  )
+}
+
