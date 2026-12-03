@@ -67,6 +67,56 @@ export interface Movimento {
   regra_id: string | null
   arquivo: string
   exportado_em: string | null
+  /** Notas que este pagamento/recebimento baixou. */
+  vinculos: Vinculo[]
+}
+
+export type TipoNota = 'entrada' | 'saida' | 'servico_tomado' | 'servico_prestado'
+
+/** Nota importada do relatório (cb_notas). */
+export interface Nota {
+  id: string
+  cliente_id: string
+  tipo: TipoNota
+  numero: string
+  data: string
+  vencimento: string | null
+  cnpj: string
+  nome: string
+  valor: number
+  /** O que deve passar no banco (serviço: líquido das retenções). */
+  valor_liquido: number
+  pago: number
+  aberto: number
+  chave: string
+  arquivo: string
+}
+
+/** Parte de um movimento que baixou uma nota (importada ou da Conciliação de Fornecedores). */
+export interface Vinculo {
+  origem: 'nota' | 'forn'
+  /** id da nota (cb_notas) ou do título (Conciliação de Fornecedores). */
+  id: string
+  /** Conciliação de Fornecedores: id do registro (conc_fornecedores). */
+  conc?: string
+  tipo: TipoNota
+  valor: number
+  nf: string
+  nome: string
+}
+
+export interface ContaNota {
+  id?: string
+  cliente_id: string | null
+  tipo: TipoNota
+  conta: string
+  historico: string
+}
+
+export interface Excecao {
+  id: string
+  cliente_id: string | null
+  texto: string
 }
 
 /** Movimento lido do arquivo do extrato, antes de gravar. */

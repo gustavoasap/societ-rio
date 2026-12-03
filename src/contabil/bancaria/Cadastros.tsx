@@ -90,20 +90,23 @@ function SeletorColuna({ rotulo, valor, colunas, onChange }: { rotulo: string; v
   )
 }
 
-function Importador<M extends { cabecalho: number }>({
+export function Importador<M extends { cabecalho: number }>({
   titulo,
   explicacao,
   detectar,
   campos,
   ler,
   gravar,
+  semConferir,
 }: {
   titulo: string
   explicacao: string
   detectar: (l: string[][]) => M
   campos: { chave: keyof M; rotulo: string }[]
   ler: (l: string[][], m: M) => { total: number; novos: number; avisos: string[]; exemplo: string[][] }
-  gravar: (l: string[][], m: M) => Promise<number>
+  gravar: (l: string[][], m: M, nome: string) => Promise<number>
+  /** Não sabe de antemão quantos são novos (confere ao gravar). */
+  semConferir?: boolean
 }) {
   const [linhas, setLinhas] = useState<string[][] | null>(null)
   const [mapa, setMapa] = useState<M | null>(null)
@@ -137,7 +140,7 @@ function Importador<M extends { cabecalho: number }>({
     if (!linhas || !mapa) return
     setGravando(true)
     try {
-      const n = await gravar(linhas, mapa)
+      const n = await gravar(linhas, mapa, nome)
       setMsg(n ? `${n} registro(s) novo(s) incluído(s).` : 'Nada novo: tudo o que está no arquivo já estava cadastrado.')
       setLinhas(null)
     } catch (e) {
@@ -193,10 +196,18 @@ function Importador<M extends { cabecalho: number }>({
           )}
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-sm text-slate-600">
-              {res.total} lido(s) · <b className="text-emerald-700">{res.novos} novo(s)</b> · {res.total - res.novos} já cadastrado(s) (ficam como estão)
+              {semConferir ? (
+                <>
+                  <b className="text-emerald-700">{res.total} lido(s)</b> · os que já estiverem cadastrados ficam como estão
+                </>
+              ) : (
+                <>
+                  {res.total} lido(s) · <b className="text-emerald-700">{res.novos} novo(s)</b> · {res.total - res.novos} já cadastrado(s) (ficam como estão)
+                </>
+              )}
             </span>
             <button className="btn-primary btn-sm ml-auto" disabled={!res.novos || gravando} onClick={confirmar}>
-              {gravando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} Incluir {res.novos} novo(s)
+              {gravando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} {semConferir ? `Importar ${res.total}` : `Incluir ${res.novos} novo(s)`}
             </button>
             <button className="btn-secondary btn-sm" onClick={() => setLinhas(null)}>
               Cancelar
