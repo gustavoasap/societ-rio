@@ -10,6 +10,7 @@ import type { Catalogo } from './catalogo'
 import { inserirEmLotes } from './dados'
 import { NOMES_BANCOS } from './extrato'
 import { detectarMapaHistorico, detectarMapaPlano, lerHistoricos, lerPlano, novasContas, novosHistoricos, semAcento, type MapaHistorico, type MapaPlano } from './plano'
+import { complementoDaRegra, lerModoComplemento, montarComplemento, type ModoComplemento } from './lancamentos'
 import type { ContaBancaria, NaturezaRegra, Regra } from './tipos'
 
 export type AbaCadastro = 'plano' | 'historicos' | 'regras' | 'contas'
@@ -504,10 +505,10 @@ function AbaRegras({
                   <b className="tabular-nums">{r.historico}</b> <span className="text-xs text-slate-500">{catalogo.historico(r.historico)?.descricao}</span>
                 </td>
                 <td className="px-3 py-2 text-xs">
-                  {r.complemento || <i className="text-slate-400">descrição do extrato</i>}
+                  {r.complemento ? r.complemento.replace(/\{descri[cç][aã]o\}/gi, '[descrição do extrato]') : <i className="text-slate-400">descrição do extrato</i>}
                   {r.tem_nf && <span className="ml-1 rounded bg-amber-100 px-1.5 text-amber-800">Tem NF</span>}
                 </td>
-                <td className="px-3 py-2 text-xs">{r.cliente_id ? 'Esta empresa' : 'Todas as empresas'}</td>
+                <td className="px-3 py-2 text-xs">{r.cliente_id ? 'Esta empresa' : r.clientes?.length ? `${r.clientes.length} empresa(s) escolhida(s)` : 'Todas as empresas'}</td>
                 <td className="px-2 whitespace-nowrap">
                   <button className="icon-btn" title="Editar" onClick={() => editar(r)}>
                     <Pencil className="h-4 w-4" />
@@ -532,50 +533,85 @@ function AbaRegras({
   )
 }
 
+export interface EmpresaRef {
+  id: string
+  codigo: number
+  razao_social: string
+}
+
+const CAIXA = 'h-5 w-5 shrink-0 cursor-pointer accent-brand-600'
+const NOMES_MODO: Record<ModoComplemento, string> = {
+  descricao: 'Só a descrição do extrato',
+  texto_antes: 'Meu texto + descrição do extrato',
+  texto_depois: 'Descrição do extrato + meu texto',
+  so_texto: 'Só o meu texto',
+}
+
+type Escopo = 'empresa' | 'escolhidas' | 'todas'
+
 /** Formulário do lançamento padrão (novo, editar ou criado a partir de um movimento). */
 export function ModalRegra({
   inicial,
   catalogo,
   clienteId,
-  empresaNome,
+  empresas,
+  exemplo,
   onClose,
   onSalvo,
 }: {
   inicial: Partial<Regra>
   catalogo: Catalogo
   clienteId: string
-  empresaNome: string
+  empresas: EmpresaRef[]
+  /** Descrição de um movimento, para mostrar como fica o complemento. */
+  exemplo?: string
   onClose: () => void
   onSalvo: (r: Regra, aplicar: boolean) => void
 }) {
+  const comp = lerModoComplemento(inicial.complemento ?? '')
+  const escopoInicial: Escopo = !inicial.id || inicial.cliente_id ? 'empresa' : inicial.clientes?.length ? 'escolhidas' : 'todas'
   const [r, setR] = useState({
     nome: inicial.nome ?? '',
     texto: inicial.texto ?? '',
     natureza: inicial.natureza ?? ('A' as NaturezaRegra),
     conta: inicial.conta ?? '',
     historico: inicial.historico ?? '',
-    complemento: inicial.complemento ?? '',
+    modo: comp.modo,
+    textoComp: comp.texto,
     tem_nf: inicial.tem_nf ?? false,
     ativo: inicial.ativo ?? true,
-    todas: inicial.id ? inicial.cliente_id === null : false,
   })
+  const [escopo, setEscopo] = useState<Escopo>(escopoInicial)
+  const [escolhidas, setEscolhidas] = useState<Set<string>>(() => new Set(inicial.clientes?.length ? inicial.clientes : clienteId ? [clienteId] : []))
+  const [buscaEmp, setBuscaEmp] = useState('')
   const [aplicar, setAplicar] = useState(true)
   const [erro, setErro] = useState<string | null>(null)
   const [salvando, setSalvando] = useState(false)
+  const empresaAtual = empresas.find((e) => e.id === clienteId)
+  const rotuloEmp = (e: EmpresaRef) => `${String(e.codigo).padStart(3, '0')} - ${e.razao_social}`
+
+  const listaEmp = useMemo(() => {
+    const t = semAcento(buscaEmp)
+    return empresas.filter((e) => !t || semAcento(rotuloEmp(e)).includes(t)).sort((a, b) => Number(escolhidas.has(b.id)) - Number(escolhidas.has(a.id)) || a.codigo - b.codigo)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [empresas, buscaEmp])
 
   async function salvar() {
     setErro(null)
     if (!r.texto.trim()) return setErro('Informe o trecho que identifica o movimento na descrição do extrato.')
     if (!r.conta) return setErro('Escolha a conta.')
+    if (r.modo !== 'descricao' && !r.textoComp.trim()) return setErro('Escreva o texto do complemento (ou escolha "Só a descrição do extrato").')
+    if (escopo === 'escolhidas' && !escolhidas.size) return setErro('Marque ao menos uma empresa.')
     setSalvando(true)
     const linha = {
-      cliente_id: r.todas ? null : clienteId,
+      cliente_id: escopo === 'empresa' ? clienteId : null,
+      clientes: escopo === 'escolhidas' ? [...escolhidas] : [],
       nome: r.nome.trim(),
       texto: r.texto.trim(),
       natureza: r.natureza,
       conta: r.conta,
       historico: r.historico,
-      complemento: r.complemento.trim(),
+      complemento: montarComplemento(r.modo, r.textoComp),
       tem_nf: r.tem_nf,
       ativo: r.ativo,
     }
@@ -583,90 +619,155 @@ export function ModalRegra({
     const { data, error } = await q
     setSalvando(false)
     if (error) return setErro(error.message)
-    onSalvo((data as Regra[])[0], aplicar)
+    const salva = (data as Regra[])[0]
+    onSalvo({ ...salva, clientes: salva.clientes ?? [] }, aplicar)
   }
 
   const conta = catalogo.conta(r.conta)
   const hist = catalogo.historico(r.historico)
+  const previa = complementoDaRegra({ complemento: montarComplemento(r.modo, r.textoComp) }, exemplo || 'PIX RECEBIDO CLIENTE EXEMPLO LTDA')
+  const rotulo = 'mb-1.5 block text-sm font-semibold text-slate-700'
   return (
     <Modal
       title={inicial.id ? 'Editar lançamento padrão' : 'Novo lançamento padrão'}
-      subtitulo="Classifica automaticamente os movimentos do extrato de um mesmo cliente, fornecedor ou tipo (ex.: tarifas)."
+      subtitulo="Classifica automaticamente, ao importar o extrato, os movimentos de um mesmo cliente, fornecedor ou tipo (ex.: tarifas)."
       onClose={onClose}
-      largura="max-w-3xl"
+      largura="max-w-4xl"
       footer={
         <>
-          <label className="mr-auto flex items-center gap-2 text-sm text-slate-600">
-            <input type="checkbox" checked={aplicar} onChange={(e) => setAplicar(e.target.checked)} /> Aplicar agora nos movimentos ainda sem classificação
+          <label className="mr-auto flex cursor-pointer items-center gap-2.5 text-sm text-slate-700">
+            <input type="checkbox" className={CAIXA} checked={aplicar} onChange={(e) => setAplicar(e.target.checked)} /> Aplicar agora nos movimentos que ainda estão sem conta
           </label>
-          <button className="btn-secondary btn-sm" onClick={onClose}>
+          <button className="btn-secondary" onClick={onClose}>
             Cancelar
           </button>
-          <button className="btn-primary btn-sm" onClick={salvar} disabled={salvando}>
+          <button className="btn-primary" onClick={salvar} disabled={salvando}>
             {salvando && <Loader2 className="h-4 w-4 animate-spin" />} Salvar
           </button>
         </>
       }
     >
-      <div className="grid gap-4 rounded-2xl bg-white p-4 ring-1 ring-slate-200 sm:grid-cols-2">
-        <label className="block sm:col-span-2">
-          <span className="mb-1 block text-xs font-semibold text-slate-600">Quando a descrição do extrato tiver</span>
-          <input className="input" value={r.texto} autoFocus onChange={(e) => setR({ ...r, texto: e.target.value })} placeholder="Ex.: MERCADO LIVRE; 12.345.678/0001-90" />
-          <span className="mt-1 block text-xs text-slate-400">Separe por ";" para aceitar mais de um trecho (basta um aparecer). CNPJ/CPF é comparado só pelos números. Maiúsculas e acentos não importam.</span>
-        </label>
+      <div className="space-y-5 rounded-2xl bg-white p-5 ring-1 ring-slate-200">
         <label className="block">
-          <span className="mb-1 block text-xs font-semibold text-slate-600">Nome (opcional)</span>
-          <input className="input" value={r.nome} onChange={(e) => setR({ ...r, nome: e.target.value })} placeholder="Ex.: Cliente ABC" />
+          <span className={rotulo}>Quando a descrição do extrato tiver</span>
+          <input className="input py-2.5 text-base" value={r.texto} autoFocus onChange={(e) => setR({ ...r, texto: e.target.value })} placeholder="Ex.: MERCADO LIVRE; 12.345.678/0001-90" />
+          <span className="mt-1 block text-xs text-slate-500">Separe por ";" para aceitar mais de um trecho (basta um aparecer). CNPJ/CPF é comparado só pelos números. Maiúsculas e acentos não importam.</span>
         </label>
-        <label className="block">
-          <span className="mb-1 block text-xs font-semibold text-slate-600">Movimentos</span>
-          <select className="input cursor-pointer" value={r.natureza} onChange={(e) => setR({ ...r, natureza: e.target.value as NaturezaRegra })}>
-            {(Object.keys(NOMES_NATUREZA) as NaturezaRegra[]).map((n) => (
-              <option key={n} value={n}>
-                {NOMES_NATUREZA[n]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div>
-          <span className="mb-1 block text-xs font-semibold text-slate-600">Conta (contrapartida do banco)</span>
-          <CampoCodigo
-            valor={r.conta}
-            onChange={(v) => setR({ ...r, conta: v })}
-            buscar={catalogo.buscarConta}
-            resolver={catalogo.resolverConta}
-            placeholder="Reduzido, classificação ou nome"
-            className="input"
-          />
-          <span className="mt-1 block truncate text-xs text-slate-500">{conta ? `${conta.classificacao} ${conta.descricao}` : ' '}</span>
-        </div>
-        <div>
-          <span className="mb-1 block text-xs font-semibold text-slate-600">Histórico padrão</span>
-          <CampoCodigo valor={r.historico} onChange={(v) => setR({ ...r, historico: v })} buscar={catalogo.buscarHistorico} resolver={catalogo.resolverHistorico} placeholder="Código ou descrição" className="input" />
-          <span className="mt-1 block truncate text-xs text-slate-500">{hist?.descricao ?? (r.historico ? '' : 'Vazio = histórico padrão da conta bancária')}</span>
-        </div>
-        <label className="block sm:col-span-2">
-          <span className="mb-1 block text-xs font-semibold text-slate-600">Complemento do histórico</span>
-          <input className="input" value={r.complemento} onChange={(e) => setR({ ...r, complemento: e.target.value })} placeholder="Vazio = descrição do extrato. Use {descricao} para incluir a descrição." />
-        </label>
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input type="checkbox" checked={r.tem_nf} onChange={(e) => setR({ ...r, tem_nf: e.target.checked })} /> Tem NF (pede o número da nota no lançamento)
-        </label>
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input type="checkbox" checked={r.ativo} onChange={(e) => setR({ ...r, ativo: e.target.checked })} /> Ativo
-        </label>
-        <div className="sm:col-span-2">
-          <span className="mb-1 block text-xs font-semibold text-slate-600">Vale para</span>
-          <div className="flex flex-wrap gap-4 text-sm text-slate-700">
-            <label className="flex items-center gap-2">
-              <input type="radio" checked={!r.todas} onChange={() => setR({ ...r, todas: false })} /> Só esta empresa ({empresaNome})
-            </label>
-            <label className="flex items-center gap-2">
-              <input type="radio" checked={r.todas} onChange={() => setR({ ...r, todas: true })} /> Todas as empresas (ex.: tarifas, IOF)
-            </label>
+        <div className="grid gap-5 sm:grid-cols-2">
+          <label className="block">
+            <span className={rotulo}>Nome (opcional)</span>
+            <input className="input py-2.5 text-base" value={r.nome} onChange={(e) => setR({ ...r, nome: e.target.value })} placeholder="Ex.: Cliente ABC" />
+          </label>
+          <label className="block">
+            <span className={rotulo}>Movimentos</span>
+            <select className="input cursor-pointer py-2.5 text-base" value={r.natureza} onChange={(e) => setR({ ...r, natureza: e.target.value as NaturezaRegra })}>
+              {(Object.keys(NOMES_NATUREZA) as NaturezaRegra[]).map((n) => (
+                <option key={n} value={n}>
+                  {NOMES_NATUREZA[n]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div>
+            <span className={rotulo}>Conta (contrapartida do banco)</span>
+            <CampoCodigo
+              valor={r.conta}
+              onChange={(v) => setR({ ...r, conta: v })}
+              buscar={catalogo.buscarConta}
+              resolver={catalogo.resolverConta}
+              placeholder="Reduzido, classificação ou nome"
+              className="input py-2.5 text-base"
+            />
+            <span className="mt-1 block truncate text-sm text-slate-600">{conta ? `${conta.classificacao} · ${conta.descricao}` : ' '}</span>
+          </div>
+          <div>
+            <span className={rotulo}>Histórico padrão</span>
+            <CampoCodigo valor={r.historico} onChange={(v) => setR({ ...r, historico: v })} buscar={catalogo.buscarHistorico} resolver={catalogo.resolverHistorico} placeholder="Código ou descrição" className="input py-2.5 text-base" />
+            <span className="mt-1 block truncate text-sm text-slate-600">{hist?.descricao ?? (r.historico ? '' : 'Vazio = histórico padrão da conta bancária')}</span>
           </div>
         </div>
-        {erro && <p className="text-sm text-rose-600 sm:col-span-2">{erro}</p>}
+
+        <div>
+          <span className={rotulo}>Complemento do histórico</span>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {(Object.keys(NOMES_MODO) as ModoComplemento[]).map((m) => (
+              <label key={m} className={`flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm ring-1 ${r.modo === m ? 'bg-brand-50 font-semibold text-brand-800 ring-brand-300' : 'text-slate-700 ring-slate-200'}`}>
+                <input type="radio" className={CAIXA} checked={r.modo === m} onChange={() => setR({ ...r, modo: m })} /> {NOMES_MODO[m]}
+              </label>
+            ))}
+          </div>
+          {r.modo !== 'descricao' && (
+            <input
+              className="input mt-2 py-2.5 text-base"
+              value={r.textoComp}
+              onChange={(e) => setR({ ...r, textoComp: e.target.value })}
+              placeholder={r.modo === 'texto_antes' ? 'Ex.: Recebimento de vendas -' : r.modo === 'texto_depois' ? 'Ex.: - ref. vendas Amazon' : 'Ex.: Tarifa bancária'}
+            />
+          )}
+          <p className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-600">
+            Fica assim: <b className="text-slate-800">{previa || '—'}</b>
+            {r.tem_nf && <span className="text-slate-500"> - NF 1234</span>}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-x-8 gap-y-3">
+          <label className="flex cursor-pointer items-center gap-2.5 text-sm text-slate-700">
+            <input type="checkbox" className={CAIXA} checked={r.tem_nf} onChange={(e) => setR({ ...r, tem_nf: e.target.checked })} /> Tem NF (pede o número da nota no lançamento)
+          </label>
+          <label className="flex cursor-pointer items-center gap-2.5 text-sm text-slate-700">
+            <input type="checkbox" className={CAIXA} checked={r.ativo} onChange={(e) => setR({ ...r, ativo: e.target.checked })} /> Ativo
+          </label>
+        </div>
+
+        <div>
+          <span className={rotulo}>Vale para</span>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {(
+              [
+                ['empresa', `Só esta empresa${empresaAtual ? ` (${String(empresaAtual.codigo).padStart(3, '0')})` : ''}`],
+                ['escolhidas', 'Empresas que eu escolher'],
+                ['todas', 'Todas as empresas'],
+              ] as [Escopo, string][]
+            ).map(([v, t]) => (
+              <label key={v} className={`flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm ring-1 ${escopo === v ? 'bg-brand-50 font-semibold text-brand-800 ring-brand-300' : 'text-slate-700 ring-slate-200'}`}>
+                <input type="radio" className={CAIXA} checked={escopo === v} onChange={() => setEscopo(v)} /> {t}
+              </label>
+            ))}
+          </div>
+          {escopo === 'escolhidas' && (
+            <div className="mt-2 rounded-xl ring-1 ring-slate-200">
+              <div className="flex items-center gap-2 border-b border-slate-100 p-2">
+                <input className="input flex-1 py-2" placeholder="Buscar empresa por código ou nome" value={buscaEmp} onChange={(e) => setBuscaEmp(e.target.value)} />
+                <span className="text-sm font-semibold whitespace-nowrap text-brand-700">{escolhidas.size} marcada(s)</span>
+                <button className="text-xs font-semibold text-slate-500 hover:underline" onClick={() => setEscolhidas(new Set())}>
+                  Desmarcar todas
+                </button>
+              </div>
+              <div className="max-h-64 overflow-y-auto p-1">
+                {listaEmp.map((e) => (
+                  <label key={e.id} className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-slate-700 hover:bg-slate-50">
+                    <input
+                      type="checkbox"
+                      className={CAIXA}
+                      checked={escolhidas.has(e.id)}
+                      onChange={(ev) =>
+                        setEscolhidas((s) => {
+                          const n = new Set(s)
+                          if (ev.target.checked) n.add(e.id)
+                          else n.delete(e.id)
+                          return n
+                        })
+                      }
+                    />
+                    {rotuloEmp(e)}
+                  </label>
+                ))}
+                {!listaEmp.length && <p className="p-3 text-center text-sm text-slate-400">Nenhuma empresa encontrada.</p>}
+              </div>
+            </div>
+          )}
+        </div>
+        {erro && <p className="rounded-xl bg-rose-50 px-3 py-2 text-sm font-medium text-rose-600">{erro}</p>}
       </div>
     </Modal>
   )

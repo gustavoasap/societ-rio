@@ -34,7 +34,10 @@ export type NaturezaRegra = 'C' | 'D' | 'A'
 
 export interface Regra {
   id: string
+  /** Empresa dona da regra; null = todas ou as escolhidas em `clientes`. */
   cliente_id: string | null
+  /** Empresas escolhidas (com cliente_id null). Vazio = todas as empresas. */
+  clientes: string[]
   nome: string
   texto: string
   natureza: NaturezaRegra

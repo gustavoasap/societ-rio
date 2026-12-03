@@ -53,8 +53,8 @@ export function CampoCodigo({
     const posicionar = () => {
       const r = ref.current?.getBoundingClientRect()
       if (!r) return
-      const acima = r.bottom + 280 > window.innerHeight && r.top > 300
-      setPos({ left: r.left, top: acima ? r.top - 4 : r.bottom + 4, width: Math.max(r.width, 340), acima })
+      const acima = r.bottom + 330 > window.innerHeight && r.top > 340
+      setPos({ left: r.left, top: acima ? r.top - 4 : r.bottom + 4, width: Math.min(Math.max(r.width, 480), window.innerWidth - r.left - 8), acima })
     }
     posicionar()
     window.addEventListener('scroll', posicionar, true)
@@ -144,14 +144,14 @@ export function CampoCodigo({
         createPortal(
           <ul
             ref={listaRef}
-            className="fixed z-[60] max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 text-sm shadow-xl"
+            className="fixed z-[60] max-h-80 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 text-sm shadow-xl"
             style={{ left: pos.left, top: pos.acima ? undefined : pos.top, bottom: pos.acima ? window.innerHeight - pos.top : undefined, width: pos.width }}
           >
             {opcoes.map((o, i) => (
               <li
                 key={o.codigo}
                 data-i={i}
-                className={`flex cursor-pointer items-baseline gap-2 px-3 py-1.5 ${i === ativo ? 'bg-brand-50' : ''} ${o.bloqueada ? 'cursor-not-allowed text-slate-400' : 'text-slate-700'}`}
+                className={`flex cursor-pointer items-baseline gap-2 px-3 py-2 ${i === ativo ? 'bg-brand-50' : ''} ${o.bloqueada ? 'cursor-not-allowed text-slate-400' : 'text-slate-700'}`}
                 onMouseEnter={() => setAtivo(i)}
                 onMouseDown={(e) => {
                   e.preventDefault()
