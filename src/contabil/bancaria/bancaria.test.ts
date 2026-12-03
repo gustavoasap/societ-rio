@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { lerXlsx } from '../../lib/planilhaSimples'
 import { buscarContas, lerHistoricos, lerPlano, novasContas, novosHistoricos, resolverConta, sugerirContaDoBanco } from './plano'
 import { dataBR, lerLinhasPdf, lerOfx, lerTabela, numeroBR, type LinhaPdf } from './extrato'
-import { classificar, complementoFinal, deslocar, linhasExportacao, partidas, periodoDe, regraPara, rotuloPeriodo, sugerirTextoRegra } from './lancamentos'
+import { alcance, classificar, complementoDaRegra, complementoFinal, lerModoComplemento, montarComplemento, deslocar, linhasExportacao, partidas, periodoDe, regraPara, rotuloPeriodo, sugerirTextoRegra } from './lancamentos'
 import { gerarArquivoLancamentos } from './exportar'
 import type { ContaBancaria, Movimento, Regra } from './tipos'
 
@@ -184,7 +184,7 @@ describe('PDF com valores alinhados à direita (layout Bradesco)', () => {
   })
 })
 
-const regra = (p: Partial<Regra>): Regra => ({ id: 'r', cliente_id: null, nome: '', texto: '', natureza: 'A', conta: '', historico: '', complemento: '', tem_nf: false, ativo: true, ...p })
+const regra = (p: Partial<Regra>): Regra => ({ id: 'r', cliente_id: null, clientes: [], nome: '', texto: '', natureza: 'A', conta: '', historico: '', complemento: '', tem_nf: false, ativo: true, ...p })
 const cb: ContaBancaria = { id: 'cb', cliente_id: 'c1', banco_codigo: '341', banco_nome: 'Itaú', agencia: '', conta: '', conta_contabil: '88', historico_credito: '294', historico_debito: '10', apelido: '' }
 
 describe('lançamentos padrão e partidas', () => {
@@ -204,6 +204,23 @@ describe('lançamentos padrão e partidas', () => {
     // sem regra: histórico padrão da conta bancária e complemento = descrição
     const s = classificar({ chave: 'k', data: '2024-01-01', valor: 1, descricao: 'COMPRA 05/01 POSTO', documento: '', natureza: 'D' }, regras, cb, 'c1')
     expect(s).toMatchObject({ contrapartida: '', historico: '10', complemento: 'COMPRA POSTO' })
+  })
+
+  it('lançamento padrão para empresas escolhidas', () => {
+    const regras = [regra({ id: 'todas', texto: 'AMAZON' }), regra({ id: 'escolhidas', texto: 'AMAZON', clientes: ['c1', 'c3'] })]
+    const mov = { descricao: 'TRANSF RECEBIDA AMAZON SERVICOS', documento: '', natureza: 'C' as const }
+    expect(regraPara(regras, mov, 'c1')?.id).toBe('escolhidas')
+    expect(regraPara(regras, mov, 'c2')?.id).toBe('todas')
+    expect(alcance(regras[1], 'c2')).toBe(-1)
+  })
+
+  it('complemento: descrição do extrato, com texto antes/depois ou só o texto', () => {
+    for (const [modo, texto] of [['texto_antes', 'Recebimento'], ['texto_depois', 'ref. vendas'], ['so_texto', 'Tarifa'], ['descricao', '']] as const) {
+      const c = montarComplemento(modo, texto)
+      expect(lerModoComplemento(c)).toEqual({ modo, texto })
+    }
+    expect(complementoDaRegra({ complemento: montarComplemento('texto_antes', 'Recebimento') }, 'PIX AMAZON')).toBe('Recebimento PIX AMAZON')
+    expect(complementoDaRegra({ complemento: montarComplemento('texto_depois', '- vendas') }, 'PIX AMAZON')).toBe('PIX AMAZON - vendas')
   })
 
   it('crédito no extrato debita o banco; débito no extrato credita o banco', () => {

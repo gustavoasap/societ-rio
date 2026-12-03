@@ -13,45 +13,100 @@ export const normalizar = (s: string) =>
     .replace(/[^A-Z0-9]+/g, ' ')
     .trim()
 
+const escapar = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+type Teste = { dig: string } | { re: RegExp }
+// trechos já convertidos em expressão regular (a mesma regra é testada em milhares de movimentos)
+const cacheTestes = new Map<string, Teste[]>()
+function testesDe(texto: string): Teste[] {
+  let t = cacheTestes.get(texto)
+  if (!t) {
+    t = texto
+      .split(';')
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .map((x): Teste | null => {
+        const dig = x.replace(/\D/g, '')
+        // CNPJ/CPF: compara só os dígitos
+        if (/^[\d./-]+$/.test(x) && dig.length >= 11) return { dig }
+        const n = normalizar(x)
+        // palavras na ordem, com limite de palavra no começo
+        return n ? { re: new RegExp(`\\b${n.split(' ').map(escapar).join('\\b.*\\b')}`) } : null
+      })
+      .filter((x): x is Teste => !!x)
+    cacheTestes.set(texto, t)
+  }
+  return t
+}
+
 /** Trechos da regra (separados por ";"): basta um aparecer na descrição; cada trecho exige todas as suas palavras, na ordem. */
 export function regraCasa(r: Pick<Regra, 'texto' | 'natureza' | 'ativo'>, m: Pick<MovimentoLido, 'descricao' | 'documento' | 'natureza'>) {
   if (!r.ativo) return false
   if (r.natureza !== 'A' && r.natureza !== m.natureza) return false
+  const testes = testesDe(r.texto)
+  if (!testes.length) return false
   const alvo = ` ${normalizar(`${m.descricao} ${m.documento}`)} `
-  const alvoDig = `${m.descricao} ${m.documento}`.replace(/\D/g, '')
-  return r.texto
-    .split(';')
-    .map((t) => t.trim())
-    .filter(Boolean)
-    .some((t) => {
-      // CNPJ/CPF: compara só os dígitos
-      const dig = t.replace(/\D/g, '')
-      if (/^[\d./-]+$/.test(t) && dig.length >= 11) return alvoDig.includes(dig)
-      const n = normalizar(t)
-      if (!n) return false
-      // palavras na ordem, com limite de palavra no começo
-      const re = new RegExp(`\\b${n.split(' ').map(escapar).join('\\b.*\\b')}`)
-      return re.test(alvo)
-    })
+  let alvoDig: string | null = null
+  return testes.some((t) => {
+    if ('dig' in t) return (alvoDig ??= `${m.descricao} ${m.documento}`.replace(/\D/g, '')).includes(t.dig)
+    return t.re.test(alvo)
+  })
 }
 
-const escapar = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** A regra vale para a empresa? 2 = só desta empresa · 1 = empresas escolhidas · 0 = todas · -1 = não vale. */
+export function alcance(r: Pick<Regra, 'cliente_id' | 'clientes'>, clienteId: string) {
+  if (r.cliente_id) return r.cliente_id === clienteId ? 2 : -1
+  const lista = r.clientes ?? []
+  if (!lista.length) return 0
+  return lista.includes(clienteId) ? 1 : -1
+}
 
-/** Regra que vale para o movimento: as da empresa antes das gerais; entre elas, o trecho mais longo (mais específico). */
+/** Regra que vale para o movimento: as da empresa antes das escolhidas e das gerais; entre elas, a de trecho mais longo (mais específica). */
 export function regraPara(regras: Regra[], m: Pick<MovimentoLido, 'descricao' | 'documento' | 'natureza'>, clienteId: string) {
   const tam = (r: Regra) => Math.max(...r.texto.split(';').map((t) => normalizar(t).length))
-  return (
-    regras
-      .filter((r) => (r.cliente_id === clienteId || r.cliente_id === null) && regraCasa(r, m))
-      .sort((a, b) => Number(b.cliente_id === clienteId) - Number(a.cliente_id === clienteId) || Number(b.natureza !== 'A') - Number(a.natureza !== 'A') || tam(b) - tam(a))[0] ?? null
-  )
+  let melhor: Regra | null = null
+  let chave: [number, number, number] = [-1, -1, -1]
+  for (const r of regras) {
+    const a = alcance(r, clienteId)
+    if (a < 0 || !regraCasa(r, m)) continue
+    const k: [number, number, number] = [a, Number(r.natureza !== 'A'), tam(r)]
+    if (k[0] > chave[0] || (k[0] === chave[0] && (k[1] > chave[1] || (k[1] === chave[1] && k[2] > chave[2])))) {
+      melhor = r
+      chave = k
+    }
+  }
+  return melhor
 }
 
+export const MARCA_DESCRICAO = '{descricao}'
+const RE_MARCA = /\{descri[cç][aã]o\}/gi
+
 /** Complemento sugerido pela regra ({descricao} vira a descrição do extrato; vazio = descrição do extrato). */
-export function complementoDaRegra(r: Regra | null, descricao: string) {
+export function complementoDaRegra(r: Pick<Regra, 'complemento'> | null, descricao: string) {
   const c = r?.complemento?.trim()
   if (!c) return limparDescricao(descricao)
-  return c.replace(/\{descri[cç][aã]o\}/gi, limparDescricao(descricao))
+  return c.replace(RE_MARCA, limparDescricao(descricao)).replace(/\s+/g, ' ').trim()
+}
+
+/** Forma do complemento no cadastro do lançamento padrão. */
+export type ModoComplemento = 'descricao' | 'texto_antes' | 'texto_depois' | 'so_texto'
+
+export function lerModoComplemento(c: string): { modo: ModoComplemento; texto: string } {
+  const t = (c ?? '').trim()
+  if (!t || /^\{descri[cç][aã]o\}$/i.test(t)) return { modo: 'descricao', texto: '' }
+  const m = t.match(/^\{descri[cç][aã]o\}\s*(.*)$/i)
+  if (m) return { modo: 'texto_depois', texto: m[1] }
+  const n = t.match(/^(.*?)\s*\{descri[cç][aã]o\}$/i)
+  if (n) return { modo: 'texto_antes', texto: n[1] }
+  return { modo: 'so_texto', texto: t.replace(RE_MARCA, '').trim() }
+}
+
+export function montarComplemento(modo: ModoComplemento, texto: string) {
+  const t = texto.trim()
+  if (modo === 'descricao' || !t) return ''
+  if (modo === 'texto_antes') return `${t} ${MARCA_DESCRICAO}`
+  if (modo === 'texto_depois') return `${MARCA_DESCRICAO} ${t}`
+  return t
 }
 
 /** Tira do texto do extrato o que não ajuda no histórico (datas, horários, espaços repetidos). */

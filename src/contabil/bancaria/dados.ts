@@ -1,5 +1,6 @@
 // Acesso ao Supabase da Conciliação Bancária (tabelas cb_*).
 import { supabase } from '../../lib/supabase'
+import { alcance } from './lancamentos'
 import type { ContaBancaria, ContaPlano, Historico, Movimento, Regra } from './tipos'
 
 const PAGINA = 1000
@@ -37,7 +38,8 @@ export async function carregarContasBancarias(clienteId: string) {
 export async function carregarRegras(clienteId: string) {
   const { data, error } = await supabase.from('cb_regras').select('*').or(`cliente_id.is.null,cliente_id.eq.${clienteId}`).order('created_at')
   if (error) throw new Error(error.message)
-  return (data as Regra[]) ?? []
+  // só as que valem para esta empresa (dela, das escolhidas ou de todas)
+  return ((data as Regra[]) ?? []).map((r) => ({ ...r, clientes: r.clientes ?? [] })).filter((r) => alcance(r, clienteId) >= 0)
 }
 
 const normalizarMov = (m: Movimento): Movimento => ({
@@ -94,4 +96,34 @@ export async function excluirMovimentos(ids: string[]) {
     const { error } = await supabase.from('cb_movimentos').delete().in('id', ids.slice(i, i + 200))
     if (error) throw new Error(error.message)
   }
+}
+
+export interface Classificacao {
+  id: string
+  contrapartida: string
+  historico: string
+  complemento: string
+  tem_nf: boolean
+  regra_id: string | null
+}
+
+/** Grava a classificação de muitos movimentos numa chamada só (em blocos de 500). */
+export async function classificarLote(itens: Classificacao[]) {
+  let n = 0
+  for (let i = 0; i < itens.length; i += 500) {
+    const { data, error } = await supabase.rpc('cb_classificar_lote', { p_itens: itens.slice(i, i + 500) })
+    if (error) throw new Error(error.message)
+    n += Number(data ?? 0)
+  }
+  return n
+}
+
+/** Quantos movimentos sem conta a empresa tem em todos os períodos (e de quando a quando). */
+export async function resumoSemConta(clienteId: string) {
+  const base = () => supabase.from('cb_movimentos').select('data', { count: 'exact' }).eq('cliente_id', clienteId).eq('contrapartida', '')
+  const [a, b] = await Promise.all([base().order('data').limit(1), base().order('data', { ascending: false }).limit(1)])
+  if (a.error) throw new Error(a.error.message)
+  const ini = (a.data as { data: string }[] | null)?.[0]?.data ?? null
+  const fim = (b.data as { data: string }[] | null)?.[0]?.data ?? null
+  return { n: a.count ?? 0, ini, fim }
 }

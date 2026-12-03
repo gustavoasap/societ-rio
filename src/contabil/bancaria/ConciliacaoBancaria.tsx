@@ -19,6 +19,7 @@ import {
   Sparkles,
   Trash2,
   Wand2,
+  X,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { Link } from '../../lib/rotas'
@@ -30,7 +31,7 @@ import { fmtCnpj, fmtMoeda } from '../cmv/util'
 import { CampoCodigo } from './CampoCodigo'
 import { ModalCadastros, ModalRegra, nomeContaBancaria, type AbaCadastro } from './Cadastros'
 import { useCatalogo } from './catalogo'
-import { atualizarMovimentos, carregarContasBancarias, carregarHistoricos, carregarMovimentos, carregarPlano, carregarRegras, excluirMovimentos, movimentosPendentes, ultimaData } from './dados'
+import { atualizarMovimentos, classificarLote, resumoSemConta, type Classificacao, carregarContasBancarias, carregarHistoricos, carregarMovimentos, carregarPlano, carregarRegras, excluirMovimentos, movimentosPendentes, ultimaData } from './dados'
 import { gerarArquivoLancamentos } from './exportar'
 import { ModalImportar } from './ModalImportar'
 import {
@@ -59,13 +60,7 @@ interface Empresa {
 }
 
 type FiltroStatus = 'todos' | 'pendentes' | 'classificados' | 'exportar' | 'exportados'
-const NOMES_STATUS: Record<FiltroStatus, string> = {
-  todos: 'Todos',
-  pendentes: 'Sem classificação',
-  classificados: 'Classificados',
-  exportar: 'Prontos, não exportados',
-  exportados: 'Já exportados',
-}
+const POR_PAGINA = 100
 const TIPOS: TipoPeriodo[] = ['dia', 'semana', 'mes', 'bimestre', 'trimestre', 'semestre', 'ano', 'livre']
 const hoje = () => new Date().toISOString().slice(0, 10)
 
@@ -102,6 +97,9 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
   const [importando, setImportando] = useState(false)
   const [cadastros, setCadastros] = useState<AbaCadastro | null>(null)
   const [regraEdit, setRegraEdit] = useState<Partial<Regra> | null>(null)
+  const [exemploRegra, setExemploRegra] = useState<string | undefined>()
+  const [pagina, setPagina] = useState(0)
+  const [semConta, setSemConta] = useState<{ n: number; ini: string | null; fim: string | null } | null>(null)
   const [exportando, setExportando] = useState(false)
   const catalogo = useCatalogo(plano, historicos)
   const pendentes = useRef(new Map<string, Partial<Movimento>>())
@@ -148,6 +146,20 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     }
   }, [clienteId])
 
+  const atualizarSemConta = useCallback(async () => {
+    if (!clienteId) return setSemConta(null)
+    try {
+      setSemConta(await resumoSemConta(clienteId))
+    } catch {
+      setSemConta(null)
+    }
+  }, [clienteId])
+
+  const semContaRef = useRef(atualizarSemConta)
+  useEffect(() => {
+    semContaRef.current = atualizarSemConta
+  }, [atualizarSemConta])
+
   const recarregarMovs = useCallback(async () => {
     if (!clienteId) return
     const n = ++pedido.current
@@ -171,6 +183,13 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
   useEffect(() => {
     recarregarMovs()
   }, [recarregarMovs])
+  useEffect(() => {
+    atualizarSemConta()
+  }, [atualizarSemConta])
+  // volta para a 1ª página quando os filtros mudam
+  useEffect(() => {
+    setPagina(0)
+  }, [filtroConta, filtroNat, filtroStatus, busca, per.ini, per.fim, clienteId])
 
   // gravação das edições (agrupadas)
   const gravar = useCallback(async () => {
@@ -183,6 +202,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
         const { error } = await supabase.from('cb_movimentos').update(patch).eq('id', id)
         if (error) throw new Error(error.message)
       }
+      if (lote.some(([, p]) => 'contrapartida' in p)) semContaRef.current()
       if (!pendentes.current.size) setSalvar({ s: 'ok', quando: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) })
     } catch (e) {
       for (const [id, patch] of lote) pendentes.current.set(id, { ...patch, ...pendentes.current.get(id) })
@@ -260,7 +280,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
       if (m.exportado_em) export_++
       else if (!pendencias(m, contasMap.get(m.conta_bancaria_id)).length) prontos++
     }
-    return { ent, sai, total: base.length, classif, export_, prontos }
+    return { ent, sai, total: base.length, classif, export_, prontos, semConta: base.length - classif }
   }, [movs, filtroConta, contasMap])
 
   // ----- ações em lote -----
@@ -274,6 +294,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
       await atualizarMovimentos(ids, patch)
       setMovs((ms) => ms.map((m) => (sel.has(m.id) ? { ...m, ...patch } : m)))
       setAviso(`${ids.length} movimento(s): ${msg}.`)
+      if ('contrapartida' in patch) atualizarSemConta()
     } catch (e) {
       setErro(e instanceof Error ? e.message : String(e))
     }
@@ -286,6 +307,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
       await excluirMovimentos(ids)
       setMovs((ms) => ms.filter((m) => !sel.has(m.id)))
       setSel(new Set())
+      atualizarSemConta()
     } catch (e) {
       setErro(e instanceof Error ? e.message : String(e))
     }
@@ -298,41 +320,67 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     try {
       const rs = lista ?? regras
       const pend = await movimentosPendentes(clienteId)
-      let n = 0
+      const itens: Classificacao[] = []
       for (const m of pend) {
         const r = regraPara(rs, m, clienteId)
         if (!r) continue
         const cb = contasMap.get(m.conta_bancaria_id)
-        const patch: Partial<Movimento> = {
+        itens.push({
+          id: m.id,
           contrapartida: r.conta,
           historico: r.historico || m.historico || (m.natureza === 'C' ? cb?.historico_credito : cb?.historico_debito) || '',
           complemento: complementoDaRegra(r, m.descricao),
           tem_nf: r.tem_nf || m.tem_nf,
           regra_id: r.id,
-        }
-        const { error } = await supabase.from('cb_movimentos').update(patch).eq('id', m.id)
-        if (error) throw new Error(error.message)
-        n++
+        })
       }
-      setAviso(n ? `${n} movimento(s) sem classificação foram classificados pelos lançamentos padrão.` : 'Nenhum movimento sem classificação se encaixa nos lançamentos padrão.')
-      await recarregarMovs()
+      // uma chamada só ao banco (antes era uma por movimento, o que demorava muito)
+      const n = itens.length ? await classificarLote(itens) : 0
+      setAviso(n ? `${n} movimento(s) sem conta foram classificados pelos lançamentos padrão.` : 'Nenhum movimento sem conta se encaixa nos lançamentos padrão.')
+      await Promise.all([recarregarMovs(), atualizarSemConta()])
     } catch (e) {
       setErro(e instanceof Error ? e.message : String(e))
     }
   }
 
-  const novaRegraDe = useCallback(
-    (m: Movimento) =>
-      setRegraEdit({
+  const novaRegraDe = useCallback((m: Movimento) => {
+    setExemploRegra(m.descricao)
+    setRegraEdit({
         cliente_id: m.cliente_id,
         texto: sugerirTextoRegra(m.descricao),
         natureza: m.natureza,
         conta: m.contrapartida,
         historico: m.historico,
-        tem_nf: m.tem_nf,
-      }),
-    [],
-  )
+      tem_nf: m.tem_nf,
+    })
+  }, [])
+
+  // callbacks estáveis: a linha só redesenha quando ela mesma muda
+  const marcar = useCallback((id: string, v: boolean) => {
+    setSel((s) => {
+      const n = new Set(s)
+      if (v) n.add(id)
+      else n.delete(id)
+      return n
+    })
+  }, [])
+  const regrasMap = useMemo(() => new Map(regras.map((r) => [r.id, r])), [regras])
+
+  const filtrosAtivos = filtroStatus !== 'todos' || filtroNat !== '' || busca.trim() !== '' || filtroConta !== ''
+  function limparFiltros() {
+    setFiltroStatus('todos')
+    setFiltroNat('')
+    setBusca('')
+    setFiltroConta('')
+  }
+  function verTodosSemConta() {
+    if (!semConta?.ini || !semConta.fim) return
+    setFiltroConta('')
+    setFiltroNat('')
+    setBusca('')
+    setFiltroStatus('pendentes')
+    setPer({ tipo: 'livre', ini: semConta.ini, fim: semConta.fim })
+  }
 
   const indicador =
     salvar.s === 'pendente' ? (
@@ -488,15 +536,40 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
               <Cartao rotulo="Exportados" valor={`${resumo.export_} de ${resumo.total}`} sub={`${resumo.prontos} pronto(s) para exportar`} onClick={() => setFiltroStatus(filtroStatus === 'exportar' ? 'todos' : 'exportar')} ativo={filtroStatus === 'exportar'} />
             </div>
 
+            {semConta && semConta.n > resumo.semConta && (
+              <div className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-800">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span className="flex-1">
+                  A empresa tem <b>{semConta.n} movimento(s) sem conta</b> no total ({semConta.n - resumo.semConta} fora deste período
+                  {filtroConta ? ' ou desta conta bancária' : ''}), de {dataBr(semConta.ini ?? '')} a {dataBr(semConta.fim ?? '')}.
+                </span>
+                <button className="btn-secondary btn-sm" onClick={verTodosSemConta}>
+                  Ver todos os sem conta
+                </button>
+              </div>
+            )}
+
             <section className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(16,24,40,0.05)]">
               <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-3">
-                <select className="input w-auto cursor-pointer py-1.5 text-sm" value={filtroStatus} onChange={(e) => setFiltroStatus(e.target.value as FiltroStatus)}>
-                  {(Object.keys(NOMES_STATUS) as FiltroStatus[]).map((s) => (
-                    <option key={s} value={s}>
-                      {NOMES_STATUS[s]}
-                    </option>
+                <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
+                  {(
+                    [
+                      ['todos', 'Todos', resumo.total],
+                      ['pendentes', 'Sem conta', resumo.semConta],
+                      ['classificados', 'Com conta', resumo.classif],
+                      ['exportar', 'Prontos p/ exportar', resumo.prontos],
+                      ['exportados', 'Exportados', resumo.export_],
+                    ] as [FiltroStatus, string, number][]
+                  ).map(([st, nome, qtd]) => (
+                    <button
+                      key={st}
+                      className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition ${filtroStatus === st ? (st === 'pendentes' ? 'bg-amber-500 text-white shadow' : 'bg-white text-asap-900 shadow') : st === 'pendentes' && qtd ? 'text-amber-700 hover:bg-amber-50' : 'text-slate-500 hover:text-slate-800'}`}
+                      onClick={() => setFiltroStatus(st)}
+                    >
+                      {nome} <span className="ml-0.5 tabular-nums opacity-70">{qtd}</span>
+                    </button>
                   ))}
-                </select>
+                </div>
                 <select className="input w-auto cursor-pointer py-1.5 text-sm" value={filtroNat} onChange={(e) => setFiltroNat(e.target.value as '' | 'C' | 'D')}>
                   <option value="">Entradas e saídas</option>
                   <option value="C">Só entradas</option>
@@ -504,6 +577,11 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
                 </select>
                 <input className="input w-64 py-1.5 text-sm" placeholder="Buscar descrição, valor, NF..." value={busca} onChange={(e) => setBusca(e.target.value)} />
                 <span className="text-xs text-slate-400">{visiveis.length} movimento(s)</span>
+                {filtrosAtivos && (
+                  <button className="btn-ghost btn-sm text-rose-600" onClick={limparFiltros} title="Volta a mostrar todos os lançamentos, entradas e saídas">
+                    <X className="h-4 w-4" /> Limpar filtros
+                  </button>
+                )}
                 <button className="btn-secondary btn-sm ml-auto" onClick={() => aplicarRegras()} disabled={!regras.length} title="Classifica os movimentos sem conta que se encaixam nos lançamentos padrão">
                   <Wand2 className="h-4 w-4" /> Aplicar lançamentos padrão
                 </button>
@@ -527,7 +605,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
                   <thead className="bg-slate-50 text-left text-xs text-slate-500">
                     <tr>
                       <th className="w-8 px-3 py-2">
-                        <input type="checkbox" checked={todosMarcados} onChange={() => setSel(todosMarcados ? new Set() : new Set(visiveis.map((m) => m.id)))} />
+                        <input type="checkbox" className="h-4 w-4 cursor-pointer" title="Marcar todos os movimentos filtrados" checked={todosMarcados} onChange={() => setSel(todosMarcados ? new Set() : new Set(visiveis.map((m) => m.id)))} />
                       </th>
                       <th className="px-2 py-2">Data</th>
                       <th className="px-2 py-2">Descrição no extrato</th>
@@ -541,7 +619,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {visiveis.map((m) => (
+                    {visiveis.slice(pagina * POR_PAGINA, (pagina + 1) * POR_PAGINA).map((m) => (
                       <LinhaMovimento
                         key={m.id}
                         m={m}
@@ -549,17 +627,10 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
                         variasContas={contas.length > 1 && !filtroConta}
                         marcado={sel.has(m.id)}
                         catalogo={catalogo}
-                        onMarcar={(v) =>
-                          setSel((s) => {
-                            const n = new Set(s)
-                            if (v) n.add(m.id)
-                            else n.delete(m.id)
-                            return n
-                          })
-                        }
+                        onMarcar={marcar}
                         onEditar={editar}
                         onNovaRegra={novaRegraDe}
-                        regra={m.regra_id ? regras.find((r) => r.id === m.regra_id) : undefined}
+                        regra={m.regra_id ? regrasMap.get(m.regra_id) : undefined}
                       />
                     ))}
                     {!visiveis.length && (
@@ -583,6 +654,19 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
                   </tbody>
                 </table>
               </div>
+              {visiveis.length > POR_PAGINA && (
+                <div className="flex flex-wrap items-center justify-center gap-2 border-t border-slate-100 p-3 text-sm text-slate-600">
+                  <button className="btn-secondary btn-sm" disabled={pagina === 0} onClick={() => setPagina(pagina - 1)}>
+                    <ChevronLeft className="h-4 w-4" /> Anteriores
+                  </button>
+                  <span>
+                    {pagina * POR_PAGINA + 1}–{Math.min((pagina + 1) * POR_PAGINA, visiveis.length)} de {visiveis.length}
+                  </span>
+                  <button className="btn-secondary btn-sm" disabled={(pagina + 1) * POR_PAGINA >= visiveis.length} onClick={() => setPagina(pagina + 1)}>
+                    Próximos <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
             </section>
           </>
         )}
@@ -598,6 +682,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
           onImportado={async ({ ultimaData: ult, mensagem }) => {
             setImportando(false)
             setAviso(mensagem)
+            atualizarSemConta()
             await recarregarEmpresa()
             const novo = per.tipo === 'livre' || ult < per.ini || ult > per.fim ? periodoDe(per.tipo === 'livre' ? 'mes' : per.tipo, ult) : null
             if (novo && (novo.ini !== per.ini || novo.fim !== per.fim)) setPer(novo)
@@ -619,7 +704,10 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
             await recarregarEmpresa()
             await recarregarMovs()
           }}
-          editarRegra={(r) => setRegraEdit(r)}
+          editarRegra={(r) => {
+            setExemploRegra(undefined)
+            setRegraEdit(r)
+          }}
         />
       )}
       {regraEdit && clienteId && (
@@ -627,10 +715,15 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
           inicial={regraEdit}
           catalogo={catalogo}
           clienteId={clienteId}
-          empresaNome={empresa?.razao_social ?? ''}
-          onClose={() => setRegraEdit(null)}
+          empresas={empresas}
+          exemplo={exemploRegra}
+          onClose={() => {
+            setRegraEdit(null)
+            setExemploRegra(undefined)
+          }}
           onSalvo={async (r, aplicar) => {
             setRegraEdit(null)
+            setExemploRegra(undefined)
             const lista = [...regras.filter((x) => x.id !== r.id), r]
             setRegras(lista)
             if (aplicar) await aplicarRegras(lista)
@@ -734,7 +827,7 @@ const LinhaMovimento = memo(function LinhaMovimento({
   marcado: boolean
   catalogo: ReturnType<typeof useCatalogo>
   regra: Regra | undefined
-  onMarcar: (v: boolean) => void
+  onMarcar: (id: string, v: boolean) => void
   onEditar: (id: string, p: Partial<Movimento>) => void
   onNovaRegra: (m: Movimento) => void
 }) {
@@ -746,7 +839,7 @@ const LinhaMovimento = memo(function LinhaMovimento({
   return (
     <tr className={`border-t border-slate-100 align-top ${marcado ? 'bg-brand-50/60' : m.exportado_em ? 'bg-slate-50/70' : ''}`}>
       <td className="px-3 py-2">
-        <input type="checkbox" checked={marcado} onChange={(e) => onMarcar(e.target.checked)} />
+        <input type="checkbox" className="h-4 w-4 cursor-pointer" checked={marcado} onChange={(e) => onMarcar(m.id, e.target.checked)} />
       </td>
       <td className="px-2 py-2 whitespace-nowrap tabular-nums text-slate-600">{dataBr(m.data)}</td>
       <td className="max-w-[26rem] min-w-[15rem] px-2 py-2">
@@ -806,7 +899,7 @@ const LinhaMovimento = memo(function LinhaMovimento({
       </td>
       <td className="px-2 py-2">
         <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-          <input type="checkbox" checked={m.tem_nf} onChange={(e) => onEditar(m.id, { tem_nf: e.target.checked })} /> Tem NF
+          <input type="checkbox" className="h-4 w-4 cursor-pointer" checked={m.tem_nf} onChange={(e) => onEditar(m.id, { tem_nf: e.target.checked })} /> Tem NF
         </label>
         {m.tem_nf && (
           <CampoTexto valor={m.nf_numero} onChange={(v) => onEditar(m.id, { nf_numero: v })} placeholder="Nº da NF" className={`mt-1 ${!m.nf_numero.trim() ? 'border-amber-300 bg-amber-50/50' : ''}`} />
