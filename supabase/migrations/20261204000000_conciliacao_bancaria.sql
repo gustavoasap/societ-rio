@@ -131,3 +131,20 @@ select d.id, 'Conciliação Bancária',
 from public.portal_departamentos d
 where d.slug = 'contabil'
   and not exists (select 1 from public.portal_modulos m where m.link = '/contabil/conciliacao-bancaria');
+
+-- Posição no Departamento Contábil: logo antes da Conciliação de Fornecedores (pode rodar de novo sem efeito)
+do $$
+declare
+  dep uuid;
+  ord_forn int;
+  ord_banc int;
+begin
+  select departamento_id, ordem into dep, ord_forn from public.portal_modulos where link = '/contabil/conciliacao-fornecedores';
+  select ordem into ord_banc from public.portal_modulos where link = '/contabil/conciliacao-bancaria';
+  if dep is null or ord_banc is null or ord_banc < ord_forn then
+    return;
+  end if;
+  update public.portal_modulos set ordem = ordem + 1
+   where departamento_id = dep and ordem >= ord_forn and link <> '/contabil/conciliacao-bancaria';
+  update public.portal_modulos set ordem = ord_forn, departamento_id = dep where link = '/contabil/conciliacao-bancaria';
+end $$;
