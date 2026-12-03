@@ -4,15 +4,14 @@ import {
   buscarDocs,
   completarCnpjs,
   contaDoTipo,
-  detectarMapaNotas,
   docsDeFornecedores,
   docsDeNotas,
-  lerNotas,
   montarBaixa,
   sugerirNota,
   sugerirTodas,
   type Documento,
 } from './documentos'
+import { detectarMapaNotas, lerNotas } from './relatorioNotas'
 import type { ContaPlano, Movimento, Nota } from './tipos'
 
 const nota = (p: Partial<Nota>): Nota => ({
@@ -26,6 +25,7 @@ const nota = (p: Partial<Nota>): Nota => ({
   nome: '',
   valor: 0,
   valor_liquido: p.valor_liquido ?? p.valor ?? 0,
+  iss: 0,
   pago: 0,
   aberto: p.aberto ?? p.valor_liquido ?? p.valor ?? 0,
   chave: '',
@@ -117,8 +117,9 @@ describe('sugestão de notas para o extrato', () => {
     expect(sugerirNota(mov({ descricao: 'COMPRA AMAZON SERVICOS', valor: 89.9 }), docs, [])?.partes[0].doc.id).toBe('f')
   })
 
-  it('nota emitida depois do pagamento (mais de 5 dias) não entra', () => {
-    expect(sugerirNota(mov({ descricao: 'PIX 11222333000181', valor: 1250, data: '2026-09-20' }), docs, [])).toBeNull()
+  it('nota escriturada muito depois do pagamento (entrada: mais de 15 dias) não entra', () => {
+    expect(sugerirNota(mov({ descricao: 'PIX 11222333000181', valor: 1250, data: '2026-09-10' }), docs, [])).toBeNull()
+    expect(sugerirNota(mov({ descricao: 'PIX 11222333000181', valor: 1250, data: '2026-09-20' }), docs, [])?.partes[0].doc.id).toBe('a')
   })
 
   it('em lote não usa a mesma nota duas vezes', () => {

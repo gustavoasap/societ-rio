@@ -86,6 +86,8 @@ export interface Nota {
   valor: number
   /** O que deve passar no banco (serviço: líquido das retenções). */
   valor_liquido: number
+  /** ISSQN da nota (o pagamento pode vir líquido dele). */
+  iss: number
   pago: number
   aberto: number
   chave: string

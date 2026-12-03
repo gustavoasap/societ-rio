@@ -3,9 +3,10 @@
 // aberto da Conciliação de Fornecedores (títulos do razão). Saída no extrato procura entradas e serviços tomados;
 // entrada no extrato procura serviços prestados e saídas (vendas a prazo).
 import { diasEntre, nfNum, normalizarDados, r2, SALDO_ANTERIOR, situacoes, tokensForn, zero, type Dados } from '../fornecedores/conciliacao'
-import { dataBR, numeroBR } from './extrato'
+import { numeroBR } from './extrato'
 import { cnpjDaDescricao, limparDescricao } from './lancamentos'
 import { semAcento } from './plano'
+import { normalizarDocumento } from './relatorioNotas'
 import type { ContaNota, ContaPlano, Excecao, Movimento, Nota, TipoNota, Vinculo } from './tipos'
 
 export const NOMES_TIPO_NOTA: Record<TipoNota, string> = {
@@ -38,6 +39,8 @@ export interface Documento {
   valor: number
   /** O que deve passar no banco (líquido das retenções / valor da parcela). */
   devido: number
+  /** ISSQN: o pagamento pode vir também líquido dele (ISS retido). */
+  iss: number
   aberto: number
   /** Parcela prevista (Conciliação de Fornecedores, parcelado). */
   parcela: number | null
@@ -57,10 +60,11 @@ export function docsDeNotas(notas: Nota[]): Documento[] {
     nf: nfNum(n.numero),
     data: n.data,
     vencimento: n.vencimento,
-    cnpj: digitos(n.cnpj),
+    cnpj: normalizarDocumento(n.cnpj),
     nome: n.nome,
     valor: n.valor,
     devido: n.valor_liquido,
+    iss: Number(n.iss ?? 0),
     aberto: r2(n.aberto ?? n.valor_liquido - n.pago),
     parcela: null,
     tokens: tokensForn(n.nome),
@@ -120,6 +124,7 @@ export function docsDeFornecedores(fontes: FonteFornecedores[], vinculados: MovV
         nome: s.t.forn,
         valor: s.valor,
         devido: s.valor,
+        iss: 0,
         aberto,
         parcela: s.parcelaPrevista,
         tokens: tokensForn(s.t.forn),
@@ -176,7 +181,7 @@ function analisar(descricao: string, documento: string): Analise {
   return {
     desc: new Set(tokensForn(texto)),
     nums: new Set((texto.match(/\d{3,}/g) ?? []).map((n) => n.replace(/^0+(?=\d)/, ''))),
-    cnpj: cnpjDaDescricao(texto),
+    cnpj: normalizarDocumento(cnpjDaDescricao(texto)),
   }
 }
 
@@ -218,14 +223,16 @@ export function sugerirNota(m: Pick<Movimento, 'descricao' | 'documento' | 'natu
   for (const d0 of docs) {
     if (!tipos.includes(d0.tipo)) continue
     const abd = ab(d0)
-    if (abd <= 0.005 || diasEntre(m.data, d0.data) > 5) continue
+    // nota de entrada é escriturada depois da emissão: aceita até 15 dias após o pagamento
+    if (abd <= 0.005 || diasEntre(m.data, d0.data) > (d0.tipo === 'entrada' ? 15 : 5)) continue
     const d = abd === d0.aberto ? d0 : { ...d0, aberto: abd }
     const { cnpjOk, raizOk, nfOk, nomeOk } = identificar(a, d)
     const id = cnpjOk || nfOk || nomeOk || raizOk
     if (id) identificados.push(d)
     const eqAberto = zero(v - abd)
     const eqParcela = d.parcela !== null && zero(v - d.parcela)
-    const eqValor = zero(v - d.devido) || zero(v - d.valor)
+    const eqIss = d.iss > 0 && zero(v - r2(d.devido - d.iss))
+    const eqValor = zero(v - d.devido) || zero(v - d.valor) || eqIss
     // sem valor batendo, só sugere com CNPJ ou NF (só o nome com pagamento parcial é fraco demais: fica para a busca)
     if (!eqAberto && !eqParcela && !eqValor && !(cnpjOk || nfOk)) continue
     let pontos = 0
@@ -236,6 +243,7 @@ export function sugerirNota(m: Pick<Movimento, 'descricao' | 'documento' | 'natu
     if (nomeOk) { pontos += 30; mot.push('mesmo nome') }
     if (eqAberto) { pontos += 35; mot.push('valor igual ao aberto') }
     else if (eqParcela) { pontos += 30; mot.push('valor da parcela') }
+    else if (eqIss) { pontos += 30; mot.push('valor líquido também do ISS') }
     else if (eqValor) { pontos += 25; mot.push('valor igual à nota') }
     else if (v < abd) { pontos += 5; mot.push('pagamento parcial') }
     const dias = diasEntre(d.data, m.data)
@@ -278,10 +286,12 @@ export function sugerirNota(m: Pick<Movimento, 'descricao' | 'documento' | 'natu
 export function sugerirTodas(movs: Movimento[], docs: Documento[], excecoes: Pick<Excecao, 'texto'>[]) {
   const r = new Map<string, SugestaoNota>()
   if (!docs.length) return r
-  const aberto = new Map(docs.map((d) => [d.chave, d.aberto]))
+  // notas de fornecedores nas exceções (ex.: AMAZON) também não entram nas sugestões
+  const docsOk = excecoes.length ? docs.filter((d) => !ehExcecao(d.nome, excecoes)) : docs
+  const aberto = new Map(docsOk.map((d) => [d.chave, d.aberto]))
   const lista = movs.filter((m) => !m.contrapartida && !m.vinculos.length && !m.exportado_em).sort((a, b) => a.data.localeCompare(b.data))
   for (const m of lista) {
-    const s = sugerirNota(m, docs, excecoes, aberto)
+    const s = sugerirNota(m, docsOk, excecoes, aberto)
     if (!s) continue
     r.set(m.id, s)
     for (const p of s.partes) aberto.set(p.doc.chave, r2((aberto.get(p.doc.chave) ?? 0) - p.valor))
@@ -300,7 +310,7 @@ export function buscarDocs(docs: Documento[], termo: string, tipos?: TipoNota[])
   const palavras = semAcento(t).split(/\s+/).filter(Boolean)
   return base
     .filter((d) => {
-      if (valor !== null) return zero(d.aberto - valor) || zero(d.devido - valor) || zero(d.valor - valor) || (d.parcela !== null && zero(d.parcela - valor))
+      if (valor !== null) return zero(d.aberto - valor) || zero(d.devido - valor) || zero(d.valor - valor) || (d.iss > 0 && zero(d.devido - d.iss - valor)) || (d.parcela !== null && zero(d.parcela - valor))
       if (soNumero && dig) {
         const n = dig.replace(/^0+(?=\d)/, '')
         return (dig.length >= 3 && d.cnpj.includes(dig)) || d.nf === n || (n.length >= 3 && d.nf.includes(n)) || zero(d.aberto - Number(dig)) || zero(d.valor - Number(dig))
@@ -374,102 +384,4 @@ export function contaDoTipo(tipo: TipoNota, configs: ContaNota[], clienteId: str
   const cfg = da ?? geral
   if (cfg) return { conta: cfg.conta, historico: cfg.historico, origem: da ? ('empresa' as const) : ('todas' as const) }
   return { conta: contaPadraoNota(tipo, plano)?.reduzido ?? '', historico: '', origem: 'sugerida' as const }
-}
-
-// ---------------------------------------------------------------- relatório de notas
-
-export interface MapaNotas {
-  cabecalho: number
-  numero: number
-  data: number
-  vencimento: number
-  cnpj: number
-  nome: number
-  valor: number
-  liquido: number
-}
-
-export function detectarMapaNotas(linhas: string[][]): MapaNotas {
-  const m: MapaNotas = { cabecalho: -1, numero: -1, data: -1, vencimento: -1, cnpj: -1, nome: -1, valor: -1, liquido: -1 }
-  const cab = linhas.slice(0, 40).findIndex((l) => {
-    const c = l.map((x) => semAcento(x ?? ''))
-    return c.some((x) => /valor|total|vlr/.test(x)) && c.some((x) => /nota|numero|^n[o°º.]|^nf|document|razao|nome|fornecedor|prestador|tomador|cliente/.test(x))
-  })
-  if (cab < 0) return m
-  m.cabecalho = cab
-  const c = linhas[cab].map((x) => semAcento(x ?? '').replace(/\s+/g, ' '))
-  const usados = () => Object.entries(m).filter(([k]) => k !== 'cabecalho').map(([, v]) => v)
-  const achar = (...res: RegExp[]) => {
-    for (const re of res) {
-      const i = c.findIndex((x, k) => x && !usados().includes(k) && re.test(x))
-      if (i >= 0) return i
-    }
-    return -1
-  }
-  m.cnpj = achar(/cnpj|cpf/, /inscri/)
-  m.liquido = achar(/liquid/)
-  m.vencimento = achar(/venc/)
-  m.data = achar(/emiss/, /^data|^dt\b|^dt\.|entrada/)
-  m.numero = achar(/^(n[o°º]?\.? ?(da )?(nota|nf|documento|doc)|numero( da)? (nota|nf|nfs|nfse|documento)|nota fiscal|nf-?e|nfs-?e)$/, /^(numero|nota|nf|n[o°º]\.?|num\.?|documento|doc\.?|nro\.?)$/, /nota|numero/)
-  m.nome = achar(/razao social|^nome|fornecedor|prestador|tomador|emitente|destinat|cliente|participante|favorecido/)
-  m.valor = achar(/valor (total|bruto|da nota|do documento|dos servicos|do servico|contabil)|^valor$|^vl\.? ?total|^vlr\.? ?total|^total( da nota)?$/, /valor|vlr|^vl\b|total/)
-  return m
-}
-
-export interface NotaLida {
-  tipo: TipoNota
-  numero: string
-  data: string
-  vencimento: string | null
-  cnpj: string
-  nome: string
-  valor: number
-  valor_liquido: number
-  chave: string
-}
-
-export const chaveNota = (n: Omit<NotaLida, 'chave'>) =>
-  [n.tipo, nfNum(n.numero) || n.numero.trim(), digitos(n.cnpj) || semAcento(n.nome), n.valor_liquido.toFixed(2), n.vencimento ?? ''].join('|')
-
-export function lerNotas(linhas: string[][], mapa: MapaNotas, tipo: TipoNota) {
-  const avisos: string[] = []
-  const notas: NotaLida[] = []
-  if (mapa.valor < 0 || mapa.data < 0 || (mapa.nome < 0 && mapa.cnpj < 0)) {
-    return { notas, avisos: ['Não encontrei as colunas de data, valor e fornecedor/cliente (nome ou CNPJ). Ajuste as colunas abaixo.'] }
-  }
-  const vistos = new Set<string>()
-  let ignoradas = 0
-  for (const l of linhas.slice(mapa.cabecalho + 1)) {
-    const pega = (i: number) => (i >= 0 ? (l[i] ?? '').toString().trim() : '')
-    const valor = numeroBR(pega(mapa.valor))
-    const data = dataBR(pega(mapa.data), true)
-    if (!valor || valor <= 0 || !data) {
-      if (l.some((x) => (x ?? '').toString().trim())) ignoradas++
-      continue
-    }
-    const liq = mapa.liquido >= 0 ? numeroBR(pega(mapa.liquido)) : null
-    const n: Omit<NotaLida, 'chave'> = {
-      tipo,
-      numero: pega(mapa.numero),
-      data,
-      vencimento: mapa.vencimento >= 0 ? dataBR(pega(mapa.vencimento), true) : null,
-      cnpj: digitos(pega(mapa.cnpj)),
-      nome: pega(mapa.nome).toUpperCase().slice(0, 150),
-      valor: r2(valor),
-      valor_liquido: r2(liq && liq > 0 ? liq : valor),
-    }
-    if (!n.nome && !n.cnpj) {
-      ignoradas++
-      continue
-    }
-    let chave = chaveNota(n)
-    // mesma nota e mesmo valor repetidos no arquivo (ex.: duas parcelas iguais sem vencimento)
-    for (let k = 2; vistos.has(chave); k++) chave = `${chaveNota(n)}|${k}`
-    vistos.add(chave)
-    notas.push({ ...n, chave })
-  }
-  if (ignoradas) avisos.push(`${ignoradas} linha(s) sem data, valor ou fornecedor/cliente foram ignoradas (totais, subtítulos...).`)
-  if (mapa.liquido < 0 && (tipo === 'servico_tomado' || tipo === 'servico_prestado'))
-    avisos.push('Sem coluna de valor líquido: vou procurar no extrato o valor total da nota. Se houver retenções (IRRF, ISS, PIS/COFINS/CSLL, INSS), informe a coluna do valor líquido.')
-  return { notas, avisos }
 }

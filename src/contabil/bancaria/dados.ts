@@ -1,7 +1,8 @@
 // Acesso ao Supabase da Conciliação Bancária (tabelas cb_*).
 import { supabase } from '../../lib/supabase'
 import { alcance } from './lancamentos'
-import type { Baixa, FonteFornecedores, MovVinculado, NotaLida } from './documentos'
+import type { Baixa, FonteFornecedores, MovVinculado } from './documentos'
+import type { NotaLida } from './relatorioNotas'
 import type { ContaBancaria, ContaNota, ContaPlano, Excecao, Historico, Movimento, Nota, Regra, TipoNota } from './tipos'
 
 const PAGINA = 1000
@@ -137,7 +138,7 @@ export async function resumoSemConta(clienteId: string) {
 /** Notas da empresa ainda em aberto (relatório importado). */
 export async function carregarNotasAbertas(clienteId: string) {
   const r = await todas<Nota>((de, ate) => supabase.from('cb_notas').select('*').eq('cliente_id', clienteId).gt('aberto', 0.004).order('data').order('id').range(de, ate))
-  return r.map((n) => ({ ...n, valor: Number(n.valor), valor_liquido: Number(n.valor_liquido), pago: Number(n.pago), aberto: Number(n.aberto) }))
+  return r.map((n) => ({ ...n, valor: Number(n.valor), valor_liquido: Number(n.valor_liquido), iss: Number(n.iss ?? 0), pago: Number(n.pago), aberto: Number(n.aberto) }))
 }
 
 /** Quantas notas a empresa tem de cada tipo (todas e em aberto). */
