@@ -122,11 +122,11 @@ begin
   end loop;
 end $$;
 
--- Atalho no Departamento Contábil (começa oculto: só administradores veem até liberar)
+-- Atalho no Departamento Contábil
 insert into public.portal_modulos (departamento_id, nome, descricao, icone, link, status, ordem)
 select d.id, 'Conciliação Bancária',
        'Importa o extrato (OFX, CSV, Excel ou PDF), classifica cada movimento no plano de contas com lançamentos padrão por cliente/fornecedor e exporta os lançamentos para o sistema contábil.',
-       'Landmark', '/contabil/conciliacao-bancaria', 'oculto',
+       'Landmark', '/contabil/conciliacao-bancaria', 'disponivel',
        coalesce((select max(m.ordem) + 1 from public.portal_modulos m where m.departamento_id = d.id), 1)
 from public.portal_departamentos d
 where d.slug = 'contabil'
