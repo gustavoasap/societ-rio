@@ -7,7 +7,8 @@ import { CampoCodigo } from './CampoCodigo'
 import { Importador } from './Cadastros'
 import type { Catalogo } from './catalogo'
 import { contarNotas, excluirContaNota, excluirExcecao, excluirNotas, incluirExcecao, inserirNotas, salvarContaNota } from './dados'
-import { contaDoTipo, detectarMapaNotas, lerNotas, NOMES_TIPO_NOTA, TIPOS_NOTA, type MapaNotas } from './documentos'
+import { contaDoTipo, NOMES_TIPO_NOTA, TIPOS_NOTA } from './documentos'
+import { detectarMapaNotas, lerNotas, type MapaNotas } from './relatorioNotas'
 import type { ContaNota, Excecao, TipoNota } from './tipos'
 
 export type AbaNotas = 'notas' | 'contas' | 'excecoes'
@@ -78,7 +79,7 @@ function AbaRelatorios({ clienteId, onMudou }: { clienteId: string; onMudou: () 
         total: r.notas.length,
         novos: r.notas.length,
         avisos: r.avisos,
-        exemplo: r.notas.slice(0, 6).map((n) => [n.numero, n.data.split('-').reverse().join('/'), n.vencimento?.split('-').reverse().join('/') ?? '', n.cnpj, n.nome, fmt(n.valor), n.valor_liquido !== n.valor ? `líq. ${fmt(n.valor_liquido)}` : '']),
+        exemplo: r.notas.slice(0, 6).map((n) => [n.numero, n.data.split('-').reverse().join('/'), n.vencimento?.split('-').reverse().join('/') ?? '', n.cnpj, n.nome, fmt(n.valor), n.valor_liquido !== n.valor ? `líq. ${fmt(n.valor_liquido)}` : '', n.iss ? `ISS ${fmt(n.iss)}` : '']),
       }
     },
     [tipo],
@@ -133,7 +134,7 @@ function AbaRelatorios({ clienteId, onMudou }: { clienteId: string; onMudou: () 
       <Importador<MapaNotas>
         key={tipo}
         titulo={`Importar relatório: ${NOMES_TIPO_NOTA[tipo]}`}
-        explicacao="Excel (.xlsx) ou CSV do sistema fiscal com número da nota, data de emissão, CNPJ/CPF, razão social e valor (vencimento e valor líquido, se tiver). Importar de novo não duplica. Com vencimento, cada parcela vira uma linha."
+        explicacao="Excel (.xlsx) ou CSV do sistema fiscal: Registro de Entradas/Saídas – Detalhado (uma linha por item: os itens são somados por nota), Registro de Serviços ou qualquer relatório com número, data, CNPJ/CPF, razão social e valor. Importar de novo não duplica."
         detectar={detectarMapaNotas}
         campos={[
           { chave: 'numero', rotulo: 'Número da nota' },
@@ -143,6 +144,8 @@ function AbaRelatorios({ clienteId, onMudou }: { clienteId: string; onMudou: () 
           { chave: 'nome', rotulo: 'Razão social' },
           { chave: 'valor', rotulo: 'Valor da nota' },
           { chave: 'liquido', rotulo: 'Valor líquido (opcional)' },
+          { chave: 'iss', rotulo: 'ISSQN (opcional)' },
+          { chave: 'cfop', rotulo: 'CFOP (opcional)' },
         ]}
         ler={ler}
         semConferir
