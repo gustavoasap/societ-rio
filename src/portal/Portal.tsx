@@ -26,6 +26,7 @@ import { Inicio, PaginaDepartamento, ResultadoBusca, Vazio } from './Paginas'
 import type { Departamento, Modulo } from './tipos'
 import { usePortal } from './usePortal'
 import { ProjecaoSimples } from '../fiscal/simples/ProjecaoSimples'
+import { LimiteMei } from '../fiscal/mei/LimiteMei'
 
 // Ferramentas que rodam dentro do portal. O link cadastrado na ferramenta aponta para cá.
 const FERRAMENTAS_INTERNAS: Record<string, ComponentType<{ session: Session }>> = {
@@ -52,6 +53,7 @@ const FERRAMENTAS_INTERNAS: Record<string, ComponentType<{ session: Session }>> 
   '/societario/tarefas': FechamentoSocietario,
   '/fiscal/reforma-tributaria': Tributario,
   '/fiscal/projecao-simples': ProjecaoSimples,
+  '/fiscal/limite-mei': LimiteMei,
 }
 
 function saudacao() {
