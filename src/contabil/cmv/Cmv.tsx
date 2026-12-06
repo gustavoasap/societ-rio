@@ -40,6 +40,8 @@ import {
   receberIntercompany,
   removerIntercompany,
   type EmpresaIntercompany,
+  type BaixasEmpresa,
+  mesmasBaixas,
   pendenciasDoResultado,
   type Pendencia,
   produtosVendidos,
@@ -165,6 +167,7 @@ const configSeguinte = (deste: ConfigCmv, dele: ConfigCmv): ConfigCmv => ({
   cfops: deste.cfops,
   parceirosExcluidos: deste.parceirosExcluidos,
   vinculos: deste.vinculos,
+  estoqueDeOutra: deste.estoqueDeOutra,
   produtosExcluidos: deste.produtosExcluidos,
   deduzir: deste.deduzir,
   deduzirManual: deste.deduzirManual,
@@ -225,6 +228,7 @@ export function Cmv({ session }: { session: Session }) {
   const [anoRelatorio, setAnoRelatorio] = useState('')
   const [trazendo, setTrazendo] = useState(false)
   const [paresQuebrados, setParesQuebrados] = useState<ReturnType<typeof conferirParIntercompany>>([])
+  const [baixasDesatualizadas, setBaixasDesatualizadas] = useState<{ codigo: number; nome: string }[]>([])
   const [versaoPar, setVersaoPar] = useState(0)
   const [cargas, setCargas] = useState(0) // conta cada mês carregado (dispara a conferência do par intercompany)
   const rascunhoRef = useRef<Rascunho | null>(null)
@@ -348,10 +352,13 @@ export function Cmv({ session }: { session: Session }) {
     const r = rascunhoRef.current
     if (carregando || !r || !clienteId) return
     const alvos = new Map<string, { cliente: string; comp: string }>()
+    const baixas = calcularCmv(r.movimento, r.estoque, r.config).baixasParaOutras ?? {}
+    for (const y of new Set([...Object.keys(baixas), ...(r.config.estoqueDeOutra ?? []).map((x) => x.empresa.cliente)])) alvos.set(`${y}|${mes}`, { cliente: y, comp: mes })
     for (const d of Object.values(r.config.notasCedidas ?? {})) alvos.set(`${d.cliente}|${d.comp}`, d)
     for (const o of notasRecebidas(r.movimento).values()) alvos.set(`${o.cliente}|${o.comp}`, o)
     if (!alvos.size) {
       setParesQuebrados([])
+      setBaixasDesatualizadas([])
       return
     }
     let vivo = true
@@ -362,6 +369,12 @@ export function Cmv({ session }: { session: Session }) {
         const x = data as { movimento: MovCmv[]; config: Partial<ConfigCmv> } | null
         dados.set(`${a.cliente}|${a.comp}`, x ? { movimento: x.movimento ?? [], cfg: normalizarConfig(x.config, null) } : null)
       }
+      if (vivo)
+        setBaixasDesatualizadas(
+          [...new Set([...Object.keys(baixas), ...(r.config.estoqueDeOutra ?? []).map((x) => x.empresa.cliente)])]
+            .filter((y) => !mesmasBaixas(baixas[y], dados.get(`${y}|${mes}`)?.cfg.baixasDeOutras?.[clienteId]))
+            .map((y) => ({ codigo: empresaPorId(y)?.codigo ?? 0, nome: empresaPorId(y)?.razao_social ?? '' })),
+        )
       if (vivo) setParesQuebrados(conferirParIntercompany({ cliente: clienteId, comp: mes, movimento: r.movimento, cfg: r.config }, (c, comp) => dados.get(`${c}|${comp}`) ?? null))
     })()
     return () => {
@@ -456,6 +469,7 @@ export function Cmv({ session }: { session: Session }) {
     setRascunho({ ...alvo, id: (data as { id: string }).id })
     setSujo(false)
     const avisos = await propagar(aplicarSeguintes ? alvo.config : undefined)
+    avisos.push(...(await sincronizarBaixas()))
     setOcupado(null)
     if (avisos.length) setAviso(avisos.join('\n'))
     await carregarHistorico(clienteId)
@@ -749,6 +763,83 @@ export function Cmv({ session }: { session: Session }) {
 
   rascunhoRef.current = rascunho
 
+  /**
+   * Vendas com estoque de outra empresa: grava em cada empresa dona do estoque, mês a mês, a baixa das vendas feitas por esta
+   * (e tira as que não existem mais) e recalcula a sequência de lá. O CMV fica lá; aqui, só a receita.
+   */
+  async function sincronizarBaixas(): Promise<string[]> {
+    if (!matriz) return []
+    const { data, error } = await supabase.from('cmv_apuracoes').select('competencia, movimento, estoque_inicial, config').eq('cliente_id', clienteId)
+    if (error) return [error.message]
+    const desejado = new Map<string, Map<string, BaixasEmpresa>>()
+    const envolvidas = new Set<string>()
+    for (const a of (data as { competencia: string; movimento: MovCmv[]; estoque_inicial: EstoqueNcm[]; config: Partial<ConfigCmv> }[]) ?? []) {
+      const cfg = normalizarConfig(a.config, regime)
+      for (const r of cfg.estoqueDeOutra ?? []) envolvidas.add(r.empresa.cliente)
+      for (const [y, b] of Object.entries(calcularCmv(a.movimento ?? [], a.estoque_inicial ?? [], cfg).baixasParaOutras ?? {})) {
+        envolvidas.add(y)
+        const m = desejado.get(y) ?? new Map<string, BaixasEmpresa>()
+        m.set(a.competencia.slice(0, 7), { codigo: matriz.codigo, nome: matriz.razao_social, itens: b.itens })
+        desejado.set(y, m)
+      }
+    }
+    // empresas que ainda guardam baixas desta (regra removida): também precisam ser limpas
+    const { data: comBaixas } = await supabase.from('cmv_apuracoes').select('cliente_id, baixas:config->baixasDeOutras').neq('cliente_id', clienteId)
+    for (const r of (comBaixas as { cliente_id: string; baixas?: Record<string, BaixasEmpresa> | null; config?: Partial<ConfigCmv> }[]) ?? []) {
+      const b = r.baixas ?? r.config?.baixasDeOutras
+      if (b && b[clienteId]?.itens?.length) envolvidas.add(r.cliente_id)
+    }
+    const avisos: string[] = []
+    for (const y of envolvidas) {
+      const ey = empresaPorId(y)
+      const rot = `Empresa ${String(ey?.codigo ?? '').padStart(3, '0')}`
+      const regY = ey?.regime_tributario ?? null
+      const { data: rowsY, error: e2 } = await supabase.from('cmv_apuracoes').select('id, competencia, status, config').eq('cliente_id', y).order('competencia')
+      if (e2) {
+        avisos.push(`${rot}: ${e2.message}`)
+        continue
+      }
+      const linhasY = (rowsY as { id: string; competencia: string; status: 'aberta' | 'fechada'; config: Partial<ConfigCmv> }[]) ?? []
+      const quer = desejado.get(y) ?? new Map<string, BaixasEmpresa>()
+      let primeiro: string | null = null
+      for (const row of linhasY) {
+        const comp = row.competencia.slice(0, 7)
+        const atual = row.config?.baixasDeOutras?.[clienteId]
+        const alvo = quer.get(comp)
+        if (mesmasBaixas(atual, alvo)) continue
+        if (row.status === 'fechada') {
+          avisos.push(`${rot} · ${mesCurto(comp)} está fechado: a baixa das vendas desta empresa não foi atualizada lá (reabra o mês e salve aqui de novo).`)
+          continue
+        }
+        const baixas = { ...(row.config?.baixasDeOutras ?? {}) }
+        if (alvo) baixas[clienteId] = alvo
+        else delete baixas[clienteId]
+        const { error: e3 } = await supabase.from('cmv_apuracoes').update({ config: { ...(row.config ?? {}), baixasDeOutras: baixas } }).eq('id', row.id)
+        if (e3) avisos.push(`${rot} · ${mesCurto(comp)}: ${e3.message}`)
+        else if (!primeiro || comp < primeiro) primeiro = comp
+      }
+      // mês sem apuração na dona do estoque: cria, para a baixa não se perder
+      for (const [comp, alvo] of quer) {
+        if (linhasY.some((r) => r.competencia.slice(0, 7) === comp)) continue
+        const anteriorY = [...linhasY].reverse().find((r) => r.competencia.slice(0, 7) < comp)
+        const base = normalizarConfig(anteriorY?.config, regY)
+        const cfg: ConfigCmv = { ...base, notasExcluidas: [], notasMovidas: {}, ajustesItens: {}, notasCedidas: {}, baixasDeOutras: { [clienteId]: alvo } }
+        const r: Rascunho = { id: null, status: 'aberta', arquivos: [], movimento: [], estoque: [], origem: 'nenhum', config: cfg, observacao: '' }
+        const { error: e4 } = await supabase.from('cmv_apuracoes').upsert(registroParaSalvar(y, comp, r, calcularCmv([], [], cfg)), { onConflict: 'cliente_id,competencia' })
+        if (e4) avisos.push(`${rot} · ${mesCurto(comp)}: ${e4.message}`)
+        else {
+          avisos.push(`${rot} · ${mesCurto(comp)}: apuração criada para receber a baixa (importe os registros dessa empresa nesse mês).`)
+          if (!primeiro || comp < primeiro) primeiro = comp
+        }
+      }
+      if (primeiro) {
+        avisos.push(`${rot}: baixas das vendas desta empresa atualizadas a partir de ${mesCurto(primeiro)} e meses recalculados.`)
+        await propagarEmpresa(y, regY, primeiro)
+      }
+    }
+    return avisos
+  }
+
   // ---- nota intercompany (comprada por outra empresa, vendida por esta)
   const empresaPorId = (id: string) => empresas.find((e) => e.id === id) ?? null
   const euIc = (): EmpresaIntercompany | null => (matriz ? { cliente: clienteId, codigo: matriz.codigo, nome: matriz.razao_social, comp: mes } : null)
@@ -844,7 +935,18 @@ export function Cmv({ session }: { session: Session }) {
   /** Corrige o par intercompany quebrado (nota contada duas vezes ou nenhuma). */
   async function corrigirIntercompany() {
     const eu = euIc()
-    if (!rascunho || !eu || !paresQuebrados.length) return
+    if (!rascunho || !eu) return
+    if (baixasDesatualizadas.length && !paresQuebrados.length) {
+      // baixas na dona do estoque: salva (se houver alteração) ou só sincroniza
+      setOcupado('Atualizando a baixa de estoque na outra empresa...')
+      const avisos = sujo ? null : await sincronizarBaixas()
+      if (sujo) await salvar()
+      setOcupado(null)
+      if (avisos?.length) setAviso(avisos.join('\n'))
+      setVersaoPar((v) => v + 1)
+      return
+    }
+    if (!paresQuebrados.length) return
     setOcupado('Corrigindo as notas intercompany nas duas empresas...')
     let atual = rascunho
     try {
@@ -1110,6 +1212,7 @@ export function Cmv({ session }: { session: Session }) {
                   eiDiferenteDoAnterior: Boolean(anterior && rascunho.origem === 'anterior' && !mesmoEstoque(rascunho.estoque, anterior.ef)),
                   mesFaltando: lacuna ? mesCurto(somarMes(lacuna, 1)) : null,
                   paresIntercompany: paresQuebrados,
+                  baixasDesatualizadas,
                 })}
                 onCorrigirIntercompany={bloqueado ? undefined : () => trocar(() => corrigirIntercompany())}
                 descricao={(ncm) => res.linhas.find((l) => l.ncm === ncm)?.desc ?? ''}
@@ -1173,12 +1276,15 @@ export function Cmv({ session }: { session: Session }) {
                   onConfig={(c) => mudar({ config: c })}
                   onMover={(n) => setMovendo({ nota: n, destino: somarMes(mes, 1) })}
                   onDesfazer={(n) => trocar(() => desfazerMovimento(n))}
-                  onTrazer={() => trocar(() => setTrazendo(true))}
                   onDesfazerIntercompany={(n) => trocar(() => desfazerIntercompany(n))}
                 />
               )}
               {aba === 'vinculos' && (
-                <AbaVinculos movimento={rascunho.movimento} entradasEmpresa={entradasEmpresa} estoque={rascunho.estoque} config={rascunho.config} res={res} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />
+                <AbaVinculos
+                  empresas={matrizes.filter((m) => m.id !== clienteId)}
+                  movimento={rascunho.movimento}
+                  entradasEmpresa={entradasEmpresa}
+                  estoque={rascunho.estoque} config={rascunho.config} res={res} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />
               )}
               {aba === 'cfops' && <AbaCfops movimento={rascunho.movimento} config={rascunho.config} empresa={cfopsEmpresa} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />}
               {aba === 'parceiros' && <AbaParceiros movimento={rascunho.movimento} config={rascunho.config} bloqueado={bloqueado} onConfig={(c) => mudar({ config: c })} />}
