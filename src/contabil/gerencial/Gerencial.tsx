@@ -24,6 +24,7 @@ import {
   type TipoPeriodo,
 } from '../fornecedores/conciliacao'
 import { lerArquivoGerencial } from './leitura'
+import { lerLinhasPdf, linhasDoPdf } from './pdf'
 import { GRUPOS, GRUPOS_BALANCO, GRUPOS_RESULTADO, type Grupo } from './plano'
 import { alertas, analisar, br, dadosGerVazios, fmtP, fmtR, fmtValor, normalizarDadosGer, situacaoGeral, type Base, type DadosGer, type Extras } from './calculo'
 import { RelatorioGerencial } from './Relatorio'
@@ -164,7 +165,9 @@ export function Gerencial({ session }: { session: Session }) {
     let d = dados
     for (const f of [...files]) {
       try {
-        const lido = lerArquivoGerencial(await lerArquivoRazao(f))
+        const cab = new Uint8Array(await f.slice(0, 4).arrayBuffer())
+        const ehPdf = cab[0] === 0x25 && cab[1] === 0x50 && cab[2] === 0x44 && cab[3] === 0x46
+        const lido = ehPdf ? lerLinhasPdf(await linhasDoPdf(await f.arrayBuffer())) : lerArquivoGerencial(await lerArquivoRazao(f))
         const base: Base = { id: novoId(), tipo: lido.tipo, nome: f.name, ini: lido.ini, fim: lido.fim, importado: new Date().toISOString(), balancete: lido.balancete, dre: lido.dre, razao: lido.razao, avisos: lido.avisos }
         const igual = d.bases.find((b) => b.tipo === base.tipo && b.ini && b.ini === base.ini && b.fim === base.fim)
         d = { ...d, bases: [...d.bases.filter((b) => b !== igual), base].sort((x, y) => (x.ini || '9').localeCompare(y.ini || '9') || x.tipo.localeCompare(y.tipo)) }
@@ -292,7 +295,7 @@ export function Gerencial({ session }: { session: Session }) {
               <BuscaCliente itens={empresas} value={clienteId} onChange={escolherEmpresa} />
             </div>
             <div className="flex items-end gap-2">
-              <input ref={arquivoRef} type="file" accept=".xlsx,.csv,.txt,.xls,.html" multiple className="hidden" onChange={(e) => importar(e.target.files).finally(() => (e.target.value = ''))} />
+              <input ref={arquivoRef} type="file" accept=".pdf,.xlsx,.csv,.txt,.xls,.html" multiple className="hidden" onChange={(e) => importar(e.target.files).finally(() => (e.target.value = ''))} />
               <button className="btn-secondary btn-sm h-[2.6rem]" onClick={() => arquivoRef.current?.click()} disabled={!dados}>
                 <FileUp className="h-4 w-4" /> Enviar balancete / DRE / razão
               </button>
@@ -365,7 +368,7 @@ export function Gerencial({ session }: { session: Session }) {
                     <b>Razão</b> de todas as contas (opcional) — mostra os maiores lançamentos de cada despesa e completa os meses que não tiverem balancete.
                   </li>
                 </ol>
-                <p className="mt-2">Exporte em Excel (.xlsx) ou .csv. O tipo e o período são reconhecidos pelo título do relatório; você confere na aba Arquivos.</p>
+                <p className="mt-2">Pode enviar em PDF (balancete e DRE), Excel (.xlsx) ou .csv; o razão, por enquanto, em Excel ou .csv. O tipo e o período são reconhecidos pelo título do relatório; você confere na aba Arquivos.</p>
                 <button className="btn-primary btn-sm mt-4" onClick={() => arquivoRef.current?.click()}>
                   <FileUp className="h-4 w-4" /> Enviar arquivos
                 </button>
