@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { AlertTriangle, CheckCircle2, CloudOff, FileText, FileUp, House, Info, Loader2, LogOut, RotateCcw, Search, Trash2, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CloudOff, FileText, FileUp, House, Info, Loader2, LogOut, RotateCcw, Save, Search, Trash2, XCircle } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { Link } from '../../lib/rotas'
 import { comRetentativa } from '../../lib/retentar'
@@ -23,7 +23,8 @@ import {
   type Periodo,
   type TipoPeriodo,
 } from '../fornecedores/conciliacao'
-import { lerArquivoGerencial } from './leitura'
+import { lerArquivoGerencial, lerPlanilhasGerencial } from './leitura'
+import { lerXlsxTodas } from '../../tributario/importacao/xlsx'
 import { lerLinhasPdf, linhasDoPdf } from './pdf'
 import { GRUPOS, GRUPOS_BALANCO, GRUPOS_RESULTADO, type Grupo } from './plano'
 import { alertas, analisar, br, dadosGerVazios, fmtP, fmtR, fmtValor, normalizarDadosGer, situacaoGeral, type Base, type DadosGer, type Extras } from './calculo'
@@ -167,7 +168,12 @@ export function Gerencial({ session }: { session: Session }) {
       try {
         const cab = new Uint8Array(await f.slice(0, 4).arrayBuffer())
         const ehPdf = cab[0] === 0x25 && cab[1] === 0x50 && cab[2] === 0x44 && cab[3] === 0x46
-        const lido = ehPdf ? lerLinhasPdf(await linhasDoPdf(await f.arrayBuffer())) : lerArquivoGerencial(await lerArquivoRazao(f))
+        const ehXlsx = cab[0] === 0x50 && cab[1] === 0x4b
+        const lido = ehPdf
+          ? lerLinhasPdf(await linhasDoPdf(await f.arrayBuffer()))
+          : ehXlsx
+            ? lerPlanilhasGerencial(lerXlsxTodas(new Uint8Array(await f.arrayBuffer())))
+            : lerArquivoGerencial(await lerArquivoRazao(f))
         const base: Base = { id: novoId(), tipo: lido.tipo, nome: f.name, ini: lido.ini, fim: lido.fim, importado: new Date().toISOString(), balancete: lido.balancete, dre: lido.dre, razao: lido.razao, avisos: lido.avisos }
         const igual = d.bases.find((b) => b.tipo === base.tipo && b.ini && b.ini === base.ini && b.fim === base.fim)
         d = { ...d, bases: [...d.bases.filter((b) => b !== igual), base].sort((x, y) => (x.ini || '9').localeCompare(y.ini || '9') || x.tipo.localeCompare(y.tipo)) }
@@ -459,7 +465,27 @@ export function Gerencial({ session }: { session: Session }) {
                     ))}
                   </div>
                   {aba === 'previa' && <Previa a={a} geral={geral} al={al} onGerar={() => setRelatorio(true)} />}
-                  {aba === 'classificacao' && <Classificacao a={a} mapa={dados.mapa} onMapa={(cls, g) => mudar((d) => { const m = { ...d.mapa }; if (g) m[cls] = g; else delete m[cls]; return { ...d, mapa: m } })} />}
+                  {aba === 'classificacao' && (
+                    <Classificacao
+                      a={a}
+                      mapa={dados.mapa}
+                      estado={estado}
+                      onSalvar={() => {
+                        if (timer.current) clearTimeout(timer.current)
+                        gravarRef.current()
+                      }}
+                      onMapa={(itens) =>
+                        mudar((d) => {
+                          const m = { ...d.mapa }
+                          for (const [cls, g] of itens) {
+                            if (g) m[cls] = g
+                            else delete m[cls]
+                          }
+                          return { ...d, mapa: m }
+                        })
+                      }
+                    />
+                  )}
                   {aba === 'arquivos' && <Arquivos bases={dados.bases} mudar={mudar} />}
                 </section>
               </>
@@ -577,7 +603,20 @@ function Previa({ a, geral, al, onGerar }: { a: NonNullable<ReturnType<typeof an
   )
 }
 
-function Classificacao({ a, mapa, onMapa }: { a: NonNullable<ReturnType<typeof analisar>>; mapa: Record<string, Grupo>; onMapa: (cls: string, g: Grupo | null) => void }) {
+function Classificacao({
+  a,
+  mapa,
+  estado,
+  onSalvar,
+  onMapa,
+}: {
+  a: NonNullable<ReturnType<typeof analisar>>
+  mapa: Record<string, Grupo>
+  estado: 'ok' | 'pendente' | 'salvando' | 'erro'
+  onSalvar: () => void
+  /** Grava a escolha de cada conta (grupo) ou volta para a automática (null). */
+  onMapa: (itens: [string, Grupo | null][]) => void
+}) {
   const [filtro, setFiltro] = useState<'todas' | 'duvida' | 'alteradas' | Grupo>('todas')
   const [busca, setBusca] = useState('')
   const contas = a.plano.filter((c) => !c.sintetica)
@@ -609,14 +648,14 @@ function Classificacao({ a, mapa, onMapa }: { a: NonNullable<ReturnType<typeof a
   return (
     <div>
       <p className="mb-3 text-sm text-slate-600">
-        Cada conta analítica do balancete foi classificada automaticamente pelo código e pelo nome. Confira principalmente as marcadas como <b>conferir</b>; a escolha fica salva para esta empresa e vale
-        para todos os períodos.
+        Cada conta analítica do balancete foi classificada automaticamente pelo código e pelo nome. Nas marcadas como <b>conferir</b>, troque o grupo se estiver errado ou clique em <b>Confirmar</b> se
+        estiver certo. As escolhas ficam salvas para esta empresa e valem para todos os períodos.
       </p>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <select className="input w-auto cursor-pointer py-1.5" value={filtro} onChange={(e) => setFiltro(e.target.value as typeof filtro)}>
           <option value="todas">Todas as contas ({contas.length})</option>
           <option value="duvida">A conferir ({contas.filter((c) => c.duvida).length})</option>
-          <option value="alteradas">Alteradas por você ({contas.filter((c) => mapa[c.cls]).length})</option>
+          <option value="alteradas">Conferidas por você ({contas.filter((c) => mapa[c.cls]).length})</option>
           {[...GRUPOS_BALANCO, ...GRUPOS_RESULTADO, 'ignorar' as Grupo].map((g) => (
             <option key={g} value={g}>
               {GRUPOS[g].nome} ({contas.filter((c) => c.grupo === g).length})
@@ -627,6 +666,29 @@ function Classificacao({ a, mapa, onMapa }: { a: NonNullable<ReturnType<typeof a
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input className="input py-1.5 pl-9" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar conta" />
         </label>
+        {contas.some((c) => c.duvida) && (
+          <button className="btn-secondary btn-sm" onClick={() => onMapa(contas.filter((c) => c.duvida).map((c) => [c.cls, c.grupo]))} title="Mantém o grupo mostrado em cada conta marcada como conferir">
+            <CheckCircle2 className="h-4 w-4" /> Confirmar todas as {contas.filter((c) => c.duvida).length} a conferir
+          </button>
+        )}
+        <div className="ml-auto flex items-center gap-2 text-xs">
+          {estado === 'salvando' || estado === 'pendente' ? (
+            <span className="flex items-center gap-1.5 text-slate-500">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Salvando...
+            </span>
+          ) : estado === 'erro' ? (
+            <span className="flex items-center gap-1.5 font-semibold text-rose-600">
+              <CloudOff className="h-3.5 w-3.5" /> Não foi possível salvar
+            </span>
+          ) : (
+            <span className="flex items-center gap-1.5 text-emerald-600">
+              <CheckCircle2 className="h-3.5 w-3.5" /> Classificação salva
+            </span>
+          )}
+          <button className="btn-primary btn-sm" onClick={onSalvar} disabled={estado === 'salvando'}>
+            <Save className="h-4 w-4" /> Salvar agora
+          </button>
+        </div>
       </div>
       <div className="max-h-[65vh] overflow-auto">
         <table className="w-full text-sm">
@@ -635,7 +697,7 @@ function Classificacao({ a, mapa, onMapa }: { a: NonNullable<ReturnType<typeof a
               <th className="px-2 py-2">Classificação</th>
               <th className="px-2 py-2">Conta</th>
               <th className="px-2 py-2">Grupo no relatório</th>
-              <th className="w-8" />
+              <th className="w-28" />
             </tr>
           </thead>
           <tbody>
@@ -646,18 +708,25 @@ function Classificacao({ a, mapa, onMapa }: { a: NonNullable<ReturnType<typeof a
                   <div className="font-medium text-slate-800">
                     {c.nome}
                     {c.duvida && <span className="ml-1.5 rounded bg-amber-50 px-1.5 text-[0.625rem] font-semibold text-amber-700">conferir</span>}
-                    {mapa[c.cls] && <span className="ml-1.5 rounded bg-brand-50 px-1.5 text-[0.625rem] font-semibold text-brand-700">alterada</span>}
+                    {mapa[c.cls] && (
+                      <span className="ml-1.5 rounded bg-brand-50 px-1.5 text-[0.625rem] font-semibold text-brand-700">{mapa[c.cls] === c.grupoAuto ? 'confirmada' : 'alterada'}</span>
+                    )}
                   </div>
                   <div className="text-xs text-slate-400">{c.caminho.filter(Boolean).join(' › ')}</div>
                 </td>
                 <td className="px-2 py-1">
-                  <select className="input cursor-pointer py-1 text-xs" value={c.grupo} onChange={(e) => onMapa(c.cls, e.target.value === c.grupoAuto ? null : (e.target.value as Grupo))}>
+                  <select className="input cursor-pointer py-1 text-xs" value={c.grupo} onChange={(e) => onMapa([[c.cls, e.target.value as Grupo]])}>
                     {opcoes}
                   </select>
                 </td>
-                <td>
+                <td className="px-2 py-1 whitespace-nowrap">
+                  {c.duvida && (
+                    <button className="btn-secondary btn-sm" onClick={() => onMapa([[c.cls, c.grupo]])} title="O grupo mostrado está certo">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Confirmar
+                    </button>
+                  )}
                   {mapa[c.cls] && (
-                    <button className="icon-btn h-7 w-7" title={`Voltar para a classificação automática (${GRUPOS[c.grupoAuto].nome})`} onClick={() => onMapa(c.cls, null)}>
+                    <button className="icon-btn h-7 w-7" title={`Voltar para a classificação automática (${GRUPOS[c.grupoAuto].nome})`} onClick={() => onMapa([[c.cls, null]])}>
                       <RotateCcw className="h-3.5 w-3.5" />
                     </button>
                   )}

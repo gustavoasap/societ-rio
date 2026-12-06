@@ -619,7 +619,7 @@ export function RelatorioGerencial({ a, dados, empresa, extras, obsInicial, onOb
     const razoes = dados.bases.filter((b) => b.tipo === 'razao' && b.razao)
     const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
     const detalhes = top.slice(0, 5).flatMap((c) => {
-      const lancs = razoes.flatMap((b) => b.razao!.filter((k) => norm(k.conta) === norm(c.nome)).flatMap((k) => k.top)).filter((l) => l.data >= a.per.ini && l.data <= a.per.fim && l.d > 0)
+      const lancs = razoes.flatMap((b) => b.razao!.filter((k) => (k.cls ? k.cls === c.cls : norm(k.conta) === norm(c.nome))).flatMap((k) => k.top)).filter((l) => l.data >= a.per.ini && l.data <= a.per.fim && l.d > 0)
       return lancs.length ? [{ conta: c.nome, lancs: lancs.sort((x, y) => y.d - x.d).slice(0, 5) }] : []
     })
     return (

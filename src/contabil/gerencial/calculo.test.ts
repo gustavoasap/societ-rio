@@ -198,3 +198,68 @@ describe('balancete e DRE em PDF (linhas de texto)', () => {
     expect(d).toMatchObject({ receitaBruta: 1000, deducoes: 100, custos: 400, vendas: 200, administrativas: 100, recFinanceiras: 69.26, lucroLiquido: 269.26, outrasReceitas: 0, outrasDespesas: 0 })
   })
 })
+
+describe('razão em Excel com uma conta por aba', () => {
+  // abas com colunas em posições diferentes, datas como número do Excel, linha de saldo inicial e de totais (dados fictícios)
+  const aba1 = [
+    [null, null, 'Razão Analítico Conta Completa'],
+    [null, 'Empresa: EMPRESA FICTÍCIA LTDA - Período: 01/01/2026 a 31/12/2026'],
+    ['Data', null, null, 'N.º Lanc.', 'Historico', 'Conta Completa', 'Conta Red.', 'Débito', null, 'Crédito', null, 'Saldo'],
+    [46023, null, null, 0, 'Saldo Inicial', '3.1.1.01.001 ', 299, 0, null, 0, null, 0],
+    [46143, null, null, 10, 'Vr. NF de saída nº 1 de Cliente A', '3.1.1.01.001 ', 299, 0, null, 1000, null, -1000],
+    [46174, null, null, 11, 'Vr. NF de saída nº 2 de Cliente B', '3.1.1.01.001 ', 299, 0, null, 500, null, -1500],
+    ['Totais:', null, null, null, null, null, null, 0, null, 1500],
+  ]
+  const aba2 = [
+    [null, 'Razão Analítico Conta Completa'],
+    ['Data', 'N.º Lanc.', null, 'Historico', 'Conta Completa', 'Conta Red.', 'Débito', null, 'Crédito', null, 'Saldo'],
+    [46023, 0, null, 'Saldo Inicial', '4.1.4.02.015', 86, 0, null, 0, null, 0],
+    [46150, 12, null, 'PGTO. AGÊNCIA XYZ REF. ANÚNCIOS', '4.1.4.02.015', 86, 300, null, 0, null, 300],
+    ['Totais:', null, null, null, null, null, 300, null, 0],
+  ]
+  const aba3 = [
+    ['Data', 'N.º Lanc.', 'Historico', 'Conta Completa', 'Conta Red.', 'Débito', 'Crédito', 'Saldo'],
+    [46160, 13, 'Vr. NF de saída nº 3 de Cliente C', '3.1.1.01.002', 298, 0, 200, -200],
+  ]
+
+  it('lê cada aba com o próprio cabeçalho, separa por mês e guarda o código da conta', async () => {
+    const { lerPlanilhasGerencial } = await import('./leitura')
+    const l = lerPlanilhasGerencial([
+      { nome: 'Sheet1', celulas: aba1 },
+      { nome: 'Sheet2', celulas: aba2 },
+      { nome: 'Sheet3', celulas: aba3 },
+    ])
+    expect(l).toMatchObject({ tipo: 'razao', ini: '2026-01-01', fim: '2026-12-31' })
+    const rec = l.razao!.find((k) => k.cls === '3.1.1.01.001')!
+    expect(rec.meses).toEqual({ '2026-05': { d: 0, c: 1000 }, '2026-06': { d: 0, c: 500 } })
+    expect(l.razao!.find((k) => k.cls === '4.1.4.02.015')!.top[0]).toMatchObject({ data: '2026-05-08', d: 300 })
+  })
+
+  it('liga ao balancete pelo código e classifica a conta que só existe no razão pela conta mãe', async () => {
+    const { lerPlanilhasGerencial } = await import('./leitura')
+    const z = lerPlanilhasGerencial([
+      { nome: 'Sheet1', celulas: aba1 },
+      { nome: 'Sheet2', celulas: aba2 },
+      { nome: 'Sheet3', celulas: aba3 },
+    ])
+    const bal = lerArquivoGerencial([
+      ['BALANCETE - Período: 01/10/2026 a 31/10/2026'],
+      cab,
+      ['3.1.1.01', 'RECEITA DE VENDAS', '0,00', '0,00', '0,00', '0,00'],
+      ['3.1.1.01.001', 'Vendas a prazo', '0,00', '0,00', '0,00', '0,00'],
+      ['4.1.4.02.015', 'Serviços tomados de terceiros', '0,00', '0,00', '0,00', '0,00'],
+    ])
+    const dados: DadosGer = {
+      ...dadosGerVazios(),
+      bases: [
+        { id: 'b', tipo: 'balancete', nome: 'b', ini: bal.ini, fim: bal.fim, importado: '', balancete: bal.balancete },
+        { id: 'z', tipo: 'razao', nome: 'z', ini: z.ini, fim: z.fim, importado: '', razao: z.razao },
+      ],
+    }
+    const mai = analisar(dados, periodo('mes', 2026, 5))
+    expect(mai.dre).toMatchObject({ receitaBruta: 1200, administrativas: 300, lucroLiquido: 900 })
+    expect(mai.plano.find((c) => c.cls === '3.1.1.01.002')!.grupo).toBe('receita')
+    const sem = analisar(dados, periodo('semestre', 2026, 1))
+    expect(sem.mensal.map((m) => m.dre?.receitaBruta)).toEqual([0, 0, 0, 0, 1200, 500])
+  })
+})

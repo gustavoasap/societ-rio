@@ -46,10 +46,20 @@ const norm = (s: string) =>
     .trim()
 
 export function planoDe(dados: DadosGer): ContaPlano[] {
-  return montarPlano(
-    dados.bases.filter((b) => b.tipo === 'balancete' && b.balancete).map((b) => b.balancete!),
-    dados.mapa,
-  )
+  const bals = dados.bases.filter((b) => b.tipo === 'balancete' && b.balancete).map((b) => b.balancete!)
+  // contas que só aparecem no razão (com código): entram no plano e são classificadas pela conta mãe do balancete
+  const conhecidas = new Set(bals.flatMap((b) => b.map((k) => k.cls)))
+  const extras = new Map<string, ContaBal>()
+  for (const b of dados.bases)
+    if (b.tipo === 'razao')
+      for (const k of b.razao ?? []) {
+        if (!k.cls || conhecidas.has(k.cls)) continue
+        const mov = Object.values(k.meses).reduce((t, m) => t + m.d - m.c, 0)
+        const e = extras.get(k.cls) ?? { cls: k.cls, cod: '', nome: `Conta ${k.cls} (só no razão)`, ant: 0, d: 0, c: 0, atual: 0, sint: false }
+        e.atual = r2(e.atual + mov)
+        extras.set(k.cls, e)
+      }
+  return montarPlano(extras.size ? [...bals, [...extras.values()]] : bals, dados.mapa)
 }
 
 /** Contas analíticas (as sintéticas somam as filhas e ficariam em dobro). */
@@ -104,7 +114,8 @@ export function movimentoDoPeriodo(dados: DadosGer, plano: ContaPlano[], ini: st
     for (const k of z.razao!) {
       const m = k.meses[ym]
       if (!m) continue
-      const cls = porNome.get(norm(k.conta))
+      // pelo código da conta (razão com uma conta por aba) ou, sem código, pelo nome igual ao do balancete
+      const cls = k.cls && fol.some((c) => c.cls === k.cls) ? k.cls : porNome.get(norm(k.conta))
       if (!cls) {
         semConta++
         continue
