@@ -14,6 +14,8 @@ export interface ContaBal {
   d: number
   c: number
   atual: number
+  /** S = sintética, A = analítica, quando o relatório informa. */
+  sint?: boolean
 }
 
 export interface LinhaDreLida {
@@ -64,17 +66,47 @@ export function periodoDoCabecalho(texto: string): { ini: string; fim: string } 
   return null
 }
 
+/** Tipo pelo título do relatório. */
+export function tipoDoTexto(texto: string): TipoBase | null {
+  const topo = semAcento(texto)
+  if (/balancete/.test(topo)) return 'balancete'
+  if (/demonstra\w*\s+d[oe]\s+resultado|\bdre\b|demonstrativo de resultado/.test(topo)) return 'dre'
+  if (/\braz[aã]o\b|razao analitico|razao contabil/.test(topo)) return 'razao'
+  return null
+}
+
+/** Classificação sem os grupos zerados do fim (1.1.2.04.000 → 1.1.2.04), para achar a conta mãe. */
+export const limparCls = (cls: string) => {
+  const ps = cls.replace(/-/g, '.').split('.')
+  while (ps.length > 1 && /^0+$/.test(ps[ps.length - 1])) ps.pop()
+  return ps.join('.')
+}
+
+/** Junta títulos com letras espaçadas ("R E C E I T A S" → "RECEITAS"). */
+export function juntarLetras(nome: string) {
+  if (!/(?:^|\s)(?:\p{Lu}\s){3,}/u.test(nome)) return nome
+  return nome
+    .split(' ')
+    .reduce<string[]>((acc, t) => {
+      const ant = acc[acc.length - 1]
+      if (/^\p{Lu}$/u.test(t) && ant !== undefined && /^\p{Lu}+$/u.test(ant)) acc[acc.length - 1] = ant + t
+      else acc.push(t)
+      return acc
+    }, [])
+    .join(' ')
+}
+
+export const limparContas = (contas: ContaBal[]): ContaBal[] => contas.map((k) => ({ ...k, cls: limparCls(k.cls), nome: juntarLetras(k.nome) }))
+
 /** Reconhece o tipo pelo título; sem título, pelas colunas. */
 export function tipoDoArquivo(celulas: Celula[][]): TipoBase | null {
-  const topo = semAcento(
+  const pelo = tipoDoTexto(
     celulas
       .slice(0, 12)
       .map((l) => l.map(textoDe).join(' '))
       .join(' '),
   )
-  if (/balancete/.test(topo)) return 'balancete'
-  if (/demonstra\w*\s+do\s+resultado|\bdre\b|demonstrativo de resultado/.test(topo)) return 'dre'
-  if (/\braz[aã]o\b|razao analitico|razao contabil/.test(topo)) return 'razao'
+  if (pelo) return pelo
   for (const l of celulas.slice(0, 60)) {
     const ns = l.map(normalizar)
     const tem = (re: RegExp) => ns.some((n) => re.test(n))
@@ -167,7 +199,7 @@ export function lerBalancete(celulas: Celula[][]): { contas: ContaBal[]; avisos:
     }
   }
   if (corrigidos) avisos.push(`${corrigidos} saldo(s) sem indicação D/C tiveram o sinal deduzido pela movimentação.`)
-  return { contas, avisos }
+  return { contas: limparContas(contas), avisos }
 }
 
 // ---------------------------------------------------------------- DRE

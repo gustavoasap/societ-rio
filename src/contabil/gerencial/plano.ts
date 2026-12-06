@@ -111,8 +111,10 @@ const pai = (cls: string, todos: Set<string>) => {
 export function montarPlano(balancetes: ContaBal[][], mapa: Record<string, Grupo>): ContaPlano[] {
   const nomes = new Map<string, string>()
   const saldoTipico = new Map<string, number>()
+  const marcadaSint = new Set<string>()
   for (const b of balancetes)
     for (const k of b) {
+      if (k.sint) marcadaSint.add(k.cls)
       if (!nomes.has(k.cls)) nomes.set(k.cls, k.nome)
       saldoTipico.set(k.cls, (saldoTipico.get(k.cls) ?? 0) + k.atual + (k.d - k.c))
     }
@@ -128,7 +130,7 @@ export function montarPlano(balancetes: ContaBal[][], mapa: Record<string, Grupo
     for (let p = pai(cls, todos); p; p = pai(p, todos)) caminho.unshift(nomes.get(p) ?? '')
     const nome = nomes.get(cls) ?? ''
     const { grupo, duvida } = classificar(cls, nome, caminho, saldoTipico.get(cls) ?? 0)
-    return { cls, nome, caminho, sintetica: temFilho.has(cls), grupoAuto: grupo, grupo: mapa[cls] ?? grupo, duvida: duvida && !mapa[cls] }
+    return { cls, nome, caminho, sintetica: temFilho.has(cls) || marcadaSint.has(cls), grupoAuto: grupo, grupo: mapa[cls] ?? grupo, duvida: duvida && !mapa[cls] }
   })
 }
 
@@ -180,7 +182,8 @@ export function classificar(cls: string, nome: string, caminho: string[], saldoT
   // custo: pelo nome da conta ou das contas mãe mais próximas (um grupo "Custos e despesas" não basta)
   const proximas = txt(caminho.slice(-2).filter((c) => !/despesa/i.test(c.normalize('NFD').replace(/[̀-ͯ]/g, ''))).join(' '))
   const reCusto = / custo| cmv | cpv | csp | mercadorias vendidas| produtos vendidos| servicos prestados| custos dos/
-  if ((reCusto.test(n) || reCusto.test(proximas)) && !tem(/ receita/, n)) return { grupo: 'custos', duvida: false }
+  // "Receita de serviços prestados" é receita, não custo
+  if ((reCusto.test(n) || reCusto.test(proximas)) && !tem(/ receita/)) return { grupo: 'custos', duvida: false }
 
   const receitaFam = tem(/ receita| faturamento| vendas de | venda de | prestacao de servico| servicos prestados/) && !tem(/ despesa| custo/)
   const despesaFam = tem(/ despesa| custo| gasto/)
