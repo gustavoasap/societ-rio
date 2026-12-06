@@ -23,7 +23,8 @@ import {
   type Periodo,
   type TipoPeriodo,
 } from '../fornecedores/conciliacao'
-import { lerArquivoGerencial } from './leitura'
+import { lerArquivoGerencial, lerPlanilhasGerencial } from './leitura'
+import { lerXlsxTodas } from '../../tributario/importacao/xlsx'
 import { lerLinhasPdf, linhasDoPdf } from './pdf'
 import { GRUPOS, GRUPOS_BALANCO, GRUPOS_RESULTADO, type Grupo } from './plano'
 import { alertas, analisar, br, dadosGerVazios, fmtP, fmtR, fmtValor, normalizarDadosGer, situacaoGeral, type Base, type DadosGer, type Extras } from './calculo'
@@ -167,7 +168,12 @@ export function Gerencial({ session }: { session: Session }) {
       try {
         const cab = new Uint8Array(await f.slice(0, 4).arrayBuffer())
         const ehPdf = cab[0] === 0x25 && cab[1] === 0x50 && cab[2] === 0x44 && cab[3] === 0x46
-        const lido = ehPdf ? lerLinhasPdf(await linhasDoPdf(await f.arrayBuffer())) : lerArquivoGerencial(await lerArquivoRazao(f))
+        const ehXlsx = cab[0] === 0x50 && cab[1] === 0x4b
+        const lido = ehPdf
+          ? lerLinhasPdf(await linhasDoPdf(await f.arrayBuffer()))
+          : ehXlsx
+            ? lerPlanilhasGerencial(lerXlsxTodas(new Uint8Array(await f.arrayBuffer())))
+            : lerArquivoGerencial(await lerArquivoRazao(f))
         const base: Base = { id: novoId(), tipo: lido.tipo, nome: f.name, ini: lido.ini, fim: lido.fim, importado: new Date().toISOString(), balancete: lido.balancete, dre: lido.dre, razao: lido.razao, avisos: lido.avisos }
         const igual = d.bases.find((b) => b.tipo === base.tipo && b.ini && b.ini === base.ini && b.fim === base.fim)
         d = { ...d, bases: [...d.bases.filter((b) => b !== igual), base].sort((x, y) => (x.ini || '9').localeCompare(y.ini || '9') || x.tipo.localeCompare(y.tipo)) }
