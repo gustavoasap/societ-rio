@@ -139,6 +139,10 @@ export function planilhaCmv(p: {
       ...cfops.map((c) => [`CFOP ${c.cfop}`, `${NOME_TRATAMENTO[c.tratamento]}${c.tratamento !== c.padrao ? ' (alterado)' : ''}`]),
       ['Fornecedores/clientes desconsiderados', excluidos.map((x) => `${x.nome}${x.doc ? ` (${x.doc})` : ''}`).join('; ') || 'Nenhum'],
       ['Notas desconsideradas', String(config.notasExcluidas.length)],
+      ...(config.estoqueDeOutra ?? []).map((r) => [`Estoque de outra empresa: ${r.desc.slice(0, 40)}`, `${r.chave.startsWith('N:') ? `todas as vendas do NCM ${fmtNcm(r.ncmVenda)}` : `produto ${r.chave.slice(2)}`} → baixa e CMV na empresa ${String(r.empresa.codigo).padStart(3, '0')} (aqui só a receita)`]),
+      ...Object.values(config.baixasDeOutras ?? {})
+        .filter((b) => b.itens.length)
+        .map((b) => [`Baixas de vendas da empresa ${String(b.codigo).padStart(3, '0')}`, b.itens.map((i) => `${fmtNcm(i.ncm)}: ${i.qtd} un.`).join('; ')]),
       ['Produtos desconsiderados', (config.produtosExcluidos ?? []).map((k) => k.replace(/^[PD]:/, '')).join('; ') || 'Nenhum'],
       ['Notas levadas para outra competência', String(Object.keys(config.notasMovidas ?? {}).length)],
       ...(config.vinculos ?? []).map((v) => [

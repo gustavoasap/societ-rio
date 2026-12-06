@@ -42,9 +42,11 @@ import {
   type ResumoNota,
   type SituacaoVendido,
   type Vinculo,
+  type RegraEstoqueOutra,
 } from './calculo'
 import { ORIGEM_EI, fmtCnpj, fmtMoeda, fmtNcm, fmtNum, fmtQtd, fmtUnit, mesCurto } from './util'
 import { Modal } from '../../components/ui'
+import { BuscaCliente } from '../../components/BuscaCliente'
 import { formatarData } from '../../lib/format'
 
 const semAcento = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
@@ -212,6 +214,20 @@ function LinhaNcm({ l, memoria, onAbrir }: { l: LinhaCmv; memoria: boolean; onAb
             <div className="font-mono text-xs font-semibold text-brand-700 group-hover:underline">{fmtNcm(l.ncm)} ›</div>
             <div className="max-w-64 truncate text-xs text-slate-500 group-hover:text-slate-800">{l.desc || '—'}</div>
           </button>
+          {(l.vendOutraQ || l.baixaRecebidaQ) && (
+            <div className="mt-0.5 flex flex-wrap gap-1">
+              {l.vendOutraQ ? (
+                <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[0.65rem] font-semibold text-indigo-700" title="Vendido aqui com mercadoria de outra empresa: só receita aqui; baixa e CMV lá">
+                  {fmtQtd(l.vendOutraQ)} un. c/ estoque de outra empresa
+                </span>
+              ) : null}
+              {l.baixaRecebidaQ ? (
+                <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[0.65rem] font-semibold text-indigo-700" title="Baixa de vendas feitas por outra empresa com o estoque desta (CMV aqui)">
+                  {fmtQtd(l.baixaRecebidaQ)} un. vendidas por outra empresa
+                </span>
+              ) : null}
+            </div>
+          )}
           {(l.negativo || l.unidades.length > 1 || devolucaoMaiorQueCompra(l)) && (
             <div className="mt-0.5 flex flex-wrap gap-1">
               {devolucaoMaiorQueCompra(l) && (
@@ -332,7 +348,7 @@ export function AbaNotas({
   onConfig: (c: ConfigCmv) => void
   onMover: (n: ResumoNota) => void
   onDesfazer: (n: ResumoNota) => void
-  onTrazer: () => void
+  onTrazer?: () => void
   onDesfazerIntercompany: (n: ResumoNota) => void
   bloqueado: boolean
 }) {
@@ -398,7 +414,7 @@ export function AbaNotas({
             </button>
           </div>
         )}
-        {!bloqueado && (
+        {!bloqueado && onTrazer && (
           <button className="btn-secondary btn-sm" onClick={onTrazer} title="Nota faturada para outra empresa (não filial) e vendida por esta">
             <Building2 className="h-3.5 w-3.5" /> Trazer nota de outra empresa
           </button>
@@ -1325,6 +1341,7 @@ const SITUACAO: Record<SituacaoVendido, { rotulo: string; cor: string }> = {
   vinculado: { rotulo: 'Vinculado', cor: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
   ok: { rotulo: 'Custo pelo próprio NCM', cor: 'bg-slate-100 text-slate-600 ring-slate-200' },
   excluido: { rotulo: 'Fora do cálculo', cor: 'bg-slate-200 text-slate-600 ring-slate-300' },
+  outra_empresa: { rotulo: 'Estoque de outra empresa', cor: 'bg-indigo-50 text-indigo-700 ring-indigo-200' },
 }
 
 /** "3× 3302.90.19 (Bamboo + Vanilla + Lavanda)": componentes do mesmo NCM somados. */
@@ -1347,6 +1364,7 @@ export function AbaVinculos({
   res,
   onConfig,
   bloqueado,
+  empresas,
 }: {
   movimento: MovCmv[]
   /** entradas de todos os meses da empresa (catálogo de produtos comprados); null enquanto carrega */
@@ -1356,8 +1374,13 @@ export function AbaVinculos({
   res: ResultadoCmv
   onConfig: (c: ConfigCmv) => void
   bloqueado: boolean
+  /** outras empresas da Base de Clientes (dona do estoque nas vendas intercompany) */
+  empresas: { id: string; codigo: number; razao_social: string; cnpj?: string | null }[]
 }) {
-  const [filtro, setFiltro] = useState<'pendentes' | 'todos' | 'vinculados' | 'excluidos'>('pendentes')
+  const [filtro, setFiltro] = useState<'pendentes' | 'todos' | 'vinculados' | 'excluidos' | 'outra'>('pendentes')
+  const [outraDe, setOutraDe] = useState<ProdutoVendido | null>(null)
+  const regras = config.estoqueDeOutra ?? []
+  const regraDe = (p: ProdutoVendido) => regras.find((r) => r.chave === p.chave) ?? regras.find((r) => r.chave === `N:${p.ncm}`) ?? null
   const [busca, setBusca] = useState('')
   const [editando, setEditando] = useState<{ produto: ProdutoVendido | null; vinculo: Vinculo } | null>(null)
   const vendidos = useMemo(() => produtosVendidos(movimento, config, res), [movimento, config, res])
@@ -1366,7 +1389,15 @@ export function AbaVinculos({
   const lista = useMemo(() => {
     const t = semAcento(busca.trim())
     const base =
-      filtro === 'pendentes' ? pend : filtro === 'vinculados' ? vendidos.filter((p) => p.situacao === 'vinculado') : filtro === 'excluidos' ? vendidos.filter((p) => p.situacao === 'excluido') : vendidos
+      filtro === 'pendentes'
+        ? pend
+        : filtro === 'vinculados'
+          ? vendidos.filter((p) => p.situacao === 'vinculado')
+          : filtro === 'excluidos'
+            ? vendidos.filter((p) => p.situacao === 'excluido')
+            : filtro === 'outra'
+              ? vendidos.filter((p) => p.situacao === 'outra_empresa')
+              : vendidos
     return base.filter((p) => !t || semAcento(p.desc).includes(t) || semAcento(p.cod).includes(t) || p.ncm.includes(t.replace(/\D/g, '') || '§'))
   }, [vendidos, pend, filtro, busca])
   const vinculos = config.vinculos ?? []
@@ -1413,6 +1444,7 @@ export function AbaVinculos({
           <option value="pendentes">Para conferir ({pend.length})</option>
           <option value="vinculados">Vinculados ({vendidos.filter((p) => p.situacao === 'vinculado').length})</option>
           <option value="excluidos">Fora do cálculo ({vendidos.filter((p) => p.situacao === 'excluido').length})</option>
+          <option value="outra">Estoque de outra empresa ({vendidos.filter((p) => p.situacao === 'outra_empresa').length})</option>
           <option value="todos">Todos os vendidos ({vendidos.length})</option>
         </select>
       </div>
@@ -1447,6 +1479,12 @@ export function AbaVinculos({
                 <td className={`${tdL} text-xs`}>
                   {p.situacao === 'excluido' ? (
                     <span className="text-slate-400">não entra no cálculo</span>
+                  ) : p.situacao === 'outra_empresa' ? (
+                    <span className="text-indigo-700">
+                      só receita aqui · baixa e CMV na {String(regraDe(p)!.empresa.codigo).padStart(3, '0')} - {regraDe(p)!.empresa.nome.slice(0, 30)}
+                      {regraDe(p)!.chave.startsWith('N:') && ' (todo o NCM)'}
+                      {p.vinculo && ` · ${textoComponentes(p.vinculo)}`}
+                    </span>
                   ) : p.vinculo ? (
                     <>
                       {textoComponentes(p.vinculo)}
@@ -1466,6 +1504,13 @@ export function AbaVinculos({
                       <div className="flex justify-end gap-1.5">
                         <button className="btn-secondary btn-sm" onClick={() => abrir(p)}>
                           <Link2 className="h-3.5 w-3.5" /> {p.vinculo ? 'Editar' : 'Vincular'}
+                        </button>
+                        <button
+                          className={p.situacao === 'outra_empresa' ? 'btn-secondary btn-sm' : 'btn-ghost btn-sm'}
+                          onClick={() => setOutraDe(p)}
+                          title="Vendido por esta empresa, mas a mercadoria é de outra empresa: aqui só a receita; baixa e CMV lá"
+                        >
+                          <Building2 className="h-3.5 w-3.5" /> {p.situacao === 'outra_empresa' ? 'Estoque de outra' : 'Estoque de outra empresa'}
                         </button>
                         <button
                           className="btn-ghost btn-sm"
@@ -1505,6 +1550,19 @@ export function AbaVinculos({
               </span>
             ))}
         </div>
+      )}
+      {outraDe && (
+        <EstoqueOutraModal
+          produto={outraDe}
+          atual={regraDe(outraDe)}
+          empresas={empresas}
+          onClose={() => setOutraDe(null)}
+          onSalvar={(regra, chaveAntiga) => {
+            const outras = regras.filter((r) => r.chave !== chaveAntiga && (!regra || r.chave !== regra.chave))
+            onConfig({ ...config, estoqueDeOutra: regra ? [...outras, regra] : outras })
+            setOutraDe(null)
+          }}
+        />
       )}
       {editando && (
         <EditorVinculo
@@ -1855,8 +1913,11 @@ export function DetalheNcm({
   }
   const n = (v: number, d = 2) => fmtNum(v, d)
   // baixas por kit/vínculo separadas das vendas do próprio produto (cada venda do kit baixa uma vez cada componente)
-  const vendKit = l.memo.filter((x) => x.kit && x.tratamento === 'venda').reduce((s, x) => s + x.qtd, 0)
-  const devKit = l.memo.filter((x) => x.kit && x.tratamento === 'dev_venda').reduce((s, x) => s + x.qtd, 0)
+  const vendKit = l.memo.filter((x) => x.kit && x.cfop !== 'IC' && x.tratamento === 'venda').reduce((s, x) => s + x.qtd, 0)
+  const devKit = l.memo.filter((x) => x.kit && x.cfop !== 'IC' && x.tratamento === 'dev_venda').reduce((s, x) => s + x.qtd, 0)
+  const icVend = l.memo.filter((x) => x.cfop === 'IC' && x.tratamento === 'venda').reduce((s, x) => s + x.qtd, 0)
+  const icDev = l.memo.filter((x) => x.cfop === 'IC' && x.tratamento === 'dev_venda').reduce((s, x) => s + x.qtd, 0)
+  const icDe = [...new Set(l.memo.filter((x) => x.cfop === 'IC').map((x) => x.kit!.replace('venda pela ', '')))].join(', ')
   const kitsTexto = [...new Set(l.memo.filter((x) => x.kit).map((x) => x.kit!))]
     .map((k) => {
       const v = (config.vinculos ?? []).find((x) => (x.desc || x.chave) === k)
@@ -1872,11 +1933,17 @@ export function DetalheNcm({
     ['(=) Compras líquidas', fmtQtd(l.liqQ), n(l.liqV), `${n(l.compV)} − ${n(l.devCompV)}`],
     ['(=) Disponível', fmtQtd(l.dispQ), n(l.dispV), 'estoque inicial + compras líquidas'],
     ['Custo médio ponderado', '', l.dispQ > 0 ? n(l.custoMedio, 4) : '—', l.dispQ > 0 ? `${n(l.dispV)} ÷ ${fmtQtd(l.dispQ)}` : 'sem quantidade disponível'],
-    ['Vendas do próprio produto (qtd)', fmtQtd(l.vendQ - vendKit), '', 'vendas com o NCM deste produto, sem kit/vínculo'],
+    ['Vendas do próprio produto (qtd)', fmtQtd(l.vendQ - vendKit - icVend), '', 'vendas com o NCM deste produto, sem kit/vínculo'],
+    ...(icVend || icDev
+      ? ([['Baixas de vendas de outra empresa (qtd)', fmtQtd(icVend - icDev), '', `vendidas pela ${icDe} com o estoque desta (CMV aqui, receita lá)`]] as [string, ReactNode, ReactNode, ReactNode?][])
+      : []),
+    ...(l.vendOutraQ
+      ? ([['Vendido aqui com estoque de outra empresa (qtd)', fmtQtd(l.vendOutraQ), '', 'não baixa o estoque daqui: só a receita; baixa e CMV na dona do estoque']] as [string, ReactNode, ReactNode, ReactNode?][])
+      : []),
     ...(vendKit || devKit
       ? ([['Baixas por kit/vínculo (qtd)', fmtQtd(vendKit - devKit), '', kitsTexto]] as [string, ReactNode, ReactNode, ReactNode?][])
       : []),
-    ['(−) Devoluções de venda (qtd)', fmtQtd(l.devVendQ - devKit), '', 'do próprio produto; voltam ao estoque pelo custo médio'],
+    ['(−) Devoluções de venda (qtd)', fmtQtd(l.devVendQ - devKit - icDev), '', 'do próprio produto; voltam ao estoque pelo custo médio'],
     ['(=) Saídas líquidas (qtd)', fmtQtd(l.saidaQ), '', vendKit || devKit ? 'próprio produto + baixas por kit, sem contar duas vezes' : ''],
     ['Estoque final', fmtQtd(l.efQ), n(l.efV), l.negativo ? 'zerado: saídas maiores que o disponível' : `(${fmtQtd(l.dispQ)} − ${fmtQtd(l.saidaQ)}) × ${n(l.custoMedio, 4)}`],
     ['CMV', '', n(l.cmv), `${n(l.eiV)} + ${n(l.liqV)} − ${n(l.efV)}`],
@@ -2015,6 +2082,81 @@ export function DetalheNcm({
       </div>
       <p className="text-xs text-slate-500">
         Alterações feitas aqui (desconsiderar/considerar nota) entram no cálculo na hora; clique em Salvar na apuração para gravar e recalcular os meses seguintes.
+      </p>
+    </Modal>
+  )
+}
+
+/** Produto vendido por esta empresa com mercadoria de outra: escolhe a empresa dona do estoque. */
+function EstoqueOutraModal({
+  produto,
+  atual,
+  empresas,
+  onClose,
+  onSalvar,
+}: {
+  produto: ProdutoVendido
+  atual: RegraEstoqueOutra | null
+  empresas: { id: string; codigo: number; razao_social: string; cnpj?: string | null }[]
+  onClose: () => void
+  onSalvar: (regra: RegraEstoqueOutra | null, chaveAntiga?: string) => void
+}) {
+  const chaveProduto = produto.cod ? `P:${produto.cod}` : `D:${produto.desc.trim().toUpperCase()}`
+  const [empresaId, setEmpresaId] = useState(atual?.empresa.cliente ?? '')
+  const [porNcm, setPorNcm] = useState(atual?.chave.startsWith('N:') ?? false)
+  const emp = empresas.find((e) => e.id === empresaId)
+  return (
+    <Modal
+      title="Vendido com estoque de outra empresa"
+      subtitulo={`${produto.desc}${produto.cod ? ` · ${produto.cod}` : ''} · NCM ${fmtNcm(produto.ncm)}`}
+      largura="max-w-2xl"
+      onClose={onClose}
+      footer={
+        <>
+          {atual && (
+            <button className="btn-danger mr-auto" onClick={() => onSalvar(null, atual.chave)}>
+              <Trash2 className="h-4 w-4" /> Remover (volta a baixar aqui)
+            </button>
+          )}
+          <button className="btn-secondary" onClick={onClose}>
+            Cancelar
+          </button>
+          <button
+            className="btn-primary"
+            disabled={!emp}
+            onClick={() =>
+              emp &&
+              onSalvar(
+                { chave: porNcm ? `N:${produto.ncm}` : chaveProduto, ncmVenda: produto.ncm, desc: produto.desc, empresa: { cliente: emp.id, codigo: emp.codigo, nome: emp.razao_social } },
+                atual?.chave,
+              )
+            }
+          >
+            Salvar
+          </button>
+        </>
+      }
+    >
+      <p className="rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-800">
+        Use quando esta empresa <b>vendeu</b>, mas a mercadoria foi <b>comprada por outra empresa</b> (não filial). Aqui fica <b>só a receita</b> da venda; a{' '}
+        <b>baixa do estoque e o CMV</b> vão para a empresa dona do estoque, pelo custo médio de lá (kit vinculado baixa os componentes). A regra vale para os meses
+        seguintes e as duas empresas são recalculadas ao salvar. Fiscal: a mercadoria precisa ter vindo da outra empresa com nota (venda entre as empresas ou venda à
+        ordem).
+      </p>
+      <div>
+        <span className="mb-1.5 block text-xs font-semibold text-slate-600">Empresa dona do estoque (que comprou a mercadoria)</span>
+        <BuscaCliente itens={empresas} value={empresaId} onChange={setEmpresaId} />
+      </div>
+      <div className="space-y-1 text-sm">
+        <label className="flex cursor-pointer items-center gap-2">
+          <input type="radio" checked={!porNcm} onChange={() => setPorNcm(false)} /> Só este produto {produto.cod && <span className="font-mono text-xs text-slate-500">({produto.cod})</span>}
+        </label>
+        <label className="flex cursor-pointer items-center gap-2">
+          <input type="radio" checked={porNcm} onChange={() => setPorNcm(true)} /> Todas as vendas do NCM {fmtNcm(produto.ncm)}
+        </label>
+      </div>
+      <p className="text-xs text-slate-500">
+        Neste mês: {fmtQtd(produto.qtd)} un. vendidas · receita {fmtMoeda(produto.receita)} (fica aqui).
       </p>
     </Modal>
   )

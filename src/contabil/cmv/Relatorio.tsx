@@ -407,6 +407,22 @@ export function RelatorioMensal({ empresa, d, sujo, onVoltar }: { empresa: Empre
             {cfopsFora.length > 0 && <li>CFOPs fora do CMV: {cfopsFora.map((c) => c.cfop).join(', ')}.</li>}
             {cfopsAlterados.length > 0 && <li>CFOPs com tratamento alterado: {cfopsAlterados.map((c) => `${c.cfop} → ${NOME_TRATAMENTO[c.tratamento]}`).join('; ')}.</li>}
             {parceirosFora.length > 0 && <li>Fornecedores/clientes desconsiderados: {parceirosFora.map((p) => p.nome).filter((x, i, a) => a.indexOf(x) === i).join('; ')}.</li>}
+            {(cfg.estoqueDeOutra ?? []).length > 0 && (
+              <li>
+                Vendas com estoque de outra empresa (aqui só a receita; baixa e CMV na dona do estoque):{' '}
+                {(cfg.estoqueDeOutra ?? []).map((r) => `${r.desc.slice(0, 40)}${r.chave.startsWith('N:') ? ` (NCM ${fmtNcm(r.ncmVenda)})` : ''} → empresa ${String(r.empresa.codigo).padStart(3, '0')}`).join('; ')}.
+              </li>
+            )}
+            {Object.values(cfg.baixasDeOutras ?? {}).some((b) => b.itens.length) && (
+              <li>
+                Baixas de vendas feitas por outras empresas com o estoque desta (CMV aqui):{' '}
+                {Object.values(cfg.baixasDeOutras ?? {})
+                  .filter((b) => b.itens.length)
+                  .map((b) => `empresa ${String(b.codigo).padStart(3, '0')}: ${b.itens.reduce((s2, i) => s2 + i.qtd, 0).toLocaleString('pt-BR')} un.`)
+                  .join('; ')}
+                .
+              </li>
+            )}
             {(cfg.produtosExcluidos ?? []).length > 0 && <li>Produtos desconsiderados: {(cfg.produtosExcluidos ?? []).map((k) => k.replace(/^[PD]:/, '')).join(', ')}.</li>}
             {(cfg.vinculos ?? []).length > 0 && (
               <li>

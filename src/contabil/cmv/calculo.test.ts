@@ -472,3 +472,54 @@ describe('nota intercompany (comprada pela 100, vendida pela 29)', () => {
     expect(calcularCmv(removerIntercompany(movDestino, k, origem), [], cfgDestino).totais.compV).toBe(0)
   })
 })
+
+describe('venda com estoque de outra empresa (vende X, estoque e CMV na Y)', () => {
+  it('X fica só com a receita; Y baixa o estoque e fica com o CMV', async () => {
+    const { calcularCmv, configPadrao, mesmasBaixas, produtosVendidos } = await import('./calculo')
+    const Y = { cliente: 'c100', codigo: 100, nome: 'EMPRESA Y' }
+    // X (029): vendeu 10 un. do produto P (estoque da Y) e 2 un. de um produto próprio
+    const movX = [
+      mov({ qtd: 5, custo: 50, ncm: '22222222', nota: '1' }),
+      mov({ t: 'S', cfop: '5102', qtd: 10, valor: 300, cod: 'P' }),
+      mov({ t: 'E', cfop: '1202', qtd: 1, valor: 30, cod: 'P' }),
+      mov({ t: 'S', cfop: '5102', ncm: '22222222', qtd: 2, valor: 40, cod: 'Q' }),
+    ]
+    const cfgX = { ...configPadrao('simples'), estoqueDeOutra: [{ chave: 'P:P', ncmVenda: '85171231', desc: 'Produto P', empresa: Y }] }
+    const x = calcularCmv(movX, [], cfgX)
+    const lp = x.linhas.find((l) => l.ncm === '85171231')!
+    expect(lp.receita).toBe(270) // 300 − 30 de devolução
+    expect(lp.vendQ).toBe(0) // não baixa o estoque da X
+    expect(lp.cmv).toBe(0)
+    expect(lp.vendOutraQ).toBe(9)
+    expect(x.linhas.find((l) => l.ncm === '22222222')!.cmv).toBe(20) // produto próprio segue normal
+    expect(x.baixasParaOutras).toEqual({ c100: { codigo: 100, nome: 'EMPRESA Y', itens: [{ ncm: '85171231', desc: 'Celular', qtd: 9 }] } })
+    expect(produtosVendidos(movX, cfgX, x).find((p) => p.cod === 'P')!.situacao).toBe('outra_empresa')
+
+    // Y (100): comprou 20 un. a 10,00; recebe a baixa de 9 un. vendidas pela X
+    const movY = [mov({ qtd: 20, custo: 200, nota: '9' })]
+    const cfgY = { ...configPadrao('presumido'), baixasDeOutras: { c29: x.baixasParaOutras!.c100 } }
+    const y = calcularCmv(movY, [], cfgY)
+    const ly = y.linhas[0]
+    expect(ly.vendQ).toBe(9)
+    expect(ly.efQ).toBe(11)
+    expect(ly.cmv).toBe(90)
+    expect(ly.receita).toBe(0)
+    expect(ly.baixaRecebidaQ).toBe(9)
+    // conferência do par
+    expect(mesmasBaixas(x.baixasParaOutras!.c100, cfgY.baixasDeOutras.c29)).toBe(true)
+    expect(mesmasBaixas(x.baixasParaOutras!.c100, { codigo: 100, nome: '', itens: [{ ncm: '85171231', desc: '', qtd: 8 }] })).toBe(false)
+  })
+
+  it('kit vendido com estoque de outra empresa baixa os componentes lá', async () => {
+    const { calcularCmv, configPadrao } = await import('./calculo')
+    const cfgX = {
+      ...configPadrao('simples'),
+      estoqueDeOutra: [{ chave: 'P:KIT', ncmVenda: '33079000', desc: 'Kit', empresa: { cliente: 'c100', codigo: 100, nome: 'Y' } }],
+      vinculos: [{ chave: 'P:KIT', ncmVenda: '33079000', desc: 'Kit', componentes: [{ ncm: '33029019', fator: 3 }] }],
+    }
+    const x = calcularCmv([mov({ t: 'S', cfop: '6106', ncm: '33079000', cod: 'KIT', qtd: 4, valor: 120 })], [], cfgX)
+    expect(x.baixasParaOutras!.c100.itens).toEqual([{ ncm: '33029019', desc: '', qtd: 12 }])
+    expect(x.totais.cmv).toBe(0)
+    expect(x.totais.receita).toBe(120)
+  })
+})
