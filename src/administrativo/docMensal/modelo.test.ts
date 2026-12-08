@@ -88,4 +88,10 @@ describe('destinatários', () => {
     expect(d.semEmail.map((x) => x.codigo)).toEqual([2])
     expect(d.invalidos.map((x) => x.cliente.codigo)).toEqual([5])
   })
+
+  it('padrão: todos os clientes, menos os encerrados', () => {
+    const c = (codigo: number, status: string): ClienteEmail => ({ id: String(codigo), codigo, razao_social: `E${codigo}`, email: `c${codigo}@x.com`, status, empresa: null })
+    const d = montarDestinatarios([c(1, 'assinado'), c(2, 'pendente'), c(3, 'encerrado')], MODELO_PADRAO.status)
+    expect(d.lista.map((x) => x.email)).toEqual(['c1@x.com', 'c2@x.com'])
+  })
 })

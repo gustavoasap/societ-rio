@@ -46,9 +46,16 @@ const LOGO = '/logo-asap-email.png'
 const urlScriptValida = (url: string) => /^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[\w-]+\/exec$/.test(url.trim())
 
 const STATUS = [
-  { value: 'assinado', label: 'Contrato assinado (ativos)' },
+  { value: 'assinado', label: 'Contrato assinado' },
   { value: 'pendente', label: 'Aguardando assinatura' },
+  { value: 'encerrado', label: 'Encerrados (saíram)' },
 ]
+
+/** "todos, menos os encerrados" quando for o caso; senão, a lista das situações */
+const descreverStatus = (st: string[]) =>
+  st.includes('assinado') && st.includes('pendente') && !st.includes('encerrado')
+    ? 'todos os clientes, menos os encerrados'
+    : st.map((s) => STATUS.find((x) => x.value === s)?.label ?? s).join(', ')
 
 interface Envio {
   id: string
@@ -213,7 +220,7 @@ export function DocumentacaoMensal({ session }: { session: Session }) {
           </p>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">E-mail da Documentação Mensal</h1>
           <p className="mt-1 text-sm text-white/60">
-            Todo dia 1º: um único e-mail para {modelo.para}, com os clientes ativos em cópia oculta, enviado pelo seu Gmail.
+            Todo dia 1º: um único e-mail para {modelo.para}, com os clientes (menos os encerrados) em cópia oculta, enviado pelo seu Gmail.
           </p>
         </div>
       </div>
@@ -242,7 +249,7 @@ export function DocumentacaoMensal({ session }: { session: Session }) {
               </div>
             ) : (
               <div className="text-sm text-slate-700">
-                <b className="text-amber-700">Ainda não enviado.</b> {dest.lista.length} e-mail(s) de clientes ativos prontos para a cópia oculta.
+                <b className="text-amber-700">Ainda não enviado.</b> {dest.lista.length} e-mail(s) de clientes prontos para a cópia oculta ({descreverStatus(modelo.status)}).
               </div>
             )}
           </div>
@@ -272,7 +279,7 @@ export function DocumentacaoMensal({ session }: { session: Session }) {
           <Section title="Clientes que recebem" icone={Users} cor="emerald">
             <div className="text-3xl font-extrabold text-slate-900">{dest.lista.length}</div>
             <div className="text-sm text-slate-500">
-              e-mail(s) distintos de {dest.lista.reduce((s, d) => s + d.clientes.length, 0)} cliente(s) ({modelo.status.map((s) => STATUS.find((x) => x.value === s)?.label ?? s).join(', ')})
+              e-mail(s) distintos de {dest.lista.reduce((s, d) => s + d.clientes.length, 0)} cliente(s): {descreverStatus(modelo.status)}
             </div>
             {(dest.semEmail.length > 0 || dest.invalidos.length > 0) && (
               <details className="mt-3 text-sm">
@@ -843,7 +850,7 @@ function ConferenciaEnvio({ session, url, modelo, clientes, anexo, envios, onAbr
             </ul>
             {dest.semEmail.length > 0 && (
               <p className="mt-2 text-xs text-amber-700">
-                {dest.semEmail.length} cliente(s) ativo(s) sem e-mail na Base de Clientes não vão receber: {dest.semEmail.map((c) => c.razao_social).join(', ')}.
+                {dest.semEmail.length} cliente(s) sem e-mail na Base de Clientes não vão receber: {dest.semEmail.map((c) => c.razao_social).join(', ')}.
               </p>
             )}
             <div className="mt-3">

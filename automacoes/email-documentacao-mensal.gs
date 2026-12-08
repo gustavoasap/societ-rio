@@ -38,7 +38,7 @@ const CONFIG = {
     'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InpwZmZibmh0emxwaHVld2N0cHNrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg4MTkyMjMsImV4cCI6MjEwNDM5NTIyM30.KR_pKPniEzxi_0uMtSGBtyyUvOQIhHtC1psV1X3Z8lM',
 
   // Endereço do portal (vai no lembrete do dia 1º)
-  PORTAL_URL: 'https://COLE_AQUI_O_ENDERECO_DO_PORTAL/administrativo/documentacao-mensal',
+  PORTAL_URL: 'https://portal-asap.vercel.app/administrativo/documentacao-mensal',
 
   LIMITE_POR_MENSAGEM: 500,
   ANEXO_MAXIMO_MB: 15

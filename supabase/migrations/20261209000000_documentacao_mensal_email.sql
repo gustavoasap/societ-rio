@@ -1,4 +1,4 @@
--- E-mail da Documentação Mensal: todo dia 1º o escritório pede aos clientes ativos a documentação do mês
+-- E-mail da Documentação Mensal: todo dia 1º o escritório pede aos clientes (menos os encerrados) a documentação do mês
 -- encerrado. Um único e-mail, enviado pelo Gmail do sócio (Apps Script "App da Web"), para contabil@ com os
 -- clientes em cópia oculta. O modelo (assunto, texto, prazo) e a URL do script ficam em adm_config.
 
@@ -59,7 +59,7 @@ create policy "sócios excluem o anexo da documentação mensal" on storage.obje
 -- Ferramenta no Administrativo (só sócios: o e-mail sai do Gmail do sócio)
 insert into public.portal_modulos (departamento_id, nome, descricao, icone, link, status, ordem, somente_socios)
 select d.id, 'E-mail da Documentação Mensal',
-       'Todo dia 1º: pede aos clientes ativos (em cópia oculta) a documentação do mês encerrado, pelo seu Gmail. Confira remetente, destinatários, texto e anexo antes de enviar.',
+       'Todo dia 1º: pede a todos os clientes, menos os encerrados (em cópia oculta), a documentação do mês encerrado, pelo seu Gmail. Confira remetente, destinatários, texto e anexo antes de enviar.',
        'Send', '/administrativo/documentacao-mensal', 'disponivel',
        coalesce((select max(m.ordem) + 1 from public.portal_modulos m where m.departamento_id = d.id), 1), true
 from public.portal_departamentos d
