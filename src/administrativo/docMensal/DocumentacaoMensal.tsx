@@ -443,8 +443,8 @@ function ConfigScript({ url, onClose, onSalvar }: { url: string | null; onClose:
   async function testar() {
     setTeste('Testando...')
     try {
-      const r = await chamarScript<{ remetente: string; cota: number }>(valor.trim(), { acao: 'remetente' })
-      setTeste(r.ok ? `Funcionando. Remetente: ${r.remetente} · cota de hoje: ${r.cota} destinatário(s).` : `Erro: ${r.erro}`)
+      const r = await chamarScript<{ remetente: string }>(valor.trim(), { acao: 'remetente' })
+      setTeste(r.ok ? `Funcionando. Remetente: ${r.remetente}.` : `Erro: ${r.erro}`)
     } catch (e) {
       setTeste(`Erro: ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -480,7 +480,8 @@ function ConfigScript({ url, onClose, onSalvar }: { url: string | null; onClose:
           Cole o código de <b>automacoes/email-documentacao-mensal.gs</b> (no repositório do portal) e salve.
         </li>
         <li>
-          Selecione a função <b>instalar</b> → Executar → autorize (cria também o lembrete do dia 1º).
+          Em <b>Serviços</b> (menu à esquerda), clique em + e adicione a <b>Gmail API</b>. Depois selecione a função <b>instalar</b> → Executar → autorize
+          (cria também o lembrete do dia 1º).
         </li>
         <li>
           Implantar → Nova implantação → App da Web → Executar como: <b>Eu</b> → Quem pode acessar: <b>Qualquer pessoa</b>.
@@ -619,7 +620,7 @@ function ConferenciaEnvio({ session, url, modelo, clientes, anexo, envios, onAbr
   const [assuntoEditado, setAssuntoEditado] = useState(false)
   const [corpo, setCorpo] = useState(modelo.corpo)
   const [editarTexto, setEditarTexto] = useState(false)
-  const [remetente, setRemetente] = useState<{ email: string; cota: number } | null>(null)
+  const [remetente, setRemetente] = useState<{ email: string } | null>(null)
   const [erroRemetente, setErroRemetente] = useState<string | null>(null)
   const dest = useMemo(() => montarDestinatarios(clientes, modelo.status), [clientes, modelo.status])
   const [marcados, setMarcados] = useState<Set<string>>(() => new Set(dest.lista.map((d) => d.email).filter((e) => !modelo.excluidos.includes(e))))
@@ -634,8 +635,8 @@ function ConferenciaEnvio({ session, url, modelo, clientes, anexo, envios, onAbr
 
   useEffect(() => {
     if (!url) return
-    chamarScript<{ remetente: string; cota: number }>(url, { acao: 'remetente' })
-      .then((r) => (r.ok ? setRemetente({ email: r.remetente, cota: r.cota }) : setErroRemetente(r.erro)))
+    chamarScript<{ remetente: string }>(url, { acao: 'remetente' })
+      .then((r) => (r.ok ? setRemetente({ email: r.remetente }) : setErroRemetente(r.erro)))
       .catch((e) => setErroRemetente(e instanceof Error ? e.message : String(e)))
   }, [url])
 
@@ -665,7 +666,6 @@ function ConferenciaEnvio({ session, url, modelo, clientes, anexo, envios, onAbr
   if (!listaCco.length) pendencias.push('Nenhum cliente marcado para a cópia oculta.')
   if (extrasLidos.invalidos.length) pendencias.push(`E-mail(s) a mais inválido(s): ${extrasLidos.invalidos.join(', ')}`)
   if (totalDest > LIMITE_POR_MENSAGEM) pendencias.push(`São ${totalDest} destinatários; o Gmail aceita até ${LIMITE_POR_MENSAGEM} por mensagem.`)
-  if (remetente && remetente.cota < totalDest) pendencias.push(`A cota de envio de hoje do Google é de ${remetente.cota} destinatário(s).`)
   if (!anexo && !anexoProprio) pendencias.push('Nenhum PDF anexo.')
   if (!assunto.trim()) pendencias.push('Assunto vazio.')
   if (jaEnviado && !reenviar) pendencias.push('Esta competência já foi enviada: marque "Reenviar" para mandar de novo.')
@@ -792,7 +792,7 @@ function ConferenciaEnvio({ session, url, modelo, clientes, anexo, envios, onAbr
                     {modelo.nomeRemetente} &lt;{remetente.email}&gt;
                   </b>
                 </div>
-                <div className="text-xs text-slate-500">Cota de envio do Google hoje: {remetente.cota} destinatário(s)</div>
+                <div className="text-xs text-slate-500">Sai 1 único e-mail pela API do Gmail (até {LIMITE_POR_MENSAGEM} destinatários por mensagem).</div>
               </div>
             ) : erroRemetente ? (
               <p className="text-sm text-rose-600">{erroRemetente}</p>
