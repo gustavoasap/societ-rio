@@ -245,11 +245,11 @@ export function DocumentacaoMensal({ session }: { session: Session }) {
             {envioAtual ? (
               <div className="text-sm text-slate-700">
                 <b className="text-emerald-700">Enviado</b> em {dataHora(envioAtual.enviado_em)}
-                {envioAtual.remetente ? ` por ${envioAtual.remetente}` : ''} · {envioAtual.cco.length} cliente(s) em cópia oculta
+                {envioAtual.remetente ? ` por ${envioAtual.remetente}` : ''} · 1 e-mail com {envioAtual.cco.length} endereço(s) em cópia oculta
               </div>
             ) : (
               <div className="text-sm text-slate-700">
-                <b className="text-amber-700">Ainda não enviado.</b> {dest.lista.length} e-mail(s) de clientes prontos para a cópia oculta ({descreverStatus(modelo.status)}).
+                <b className="text-amber-700">Ainda não enviado.</b> 1 e-mail com {dest.lista.length} endereço(s) de clientes na cópia oculta ({descreverStatus(modelo.status)}).
               </div>
             )}
           </div>
@@ -276,10 +276,10 @@ export function DocumentacaoMensal({ session }: { session: Session }) {
         )}
 
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-          <Section title="Clientes que recebem" icone={Users} cor="emerald">
+          <Section title="Cópia oculta (Cco) do e-mail" icone={Users} cor="emerald">
             <div className="text-3xl font-extrabold text-slate-900">{dest.lista.length}</div>
             <div className="text-sm text-slate-500">
-              e-mail(s) distintos de {dest.lista.reduce((s, d) => s + d.clientes.length, 0)} cliente(s): {descreverStatus(modelo.status)}
+              endereço(s) no Cco do único e-mail ({dest.lista.reduce((s, d) => s + d.clientes.length, 0)} cliente(s) por CNPJ: {descreverStatus(modelo.status)})
             </div>
             {(dest.semEmail.length > 0 || dest.invalidos.length > 0) && (
               <details className="mt-3 text-sm">
@@ -425,7 +425,7 @@ export function DocumentacaoMensal({ session }: { session: Session }) {
           onClose={() => setAbrirEnvio(false)}
           onEnviado={async (n, rem) => {
             setAbrirEnvio(false)
-            setAviso(`E-mail enviado por ${rem} para ${modelo.para} com ${n} cliente(s) em cópia oculta. Ele já está na sua pasta "Enviados" do Gmail.`)
+            setAviso(`1 e-mail enviado por ${rem} para ${modelo.para}, com ${n} endereço(s) em cópia oculta. Ele já está na sua pasta "Enviados" do Gmail.`)
             await carregar()
           }}
         />
@@ -673,7 +673,7 @@ function ConferenciaEnvio({ session, url, modelo, clientes, anexo, envios, onAbr
 
   async function enviar() {
     if (!url || pendencias.length) return
-    if (!window.confirm(`Enviar agora para ${para} com ${listaCco.length} cliente(s) em cópia oculta, pelo Gmail ${remetente?.email}?`)) return
+    if (!window.confirm(`Enviar agora 1 único e-mail para ${para}, com ${listaCco.length} endereço(s) de clientes em cópia oculta, pelo Gmail ${remetente?.email}?`)) return
     setEnviando(true)
     setErro(null)
     try {
@@ -741,7 +741,7 @@ function ConferenciaEnvio({ session, url, modelo, clientes, anexo, envios, onAbr
       largura="max-w-6xl"
       footer={
         <div className="flex w-full flex-wrap items-center gap-3">
-          <div className="mr-auto text-xs text-slate-500">{pendencias.length ? pendencias[0] : `Pronto: 1 e-mail para ${paraLido.validos[0]} + ${listaCco.length} em cópia oculta.`}</div>
+          <div className="mr-auto text-xs text-slate-500">{pendencias.length ? pendencias[0] : `Pronto: 1 único e-mail para ${paraLido.validos[0]}, com ${listaCco.length} endereço(s) em cópia oculta.`}</div>
           <button className="btn-secondary" onClick={onClose}>
             Cancelar
           </button>
@@ -809,7 +809,7 @@ function ConferenciaEnvio({ session, url, modelo, clientes, anexo, envios, onAbr
             </div>
           </Bloco>
 
-          <Bloco titulo={`2. Cópia oculta (Cco): ${listaCco.length} e-mail(s)`} ok={conferi.cco}>
+          <Bloco titulo={`2. Cópia oculta (Cco): ${listaCco.length} endereço(s) no mesmo e-mail`} ok={conferi.cco}>
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <div className="relative min-w-48 flex-1">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
