@@ -11,7 +11,7 @@ export interface ModeloEmail {
   /** Dia do mês seguinte usado como data de referência para o envio (sábado/domingo passam para segunda) */
   diaLimite: number
   assinatura: { nome: string; cargo: string; telefone: string; site: string }
-  /** Situações do cliente que recebem o e-mail (padrão: só contrato assinado) */
+  /** Situações do cliente que recebem o e-mail (padrão: todos, menos os encerrados) */
   status: string[]
   /** E-mails de clientes desmarcados que ficam de fora nos próximos meses */
   excluidos: string[]
@@ -47,7 +47,7 @@ export const MODELO_PADRAO: ModeloEmail = {
   ].join('\n'),
   diaLimite: 5,
   assinatura: { nome: 'GUSTAVO LAMARTINE', cargo: 'Head Accountant | Partner', telefone: '(31) 98230-6053', site: 'asapcontabil.com.br' },
-  status: ['assinado'],
+  status: ['assinado', 'pendente'],
   excluidos: [],
   extras: [],
 }
@@ -205,7 +205,7 @@ export interface Destinatarios {
   invalidos: { cliente: ClienteEmail; texto: string }[]
 }
 
-/** E-mails dos clientes ativos, sem repetir, com quem usa cada um. */
+/** E-mails dos clientes (nas situações escolhidas), sem repetir, com quem usa cada um. */
 export function montarDestinatarios(clientes: ClienteEmail[], status: string[]): Destinatarios {
   const mapa = new Map<string, Destinatario>()
   const semEmail: ClienteEmail[] = []
