@@ -16,7 +16,10 @@
  * INSTALAÇÃO (uma vez, logado na conta que vai enviar, ex.: gustavo.lamartine@asapcont.com):
  * 1. Acesse script.google.com > Novo projeto. Dê o nome "Portal ASAP - Documentação Mensal".
  * 2. Apague o conteúdo, cole este código e salve.
- * 3. Selecione a função instalar e clique em Executar. Autorize quando o Google pedir
+ * 3. No menu à esquerda, em "Serviços", clique em + e adicione a "Gmail API" (identificador: Gmail).
+ *    O envio usa a API do Gmail: o Apps Script comum (GmailApp/MailApp) aceita só 50 destinatários
+ *    por mensagem, e a API segue os limites normais do Gmail (um único e-mail com todos em Cco).
+ * 3b. Selecione a função instalar e clique em Executar. Autorize quando o Google pedir
  *    (Gmail: enviar e-mails em seu nome; acesso a serviços externos: conferir o login no portal).
  *    Ela também cria o lembrete do dia 1º às 8h (e-mail para você com o link do portal).
  * 4. Implantar > Nova implantação > tipo "App da Web" > Executar como: Eu >
@@ -27,8 +30,8 @@
  * ATUALIZAR O CÓDIGO SEM TROCAR A URL: Implantar > Gerenciar implantações > lápis (Editar) >
  * Versão: "Nova versão" > Implantar.
  *
- * Limites do Google Workspace: até 500 destinatários externos por mensagem e cerca de 1.500
- * destinatários por dia em envios por script (cada cópia oculta conta como um destinatário).
+ * Limites do Gmail (Google Workspace): até 500 destinatários externos por mensagem e 2.000 por dia
+ * (cada cópia oculta conta como um destinatário).
  */
 
 const CONFIG = {
@@ -55,12 +58,10 @@ function doPost(e) {
     const usuario = socioDoPortal(dados.token);
 
     if (dados.acao === 'remetente') {
-      return resposta({
-        ok: true,
-        remetente: Session.getEffectiveUser().getEmail(),
-        cota: MailApp.getRemainingDailyQuota(),
-        erro: null
-      });
+      if (typeof Gmail === 'undefined') {
+        throw new Error('Falta ativar a "Gmail API" no Apps Script (Serviços > + > Gmail API) e fazer uma nova implantação.');
+      }
+      return resposta({ ok: true, remetente: Session.getEffectiveUser().getEmail(), erro: null });
     }
 
     if (dados.acao === 'enviar') return resposta(enviar(dados, usuario));
@@ -90,23 +91,25 @@ function enviar(dados, usuario) {
   if (cco.length + 1 > CONFIG.LIMITE_POR_MENSAGEM) {
     throw new Error('São ' + (cco.length + 1) + ' destinatários: o Gmail aceita até ' + CONFIG.LIMITE_POR_MENSAGEM + ' por mensagem.');
   }
-  const cota = MailApp.getRemainingDailyQuota();
-  if (cota < cco.length + 1) {
-    throw new Error('A cota de envio de hoje do Google acabou (restam ' + cota + ' destinatários e são ' + (cco.length + 1) + '). Tente amanhã.');
+  if (typeof Gmail === 'undefined') {
+    throw new Error('Falta ativar a "Gmail API" no Apps Script (Serviços > + > Gmail API) e fazer uma nova implantação.');
   }
   if (!dados.anexo || !dados.anexo.base64) throw new Error('O PDF anexo não chegou.');
 
   const anexoBytes = Utilities.base64Decode(dados.anexo.base64);
   if (anexoBytes.length > CONFIG.ANEXO_MAXIMO_MB * 1024 * 1024) throw new Error('Anexo maior que ' + CONFIG.ANEXO_MAXIMO_MB + ' MB.');
-  const anexo = Utilities.newBlob(anexoBytes, 'application/pdf', String(dados.anexo.nome || 'Relacao de Documentos Mensais.pdf'));
-
-  const opcoes = {
-    htmlBody: html,
-    bcc: cco.join(','),
-    name: String(dados.nomeRemetente || ''),
-    attachments: [anexo]
-  };
-  if (dados.logo) opcoes.inlineImages = { logo: Utilities.newBlob(Utilities.base64Decode(dados.logo), 'image/png', 'logo.png') };
+  const remetente = Session.getEffectiveUser().getEmail();
+  const mime = montarMime({
+    de: remetente,
+    nome: String(dados.nomeRemetente || ''),
+    para: para,
+    cco: cco,
+    assunto: assunto,
+    html: html,
+    logoBase64: dados.logo || null,
+    anexoNome: String(dados.anexo.nome || 'Relacao de Documentos Mensais.pdf'),
+    anexoBase64: Utilities.base64Encode(anexoBytes)
+  });
 
   // Uma competência por vez e sem envio em dobro (clique duplo, duas abas abertas...)
   const trava = LockService.getScriptLock();
@@ -119,14 +122,15 @@ function enviar(dados, usuario) {
       throw new Error('O e-mail desta competência já foi enviado em ' + anterior + '. Para mandar de novo, marque "Reenviar" no portal.');
     }
 
-    const msg = GmailApp.createDraft(para, assunto, textoSimples(html), opcoes).send();
+    // Um único e-mail, com todos em Cco (a API do Gmail tira o Cco das cópias entregues)
+    const msg = Gmail.Users.Messages.send({ raw: Utilities.base64EncodeWebSafe(Utilities.newBlob(mime).getBytes()) }, 'me');
     const quando = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'dd/MM/yyyy HH:mm');
     if (competencia) props.setProperty(chave, quando);
 
     return {
       ok: true,
-      remetente: Session.getEffectiveUser().getEmail(),
-      gmail_id: msg.getId(),
+      remetente: remetente,
+      gmail_id: msg.id,
       destinatarios: cco.length + 1,
       enviado_por: usuario,
       erro: null
@@ -134,6 +138,69 @@ function enviar(dados, usuario) {
   } finally {
     trava.releaseLock();
   }
+}
+
+// Mensagem no formato de e-mail (MIME): texto + HTML com a logo embutida + PDF anexo.
+function montarMime(m) {
+  const fronteira = function (n) { return 'asap_' + n + '_' + Utilities.getUuid().replace(/-/g, ''); };
+  const misto = fronteira('m'), relacionado = fronteira('r'), alternativo = fronteira('a');
+  const cod = function (t) { return '=?UTF-8?B?' + Utilities.base64Encode(t, Utilities.Charset.UTF_8) + '?='; };
+  const b64 = function (t) { return quebrar(Utilities.base64Encode(t, Utilities.Charset.UTF_8)); };
+  const nomeAnexo = cod(m.anexoNome);
+  const linhas = [
+    'MIME-Version: 1.0',
+    'From: ' + (m.nome ? cod(m.nome) + ' ' : '') + '<' + m.de + '>',
+    'To: ' + m.para,
+    'Bcc: ' + m.cco.join(',\r\n '),
+    'Subject: ' + cod(m.assunto),
+    'Content-Type: multipart/mixed; boundary="' + misto + '"',
+    '',
+    '--' + misto,
+    'Content-Type: multipart/related; boundary="' + relacionado + '"',
+    '',
+    '--' + relacionado,
+    'Content-Type: multipart/alternative; boundary="' + alternativo + '"',
+    '',
+    '--' + alternativo,
+    'Content-Type: text/plain; charset=UTF-8',
+    'Content-Transfer-Encoding: base64',
+    '',
+    b64(textoSimples(m.html)),
+    '--' + alternativo,
+    'Content-Type: text/html; charset=UTF-8',
+    'Content-Transfer-Encoding: base64',
+    '',
+    b64(m.html),
+    '--' + alternativo + '--'
+  ];
+  if (m.logoBase64) {
+    linhas.push(
+      '--' + relacionado,
+      'Content-Type: image/png; name="logo.png"',
+      'Content-Transfer-Encoding: base64',
+      'Content-ID: <logo>',
+      'Content-Disposition: inline; filename="logo.png"',
+      '',
+      quebrar(m.logoBase64)
+    );
+  }
+  linhas.push(
+    '--' + relacionado + '--',
+    '--' + misto,
+    'Content-Type: application/pdf; name="' + nomeAnexo + '"',
+    'Content-Transfer-Encoding: base64',
+    'Content-Disposition: attachment; filename="' + nomeAnexo + '"',
+    '',
+    quebrar(m.anexoBase64),
+    '--' + misto + '--',
+    ''
+  );
+  return linhas.join('\r\n');
+}
+
+// Base64 em linhas de 76 caracteres (padrão de e-mail).
+function quebrar(t) {
+  return String(t).replace(/\s+/g, '').replace(/(.{76})/g, '$1\r\n').replace(/\r\n$/, '');
 }
 
 // Versão em texto puro (para leitores de e-mail sem HTML).
@@ -187,5 +254,5 @@ function instalar() {
     if (t.getHandlerFunction() === 'lembreteDia1') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('lembreteDia1').timeBased().onMonthDay(1).atHour(8).inTimezone('America/Sao_Paulo').create();
-  Logger.log('Pronto. Remetente: ' + Session.getEffectiveUser().getEmail() + ' | cota de hoje: ' + MailApp.getRemainingDailyQuota());
+  Logger.log('Pronto. Remetente: ' + Session.getEffectiveUser().getEmail() + (typeof Gmail === 'undefined' ? ' | ATENÇÃO: falta adicionar o serviço Gmail API' : ' | Gmail API ativa'));
 }
