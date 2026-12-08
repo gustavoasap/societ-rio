@@ -107,8 +107,24 @@ function endereco(trecho: string): Partial<SocioCadastro> {
   return separarEnderecoSocio(m[1].replace(/^(?:rua|avenida|av\.|alameda|travessa|estrada|rodovia|praça)/i, (x) => x))
 }
 
+/**
+ * CCMEI (Certificado da Condição de Microempreendedor Individual): não tem qualificação em parágrafo, e sim
+ * campos ("Nome Civil", "CPF"). O endereço do CCMEI é o comercial, não o residencial: não é usado.
+ */
+function titularDoCcmei(texto: string): SocioCadastro[] {
+  if (!/Microempreendedor\s+Individual/i.test(texto)) return []
+  // "Nome Civil" e "CPF" podem vir um embaixo do outro ou lado a lado (rótulos numa linha, valores na outra)
+  const m = texto.match(/Nome\s+Civil\s*(?:CPF\s*)?:?\s*([A-ZÀ-Ý][A-ZÀ-Ý'´`. -]*[A-ZÀ-Ý])/)
+  const nome = m?.[1]?.trim()
+  const cpf = m ? texto.slice(m.index ?? 0).match(/\d{3}\.\d{3}\.\d{3}-\d{2}/)?.[0]?.replace(/\D/g, '') : undefined
+  if (!nome || !cpf || !cpfValido(cpf)) return []
+  return [{ ...socioVazio(), qualificacao: 'Titular', nome: nome.replace(/\s+/g, ' '), cpf: mascaraCpfTexto(cpf) }]
+}
+
 /** Sócios encontrados no texto do contrato (nome, CPF, documento e endereço). Exportada para teste. */
 export function extrairSocios(textoBruto: string): SocioCadastro[] {
+  const mei = titularDoCcmei(textoBruto)
+  if (mei.length) return mei
   const texto = textoBruto
     .replace(/[ \t]/g, ' ')
     .replace(/\s*\n\s*/g, ' ')
@@ -130,6 +146,8 @@ export function extrairSocios(textoBruto: string): SocioCadastro[] {
   const nomes = [...area.matchAll(RE_NOME), ...area.matchAll(RE_NOME_TITULO)]
     .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
     .filter((m) => RE_QUALIFICACAO.test(area.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 80)))
+    // Lugar de nascimento na qualificação ("natural de Ipatinga, estado de Minas Gerais, solteira") não é nome
+    .filter((m) => !/(?:natural|estado|cidade|munic[ií]pio|nascid[oa]\s+em)\s+d[eoa]s?\s*$/i.test(area.slice(Math.max(0, (m.index ?? 0) - 30), m.index)))
     .map((m) => {
       // Título colado no nome (ex.: "MINUSCOLI & FREITAS LTDA GUILHERME MINUSCOLI"): fica o que vem depois do LTDA/ME/EIRELI...
       const nome = m[1].trim()

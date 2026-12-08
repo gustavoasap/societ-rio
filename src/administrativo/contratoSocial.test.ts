@@ -227,3 +227,22 @@ describe('ajustes de OCR', () => {
     )
   })
 })
+
+describe('MEI e empresário individual', () => {
+  it('lê o titular do CCMEI com rótulos lado a lado (como o navegador extrai)', () => {
+    const t = `Certificado da Condição de\nMicroempreendedor Individual\nEmpresário(a)\nNome Civil   CPF\nJOANA PEREIRA DOS SANTOS   957.568.170-34\nCNPJ   Data de Abertura\n38.592.197/0001-78   20/09/2020`
+    expect(extrairSocios(t)).toEqual([expect.objectContaining({ nome: 'JOANA PEREIRA DOS SANTOS', cpf: '957.568.170-34', qualificacao: 'Titular' })])
+  })
+
+  it('lê o titular do CCMEI com rótulos um embaixo do outro', () => {
+    const t = `Certificado da Condição de\nMicroempreendedor Individual\nEmpresário(a)\nNome Civil\nJOANA PEREIRA DOS SANTOS\n\nCPF\n957.568.170-34\n\nCNPJ\n38.592.197/0001-78`
+    expect(extrairSocios(t)[0]).toMatchObject({ nome: 'JOANA PEREIRA DOS SANTOS', cpf: '957.568.170-34' })
+  })
+
+  it('não confunde o estado de nascimento com o nome do empresário', () => {
+    const t = `JOANA PEREIRA DOS SANTOS, brasileira, natural de Ipatinga, estado de Minas Gerais, solteira, nascida em 20/06/1997, empresária, CPF nº 957.568.170-34, nº do documento de identidade: RG 19856185, Orgão Emissor: SSP/MG, residente e domiciliada na Estrada das Flores, nº 10, Bairro Centro, Nilópolis/RJ, CEP 26.520-502, resolve alterar o Requerimento de Empresário. CLÁUSULA 1ª - O Empresário`
+    const s = extrairSocios(t)
+    expect(s).toHaveLength(1)
+    expect(s[0]).toMatchObject({ nome: 'JOANA PEREIRA DOS SANTOS', cpf: '957.568.170-34', doc_numero: '19856185' })
+  })
+})

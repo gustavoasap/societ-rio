@@ -58,8 +58,11 @@ export async function textoComOcr(
     // Página escaneada: quase nenhum texto (só o carimbo da Junta) e com imagem
     const ops = await pag.getOperatorList()
     const temImagem = ops.fnArray.some((f) => f === pdfjs.OPS.paintImageXObject || f === pdfjs.OPS.paintInlineImageXObject)
+    // Página "impressa em PDF" com o texto convertido em desenho (contornos): não tem texto nem imagem, só traços
+    const temDesenho = ops.fnArray.filter((f) => f === pdfjs.OPS.constructPath).length > 20
+    const quaseSemTexto = daPagina.replace(/\s/g, '').length < 50
     const espacado = textoEspacado(daPagina)
-    if (temImagem && (daPagina.replace(/\s/g, '').length < 900 || espacado)) {
+    if ((temImagem && (daPagina.replace(/\s/g, '').length < 900 || espacado)) || (temDesenho && quaseSemTexto)) {
       opcoes.progresso?.(`lendo a imagem da página ${p} de ${total} (OCR)`)
       const viewport = pag.getViewport({ scale: 2 })
       const canvas = document.createElement('canvas')
