@@ -251,7 +251,6 @@ export interface LinhaExportacao {
   credito: string
   historico: string
   documento: string
-  cnpj: string
 }
 
 /** Pendências que impedem exportar o movimento. */
@@ -264,7 +263,7 @@ export function pendencias(m: Movimento, conta: ContaBancaria | undefined) {
   return p
 }
 
-/** CNPJ/CPF citado na descrição (14 ou 11 dígitos), para a coluna CNPJ. */
+/** CNPJ/CPF citado na descrição (14 ou 11 dígitos). */
 export function cnpjDaDescricao(d: string) {
   const fmt = d.match(/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/)?.[0] ?? d.match(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/)?.[0]
   if (fmt) return fmt.replace(/\D/g, '')
@@ -285,7 +284,6 @@ export function linhasExportacao(movs: Movimento[], contas: Map<string, ContaBan
         credito,
         historico: m.historico,
         documento: m.tem_nf ? m.nf_numero.trim() : '',
-        cnpj: cnpjDaDescricao(m.descricao),
       }
     })
 }
