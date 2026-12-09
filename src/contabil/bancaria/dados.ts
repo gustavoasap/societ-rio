@@ -234,3 +234,54 @@ export async function excluirExcecao(id: string) {
   const { error } = await supabase.from('cb_excecoes').delete().eq('id', id)
   if (error) throw new Error(error.message)
 }
+
+// ---------- extratos importados ----------
+
+export interface Extrato {
+  conta_bancaria_id: string
+  arquivo: string
+  /** Dia da importação (AAAA-MM-DD, horário de Brasília). */
+  importado: string
+  movimentos: number
+  ini: string
+  fim: string
+  exportados: number
+  baixas: number
+  classificados: number
+  entradas: number
+  saidas: number
+}
+
+/** Extratos importados da empresa, agrupados por conta bancária, arquivo e dia da importação. */
+export async function carregarExtratos(clienteId: string): Promise<Extrato[]> {
+  const { data, error } = await supabase.rpc('cb_extratos', { p_cliente: clienteId })
+  if (error) throw new Error(error.message)
+  return ((data as Extrato[]) ?? []).map((e) => ({ ...e, arquivo: e.arquivo ?? '', entradas: Number(e.entradas), saidas: Number(e.saidas) }))
+}
+
+/** Exclui um extrato inteiro (desfaz as baixas de notas). Os já exportados só saem com `exportados`. */
+export async function excluirExtrato(clienteId: string, e: Extrato, exportados: boolean): Promise<number> {
+  const { data, error } = await supabase.rpc('cb_excluir_extrato', {
+    p_cliente: clienteId,
+    p_conta: e.conta_bancaria_id,
+    p_arquivo: e.arquivo,
+    p_importado: e.importado,
+    p_exportados: exportados,
+  })
+  if (error) throw new Error(error.message)
+  return Number(data) || 0
+}
+
+export const chaveExtrato = (e: Extrato) => `${e.conta_bancaria_id}|${e.arquivo}|${e.importado}`
+
+/** Extratos que parecem repetidos: mesmo período, quantidade e totais de outro extrato importado. */
+export function extratosRepetidos(lista: Extrato[]): Map<string, Extrato[]> {
+  const grupos = new Map<string, Extrato[]>()
+  for (const e of lista) {
+    const k = `${e.ini}|${e.fim}|${e.movimentos}|${e.entradas.toFixed(2)}|${e.saidas.toFixed(2)}`
+    grupos.set(k, [...(grupos.get(k) ?? []), e])
+  }
+  const r = new Map<string, Extrato[]>()
+  for (const g of grupos.values()) if (g.length > 1) for (const e of g) r.set(chaveExtrato(e), g.filter((x) => x !== e))
+  return r
+}
