@@ -492,7 +492,7 @@ describe('venda com estoque de outra empresa (vende X, estoque e CMV na Y)', () 
     expect(lp.cmv).toBe(0)
     expect(lp.vendOutraQ).toBe(9)
     expect(x.linhas.find((l) => l.ncm === '22222222')!.cmv).toBe(20) // produto próprio segue normal
-    expect(x.baixasParaOutras).toEqual({ c100: { codigo: 100, nome: 'EMPRESA Y', itens: [{ ncm: '85171231', desc: 'Celular', qtd: 9 }] } })
+    expect(x.baixasParaOutras).toEqual({ c100: { codigo: 100, nome: 'EMPRESA Y', itens: [{ ncm: '85171231', desc: 'Celular', cod: 'P', qtd: 9 }] } })
     expect(produtosVendidos(movX, cfgX, x).find((p) => p.cod === 'P')!.situacao).toBe('outra_empresa')
 
     // Y (100): comprou 20 un. a 10,00; recebe a baixa de 9 un. vendidas pela X
@@ -521,5 +521,38 @@ describe('venda com estoque de outra empresa (vende X, estoque e CMV na Y)', () 
     expect(x.baixasParaOutras!.c100.itens).toEqual([{ ncm: '33029019', desc: '', qtd: 12 }])
     expect(x.totais.cmv).toBe(0)
     expect(x.totais.receita).toBe(120)
+  })
+})
+
+describe('baixa recebida de outra empresa com NCM diferente do comprado', () => {
+  it('na dona do estoque, o produto vendido vinculado ao comprado baixa o NCM da compra', async () => {
+    const { calcularCmv, configPadrao, produtosVendidos } = await import('./calculo')
+    // 029 vende PERFUME CHICLETE (NCM 33079000) com estoque da 100
+    const x = calcularCmv(
+      [mov({ t: 'S', cfop: '6108', ncm: '33079000', cod: 'PERFUMECHICLETE', desc: 'PERFUME CHICLETE', qtd: 2, valor: 19 })],
+      [],
+      { ...configPadrao('simples'), estoqueDeOutra: [{ chave: 'P:PERFUMECHICLETE', ncmVenda: '33079000', desc: 'PERFUME CHICLETE', empresa: { cliente: 'c100', codigo: 100, nome: 'Y' } }] },
+    )
+    const baixa = x.baixasParaOutras!.c100
+    expect(baixa.itens).toEqual([{ ncm: '33079000', desc: 'PERFUME CHICLETE', cod: 'PERFUMECHICLETE', qtd: 2 }])
+    // 100 comprou BODY SPLASH CHICLETE (NCM 33072010) em outro mês: está no estoque inicial
+    const ei = [{ ncm: '33072010', desc: 'BODY SPLASH CHICLETE', un: 'UN', qtd: 300, valor: 2221.8 }]
+    const sem = calcularCmv([], ei, { ...configPadrao('presumido'), baixasDeOutras: { c29: baixa } })
+    expect(sem.linhas.find((l) => l.ncm === '33079000')!.negativo).toBe(true) // sem vínculo: sai sem estoque
+    expect(produtosVendidos([], { ...configPadrao('presumido'), baixasDeOutras: { c29: baixa } }, sem)[0]).toMatchObject({ cod: 'PERFUMECHICLETE', situacao: 'sem_compra', vendidoPor: '100 - Y'.replace('100', '100') })
+    const cfg = {
+      ...configPadrao('presumido'),
+      baixasDeOutras: { c29: baixa },
+      vinculos: [{ chave: 'P:PERFUMECHICLETE', ncmVenda: '33079000', desc: 'PERFUME CHICLETE', componentes: [{ ncm: '33072010', fator: 1, cod: '11230007', desc: 'BODY SPLASH CHICLETE' }] }],
+    }
+    const y = calcularCmv([], ei, cfg)
+    expect(y.linhas.find((l) => l.ncm === '33079000')).toBeUndefined()
+    const l = y.linhas.find((x2) => x2.ncm === '33072010')!
+    expect(l.vendQ).toBe(2)
+    expect(l.efQ).toBe(298)
+    expect(l.cmv).toBe(14.81)
+    // baixa antiga gravada sem código (por NCM) também acha o vínculo pela descrição
+    const antigo = calcularCmv([], ei, { ...cfg, vinculos: [{ ...cfg.vinculos[0], chave: 'D:PERFUME CHICLETE' }], baixasDeOutras: { c29: { ...baixa, itens: [{ ncm: '33079000', desc: 'PERFUME CHICLETE', qtd: 2 }] } } })
+    expect(antigo.linhas.find((x2) => x2.ncm === '33072010')!.vendQ).toBe(2)
   })
 })

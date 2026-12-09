@@ -1471,7 +1471,10 @@ export function AbaVinculos({
                   <div className="max-w-96 truncate" title={p.desc}>
                     {p.desc}
                   </div>
-                  <div className="font-mono text-xs text-slate-400">{p.cod}</div>
+                  <div className="font-mono text-xs text-slate-400">
+                    {p.cod}
+                    {p.vendidoPor && <span className="ml-2 font-sans text-indigo-700">vendido pela {p.vendidoPor}</span>}
+                  </div>
                 </td>
                 <td className={`${tdL} font-mono text-xs`}>{fmtNcm(p.ncm)}</td>
                 <td className={td}>{fmtQtd(p.qtd)}</td>
@@ -1505,6 +1508,7 @@ export function AbaVinculos({
                         <button className="btn-secondary btn-sm" onClick={() => abrir(p)}>
                           <Link2 className="h-3.5 w-3.5" /> {p.vinculo ? 'Editar' : 'Vincular'}
                         </button>
+                        {!p.vendidoPor && (
                         <button
                           className={p.situacao === 'outra_empresa' ? 'btn-secondary btn-sm' : 'btn-ghost btn-sm'}
                           onClick={() => setOutraDe(p)}
@@ -1512,6 +1516,8 @@ export function AbaVinculos({
                         >
                           <Building2 className="h-3.5 w-3.5" /> {p.situacao === 'outra_empresa' ? 'Estoque de outra' : 'Estoque de outra empresa'}
                         </button>
+                        )}
+                        {!p.vendidoPor && (
                         <button
                           className="btn-ghost btn-sm"
                           onClick={() => alternarProduto(p.chave, false)}
@@ -1519,6 +1525,7 @@ export function AbaVinculos({
                         >
                           <EyeOff className="h-3.5 w-3.5" /> Desconsiderar
                         </button>
+                        )}
                       </div>
                     ))}
                 </td>
@@ -1903,6 +1910,18 @@ export function DetalheNcm({
       }),
     [l, movimento, config, ctx],
   )
+  // produtos vendidos que saem deste NCM (próprios e vendidos por outra empresa com o estoque desta) — para vincular à compra
+  const [vinculando, setVinculando] = useState<{ produto: ProdutoVendido; vinculo: Vinculo } | null>(null)
+  const produtosNcm = useMemo(() => {
+    const todos = produtosVendidos(movimento, config, ctx?.res ?? { linhas: [l], totais: { eiV: 0, compV: 0, devCompV: 0, liqV: 0, dispV: 0, efV: 0, cmv: 0, receita: 0 }, ignorados: { parceiros: 0, notas: 0, cfops: 0, movidas: 0, produtos: 0, receitaProdutos: 0 } })
+    return todos.filter((p) => p.ncm === l.ncm || p.vinculo?.componentes.some((c) => c.ncm === l.ncm))
+  }, [movimento, config, ctx, l])
+  const comprados = useMemo(() => produtosComprados(ctx?.outrosMeses?.length ? ctx.outrosMeses : movimento, [], config), [ctx, movimento, config])
+  const abrirVinculo = (p: ProdutoVendido) =>
+    setVinculando({
+      produto: p,
+      vinculo: p.vinculo ?? { chave: p.cod ? `P:${p.cod}` : `D:${p.desc.trim().toUpperCase()}`, ncmVenda: p.ncm, desc: p.desc, componentes: [{ ncm: '', fator: 1 }] },
+    })
   const agir = (a: AcaoSugestao) => {
     if (a.tipo === 'considerar_nota') marcarNota(a.chave, true)
     else if (a.tipo === 'desconsiderar_nota') marcarNota(a.chave, false)
@@ -1952,6 +1971,81 @@ export function DetalheNcm({
   ]
   return (
     <Modal title={`NCM ${fmtNcm(l.ncm)}`} subtitulo={l.desc} largura="max-w-6xl" onClose={onClose}>
+      {produtosNcm.length > 0 && (
+        <div className="rounded-xl bg-white ring-1 ring-slate-200">
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-2">
+            <span className="text-xs font-bold tracking-wide text-slate-500 uppercase">Produtos vendidos deste NCM ({produtosNcm.length})</span>
+            <span className="text-xs text-slate-400">
+              Se a compra foi com outro produto/NCM (ou em outro mês), use “Vincular à compra” — o estoque de meses anteriores já passa para cá.
+            </span>
+          </div>
+          <div className="max-h-72 overflow-auto">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-slate-50">
+                <tr className="border-b border-slate-200">
+                  <th className={thL}>Produto vendido</th>
+                  <th className={thL}>Vendido por</th>
+                  <th className={th}>Qtd</th>
+                  <th className={thL}>Baixa no estoque</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {produtosNcm.map((p) => (
+                  <tr key={p.chave} className="border-b border-slate-100">
+                    <td className={tdL}>
+                      <div className="max-w-80 truncate" title={p.desc}>
+                        {p.desc}
+                      </div>
+                      <div className="font-mono text-xs text-slate-400">{p.cod}</div>
+                    </td>
+                    <td className={`${tdL} text-xs`}>{p.vendidoPor ? <span className="text-indigo-700">{p.vendidoPor}</span> : 'esta empresa'}</td>
+                    <td className={td}>{fmtQtd(p.qtd)}</td>
+                    <td className={`${tdL} text-xs`}>
+                      {p.situacao === 'excluido' ? (
+                        <span className="text-slate-400">fora do cálculo</span>
+                      ) : p.situacao === 'outra_empresa' ? (
+                        <span className="text-indigo-700">estoque de outra empresa</span>
+                      ) : p.vinculo ? (
+                        <span className="text-emerald-700">{textoComponentes(p.vinculo)}</span>
+                      ) : (
+                        <span className={p.situacao === 'sem_compra' || p.situacao === 'negativo' ? 'font-semibold text-rose-600' : 'text-slate-500'}>
+                          {p.situacao === 'sem_compra' ? 'sem compra neste NCM' : p.situacao === 'negativo' ? 'vende mais que o estoque' : `1× ${fmtNcm(p.ncm)}`}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                      {!bloqueado && p.situacao !== 'excluido' && p.situacao !== 'outra_empresa' && (
+                        <button className={p.vinculo ? 'btn-secondary btn-sm' : 'btn-primary btn-sm'} onClick={() => abrirVinculo(p)}>
+                          <Link2 className="h-3.5 w-3.5" /> {p.vinculo ? 'Editar vínculo' : 'Vincular à compra'}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      {vinculando && (
+        <EditorVinculo
+          produto={vinculando.produto}
+          inicial={vinculando.vinculo}
+          comprados={comprados}
+          existe={(config.vinculos ?? []).some((v) => v.chave === vinculando.vinculo.chave)}
+          onClose={() => setVinculando(null)}
+          onSalvar={(v) => {
+            const outros = (config.vinculos ?? []).filter((x) => x.chave !== v.chave && x.chave !== vinculando.vinculo.chave)
+            onConfig({ ...config, vinculos: [...outros, v] })
+            setVinculando(null)
+          }}
+          onRemover={() => {
+            onConfig({ ...config, vinculos: (config.vinculos ?? []).filter((x) => x.chave !== vinculando.vinculo.chave) })
+            setVinculando(null)
+          }}
+        />
+      )}
       {sugestoes.length > 0 && (
         <div className={`rounded-xl px-4 py-3 ring-1 ${l.negativo || devolucaoMaiorQueCompra(l) ? 'bg-amber-50 ring-amber-200' : 'bg-sky-50 ring-sky-200'}`}>
           <div className="mb-1 flex items-center gap-2 text-sm font-bold text-slate-800">
