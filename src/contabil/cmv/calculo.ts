@@ -99,6 +99,8 @@ export interface RegraEstoqueOutra {
 export interface BaixaOutra {
   ncm: string
   desc: string
+  /** código do produto vendido (permite vincular, na dona do estoque, ao produto comprado) */
+  cod?: string
   /** quantidade líquida (vendas − devoluções de venda) */
   qtd: number
 }
@@ -140,7 +142,7 @@ export const chaveProdutoVendido = (m: Pick<MovCmv, 'cod' | 'desc'>) => (m.cod ?
 
 /** Vínculo que vale para a linha de venda: o do produto; senão o do NCM. */
 export function vinculoDe(m: Pick<MovCmv, 'cod' | 'desc' | 'ncm'>, mapa: Map<string, Vinculo>) {
-  const v = mapa.get(chaveProdutoVendido(m)) ?? mapa.get(`N:${m.ncm}`)
+  const v = mapa.get(chaveProdutoVendido(m)) ?? (m.cod ? mapa.get(`D:${m.desc.trim().toUpperCase()}`) : undefined) ?? mapa.get(`N:${m.ncm}`)
   return v && v.componentes.some((c) => c.ncm && c.fator > 0) ? v : null
 }
 
@@ -411,12 +413,14 @@ export function calcularCmv(movOriginal: MovCmv[], estoqueInicial: EstoqueNcm[],
       l.receita += sinal * m.valor
       l.vendOutraQ = (l.vendOutraQ ?? 0) + sinal * m.qtd
       const vk = vinculoDe(m, vinculos)
-      const comps = vk ? vk.componentes.filter((c) => c.ncm && c.fator > 0) : [{ ncm: m.ncm, fator: 1, desc: m.desc }]
+      const comps = vk ? vk.componentes.filter((c) => c.ncm && c.fator > 0) : [{ ncm: m.ncm, fator: 1, desc: m.desc, cod: m.cod }]
       const dest = baixasPara.get(regra.empresa.cliente) ?? { codigo: regra.empresa.codigo, nome: regra.empresa.nome, itens: new Map<string, BaixaOutra>() }
       for (const c of comps) {
-        const it = dest.itens.get(c.ncm) ?? { ncm: c.ncm, desc: c.desc || (c.ncm === m.ncm ? m.desc : ''), qtd: 0 }
+        const cod = c.cod ?? (vk ? '' : (m.cod ?? ''))
+        const k = `${c.ncm}|${cod}`
+        const it = dest.itens.get(k) ?? { ncm: c.ncm, desc: c.desc || (c.ncm === m.ncm ? m.desc : ''), ...(cod ? { cod } : {}), qtd: 0 }
         it.qtd += sinal * m.qtd * c.fator
-        dest.itens.set(c.ncm, it)
+        dest.itens.set(k, it)
       }
       baixasPara.set(regra.empresa.cliente, dest)
       continue
@@ -475,15 +479,23 @@ export function calcularCmv(movOriginal: MovCmv[], estoqueInicial: EstoqueNcm[],
   }
 
   // baixas de vendas feitas por outras empresas com o estoque desta: saem pelo custo médio daqui (CMV aqui, receita lá)
+  // (o produto vendido pode estar vinculado aqui ao produto comprado com outro NCM: a baixa vai para o NCM da compra)
   for (const b of Object.values(cfg.baixasDeOutras ?? {})) {
     for (const it of b.itens) {
       if (!it.qtd) continue
-      const l = linha(it.ncm)
-      if (!l.desc) l.desc = it.desc
-      if (it.qtd > 0) l.vendQ += it.qtd
-      else l.devVendQ += -it.qtd
-      l.baixaRecebidaQ = (l.baixaRecebidaQ ?? 0) + it.qtd
-      l.memo.push({ cfop: 'IC', tratamento: it.qtd > 0 ? 'venda' : 'dev_venda', qtd: Math.abs(it.qtd), valor: 0, kit: `venda pela empresa ${String(b.codigo).padStart(3, '0')}` })
+      const v = vinculoDe({ cod: it.cod, desc: it.desc, ncm: it.ncm }, vinculos)
+      const destinos = v ? v.componentes.filter((c) => c.ncm && c.fator > 0).map((c) => ({ ncm: c.ncm, q: it.qtd * c.fator, desc: c.desc })) : [{ ncm: it.ncm, q: it.qtd, desc: it.desc }]
+      for (const d of destinos) {
+        const l = linha(d.ncm)
+        if (!l.desc) l.desc = d.desc ?? it.desc
+        if (d.q > 0) l.vendQ += d.q
+        else l.devVendQ += -d.q
+        l.baixaRecebidaQ = (l.baixaRecebidaQ ?? 0) + d.q
+        const kit = `venda pela empresa ${String(b.codigo).padStart(3, '0')}${v ? ` · ${it.desc.slice(0, 30)}` : ''}`
+        const mm = l.memo.find((x) => x.cfop === 'IC' && x.kit === kit && x.tratamento === (d.q > 0 ? 'venda' : 'dev_venda'))
+        if (mm) mm.qtd += Math.abs(d.q)
+        else l.memo.push({ cfop: 'IC', tratamento: d.q > 0 ? 'venda' : 'dev_venda', qtd: Math.abs(d.q), valor: 0, kit })
+      }
     }
   }
 
@@ -567,7 +579,7 @@ export function mesmasBaixas(a: BaixasEmpresa | undefined | null, b: BaixasEmpre
     JSON.stringify(
       (x?.itens ?? [])
         .filter((i) => Math.abs(i.qtd) > 1e-9)
-        .map((i) => [i.ncm, Math.round(i.qtd * 10000) / 10000])
+        .map((i) => [i.ncm, i.cod ?? '', Math.round(i.qtd * 10000) / 10000])
         .sort(),
     )
   return norm(a) === norm(b)
@@ -797,6 +809,8 @@ export function encadearMeses(meses: MesEncadear[]): MesEncadeado[] {
 export type SituacaoVendido = 'vinculado' | 'sem_compra' | 'negativo' | 'kit' | 'ok' | 'excluido' | 'outra_empresa'
 
 export interface ProdutoVendido {
+  /** vendido por outra empresa com o estoque desta (baixa recebida): código e nome de quem vendeu */
+  vendidoPor?: string
   chave: string
   cod: string
   desc: string
@@ -832,6 +846,15 @@ export function produtosVendidos(movimento: MovCmv[], cfg: ConfigCmv, res: Resul
     r.qtd += sinal * x.qtd
     r.receita += sinal * x.valor
     m.set(k, r)
+  }
+  // produtos vendidos por outras empresas com o estoque desta (baixas recebidas): também podem ser vinculados à compra
+  for (const b of Object.values(cfg.baixasDeOutras ?? {})) {
+    for (const it of b.itens) {
+      const k = chaveProdutoVendido({ cod: it.cod, desc: it.desc })
+      const r = m.get(k) ?? { chave: k, cod: it.cod ?? '', desc: it.desc, ncm: it.ncm, qtd: 0, receita: 0, situacao: 'ok' as SituacaoVendido, vinculo: vinculoDe({ cod: it.cod, desc: it.desc, ncm: it.ncm }, vinculos), vendidoPor: `${String(b.codigo).padStart(3, '0')} - ${b.nome}` }
+      r.qtd += it.qtd
+      m.set(k, r)
+    }
   }
   return [...m.values()]
     .map((r) => {
