@@ -12,6 +12,7 @@ import { Clientes } from '../administrativo/Clientes'
 import { Crm } from '../administrativo/crm/Crm'
 import { Honorarios } from '../administrativo/honorarios/Honorarios'
 import { FluxoCaixa } from '../administrativo/fluxo/FluxoCaixa'
+import { Solicitacoes } from '../administrativo/Solicitacoes'
 import { DocumentacaoMensal } from '../administrativo/docMensal/DocumentacaoMensal'
 import { ControleCadastros, FechamentoContabil, FechamentoFiscal, FechamentoPessoal, FechamentoSocietario } from '../fechamento/Fechamento'
 import { Tributario } from '../tributario/components/Tributario'
@@ -41,6 +42,7 @@ const FERRAMENTAS_INTERNAS: Record<string, ComponentType<{ session: Session }>> 
   '/administrativo/crm': Crm,
   '/administrativo/honorarios': Honorarios,
   '/administrativo/fluxo-caixa': FluxoCaixa,
+  '/administrativo/solicitacoes': Solicitacoes,
   '/administrativo/documentacao-mensal': DocumentacaoMensal,
   '/administrativo/cadastros': ControleCadastros,
   '/contabil/fechamento': FechamentoContabil,
