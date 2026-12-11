@@ -8,7 +8,7 @@ import { fmtMoeda } from '../cmv/util'
 import type { Catalogo } from './catalogo'
 import { CampoCodigo } from './CampoCodigo'
 import { FormContaBancaria, nomeContaBancaria } from './Cadastros'
-import { chavesExistentes, inserirEmLotes } from './dados'
+import { chavesExistentes, diaAnterior, inserirEmLotes, salvarSaldo } from './dados'
 import { lerArquivoExtrato } from './extrato'
 import { classificar, dataBr } from './lancamentos'
 import { sugerirContaDoBanco } from './plano'
@@ -140,12 +140,21 @@ export function ModalImportar({
       }))
       await inserirEmLotes('cb_movimentos', linhas)
       const auto = linhas.filter((l) => l.contrapartida).length
+      // saldos do extrato (só quando inicial + entradas − saídas = final): base do saldo do período
+      let msgSaldo = ''
+      if (saldoConfere) {
+        const base = { cliente_id: clienteId, conta_bancaria_id: conta.id, origem: 'extrato' as const, arquivo }
+        await salvarSaldo({ ...base, data: diaAnterior(resumo.ini), saldo: lido.saldoInicial! })
+        await salvarSaldo({ ...base, data: resumo.fim, saldo: lido.saldoFinal! })
+        msgSaldo = ` Saldo do extrato gravado: ${fmtMoeda(lido.saldoInicial!)} em ${dataBr(diaAnterior(resumo.ini))} e ${fmtMoeda(lido.saldoFinal!)} em ${dataBr(resumo.fim)}.`
+      } else if (lido.saldoInicial === null || lido.saldoFinal === null) msgSaldo = ' O arquivo não traz o saldo: informe o saldo inicial em "Saldo final" para fechar com o razão.'
       onImportado({
         ultimaData: resumo.fim,
         mensagem:
           `${arquivo}: ${linhas.length} movimento(s) novo(s) em ${nomeContaBancaria(conta)}` +
           (movs.length - linhas.length ? `, ${movs.length - linhas.length} já importado(s) antes (ignorados)` : '') +
-          (linhas.length ? `; ${auto} classificado(s) automaticamente pelos lançamentos padrão.` : '.'),
+          (linhas.length ? `; ${auto} classificado(s) automaticamente pelos lançamentos padrão.` : '.') +
+          msgSaldo,
       })
     } catch (e) {
       setErro(e instanceof Error ? e.message : String(e))

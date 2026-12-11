@@ -494,7 +494,9 @@ export function lerLinhasPdf(linhas: LinhaPdf[], anoPadrao = new Date().getFullY
     if (/saldo|s a l d o|\bsdo\b/i.test(tNorm)) {
       const v = valores.length ? valores[valores.length - 1].v : null
       if (v !== null) {
-        if (/anterior|inicial/.test(tNorm) || (saldoInicial === null && !movs.length)) saldoInicial = saldoInicial ?? v
+        // "Saldo inicial/anterior" antes dos movimentos vale mesmo que um resumo no topo ("Saldo final do período") tenha vindo antes
+        if (/anterior|inicial/.test(tNorm)) saldoInicial = !movs.length ? v : (saldoInicial ?? v)
+        else if (saldoInicial === null && !movs.length && !/final/.test(tNorm)) saldoInicial = v
         saldoFinal = v
         saldoAnt = v
       }
