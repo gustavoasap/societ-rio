@@ -1311,7 +1311,7 @@ function ModalExportar({
       <div className="space-y-3 rounded-2xl bg-white p-4 text-sm ring-1 ring-slate-200">
         <p className="text-slate-600">
           Gera o Excel no layout de importação de lançamentos simples: aba <b>Lancamentos</b>, colunas <b>Data, Conta, Valor, Debito, Credito, Historico, SCP, Departamento, Documento, CNPJ</b>{' '}
-          (Conta = complemento do histórico; Debito/Credito = código reduzido; Historico = código do histórico padrão; Documento = nº da NF; CNPJ sempre 0).
+          (Conta = complemento do histórico; Debito/Credito = código reduzido; Historico = código do histórico padrão; Documento e CNPJ sempre vazios; o nº da NF vai no complemento).
         </p>
         <label className="flex items-center gap-2 text-slate-700">
           <input type="checkbox" checked={soNovos} onChange={(e) => setSoNovos(e.target.checked)} /> Só os que ainda não foram exportados

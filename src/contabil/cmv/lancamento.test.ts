@@ -23,7 +23,7 @@ describe('lançamento contábil do CMV', () => {
     expect(conta).toBe('05/2026')
     expect(valor).toBe(155215.43)
     expect([deb, cred, hist]).toEqual([270, 23, 305])
-    expect(c[1][9]).toBe(0) // CNPJ sempre zerado
+    expect(c[1].slice(8).filter((v) => v !== '' && v !== null && v !== undefined)).toEqual([]) // Documento e CNPJ vazios
   })
 
   it('aceita várias competências (uma linha por mês)', () => {
