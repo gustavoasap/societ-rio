@@ -11,6 +11,7 @@ import {
   CloudOff,
   Download,
   FileUp,
+  History,
   House,
   Info,
   Landmark,
@@ -56,6 +57,7 @@ import {
 import { completarCnpjs, contaDoTipo, docsDeFornecedores, docsDeNotas, montarBaixa, sugerirTodas, type Baixa, type FonteFornecedores, type MovVinculado, type SugestaoNota } from './documentos'
 import { ModalBaixa, ModalSugestoes } from './ModalBaixa'
 import { ModalNotas, type AbaNotas } from './ModalNotas'
+import { ModalExtratos } from './ModalExtratos'
 import { gerarArquivoLancamentos } from './exportar'
 import { ModalImportar } from './ModalImportar'
 import {
@@ -133,6 +135,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
   const [excecoes, setExcecoes] = useState<Excecao[]>([])
   const [baixaMov, setBaixaMov] = useState<Movimento | null>(null)
   const [modalNotas, setModalNotas] = useState<AbaNotas | null>(null)
+  const [extratos, setExtratos] = useState(false)
   const [revisarSugestoes, setRevisarSugestoes] = useState(false)
   const catalogo = useCatalogo(plano, historicos)
   const pendentes = useRef(new Map<string, Partial<Movimento>>())
@@ -554,6 +557,9 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
               <button className="btn-primary btn-sm h-[2.6rem]" onClick={() => setImportando(true)} disabled={!clienteId}>
                 <FileUp className="h-4 w-4" /> Importar extrato
               </button>
+              <button className="btn-secondary btn-sm h-[2.6rem]" onClick={() => setExtratos(true)} disabled={!clienteId} title="Ver e excluir os extratos já importados desta empresa">
+                <History className="h-4 w-4" /> Extratos importados
+              </button>
               <button className="btn-secondary btn-sm h-[2.6rem]" onClick={() => setExportando(true)} disabled={!clienteId || !movs.length}>
                 <Download className="h-4 w-4" /> Exportar lançamentos
               </button>
@@ -860,6 +866,18 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
       )}
       {revisarSugestoes && (
         <ModalSugestoes movs={movs} sugestoes={sugestoes} contaDoTipo={contaDoTipoCb} catalogo={catalogo} onClose={() => setRevisarSugestoes(false)} onBaixar={aplicarBaixas} />
+      )}
+      {extratos && clienteId && (
+        <ModalExtratos
+          clienteId={clienteId}
+          empresaNome={empresa?.razao_social ?? ''}
+          contas={contas}
+          onClose={() => setExtratos(false)}
+          onExcluido={async (mensagem) => {
+            setAviso(mensagem)
+            await Promise.all([recarregarMovs(), atualizarSemConta(), recarregarNotas(), recarregarEmpresa()])
+          }}
+        />
       )}
       {modalNotas && clienteId && (
         <ModalNotas
