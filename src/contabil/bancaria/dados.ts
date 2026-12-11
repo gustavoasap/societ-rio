@@ -47,6 +47,7 @@ export async function carregarRegras(clienteId: string) {
 const normalizarMov = (m: Movimento): Movimento => ({
   ...m,
   valor: Number(m.valor),
+  desconsiderado: m.desconsiderado ?? false,
   descricao: m.descricao ?? '',
   documento: m.documento ?? '',
   contrapartida: m.contrapartida ?? '',
@@ -58,7 +59,7 @@ const normalizarMov = (m: Movimento): Movimento => ({
   vinculos: Array.isArray(m.vinculos) ? m.vinculos : [],
 })
 
-const COLS_MOV = 'id, cliente_id, conta_bancaria_id, data, descricao, documento, valor, natureza, chave, contrapartida, historico, complemento, tem_nf, nf_numero, regra_id, arquivo, exportado_em, vinculos'
+const COLS_MOV = 'id, cliente_id, conta_bancaria_id, data, descricao, documento, valor, natureza, chave, contrapartida, historico, complemento, tem_nf, nf_numero, regra_id, arquivo, exportado_em, vinculos, desconsiderado'
 
 export async function carregarMovimentos(clienteId: string, ini: string, fim: string) {
   const r = await todas<Movimento>((de, ate) =>
@@ -69,7 +70,7 @@ export async function carregarMovimentos(clienteId: string, ini: string, fim: st
 
 export async function movimentosPendentes(clienteId: string) {
   const r = await todas<Movimento>((de, ate) =>
-    supabase.from('cb_movimentos').select(COLS_MOV).eq('cliente_id', clienteId).eq('contrapartida', '').is('exportado_em', null).order('data').range(de, ate),
+    supabase.from('cb_movimentos').select(COLS_MOV).eq('cliente_id', clienteId).eq('contrapartida', '').eq('desconsiderado', false).is('exportado_em', null).order('data').range(de, ate),
   )
   return r.map(normalizarMov)
 }
@@ -125,7 +126,7 @@ export async function classificarLote(itens: Classificacao[]) {
 
 /** Quantos movimentos sem conta a empresa tem em todos os períodos (e de quando a quando). */
 export async function resumoSemConta(clienteId: string) {
-  const base = () => supabase.from('cb_movimentos').select('data', { count: 'exact' }).eq('cliente_id', clienteId).eq('contrapartida', '')
+  const base = () => supabase.from('cb_movimentos').select('data', { count: 'exact' }).eq('cliente_id', clienteId).eq('contrapartida', '').eq('desconsiderado', false)
   const [a, b] = await Promise.all([base().order('data').limit(1), base().order('data', { ascending: false }).limit(1)])
   if (a.error) throw new Error(a.error.message)
   const ini = (a.data as { data: string }[] | null)?.[0]?.data ?? null

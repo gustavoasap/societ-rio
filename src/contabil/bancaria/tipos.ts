@@ -67,6 +67,8 @@ export interface Movimento {
   regra_id: string | null
   arquivo: string
   exportado_em: string | null
+  /** Lançado de outra forma no sistema contábil: conta no saldo, mas não é exportado nem fica "sem conta". */
+  desconsiderado: boolean
   /** Notas que este pagamento/recebimento baixou. */
   vinculos: Vinculo[]
 }

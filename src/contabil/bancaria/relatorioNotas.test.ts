@@ -74,7 +74,7 @@ describe('Registro de Serviços – Detalhado (tomados / prestados)', () => {
     const r = lerNotas(linhas, detectarMapaNotas(linhas), 'servico_tomado')
     const notas: Nota[] = r.notas.map((n, i) => ({ ...n, id: `n${i}`, cliente_id: 'c1', pago: 0, aberto: n.valor_liquido, arquivo: '' }))
     const docs = docsDeNotas(notas)
-    const mov = (valor: number): Movimento => ({ id: 'm', cliente_id: 'c1', conta_bancaria_id: 'cb', data: '2026-10-05', descricao: 'PIX ENVIADO JUNIOR CONSULTORIA', documento: '', valor, natureza: 'D', chave: '', contrapartida: '', historico: '', complemento: '', tem_nf: false, nf_numero: '', regra_id: null, arquivo: '', exportado_em: null, vinculos: [] })
+    const mov = (valor: number): Movimento => ({ id: 'm', cliente_id: 'c1', conta_bancaria_id: 'cb', data: '2026-10-05', descricao: 'PIX ENVIADO JUNIOR CONSULTORIA', documento: '', valor, natureza: 'D', chave: '', contrapartida: '', historico: '', complemento: '', tem_nf: false, nf_numero: '', regra_id: null, arquivo: '', exportado_em: null, vinculos: [], desconsiderado: false })
     expect(sugerirNota(mov(950), docs, [])?.partes[0].doc.numero).toBe('329')
     const s = sugerirNota(mov(902.5), docs, [])
     expect(s?.partes[0].doc.numero).toBe('329')

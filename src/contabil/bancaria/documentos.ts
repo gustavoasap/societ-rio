@@ -289,7 +289,7 @@ export function sugerirTodas(movs: Movimento[], docs: Documento[], excecoes: Pic
   // notas de fornecedores nas exceções (ex.: AMAZON) também não entram nas sugestões
   const docsOk = excecoes.length ? docs.filter((d) => !ehExcecao(d.nome, excecoes)) : docs
   const aberto = new Map(docsOk.map((d) => [d.chave, d.aberto]))
-  const lista = movs.filter((m) => !m.contrapartida && !m.vinculos.length && !m.exportado_em).sort((a, b) => a.data.localeCompare(b.data))
+  const lista = movs.filter((m) => !m.contrapartida && !m.desconsiderado && !m.vinculos.length && !m.exportado_em).sort((a, b) => a.data.localeCompare(b.data))
   for (const m of lista) {
     const s = sugerirNota(m, docsOk, excecoes, aberto)
     if (!s) continue
