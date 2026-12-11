@@ -367,6 +367,8 @@ const RE_DINHEIRO = /^\(?[-+]?\s?(?:R\$\s?)?\d{1,3}(?:\.\d{3})*,\d{2}\)?\s?(?:[C
 const RE_DINHEIRO_G = /\(?[-+]?\s?(?:R\$\s?)?\d{1,3}(?:\.\d{3})*,\d{2}\)?(?:\s?[CD](?![A-Za-z])|-(?!\d))?/gi
 const RE_DATA_INICIO = /^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?(?!\d)/
 const RE_DATA_EXT = /^(\d{1,2})\s*(?:de\s+)?(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-zç]*\.?(?:\s*(?:de\s+)?(\d{4}))?\b/i
+/** Depois da data, "a 31/07/2026" ou "a 31 DE JULHO DE 2026": é o período do extrato (cabeçalho da página), não um dia. */
+const RE_ATE_DATA = /^\s*(?:a|at[eé]|à|-|–)\s*\d{1,2}(?:[/.-]\d{1,2}|\s*(?:de\s+)?(?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez))/i
 
 /**
  * Converte as linhas de texto do PDF (itens com posição x) em movimentos. Natureza, nesta ordem: sinal
@@ -430,6 +432,12 @@ export function lerLinhasPdf(linhas: LinhaPdf[], anoPadrao = new Date().getFullY
     let resto = texto
     const d1 = texto.match(RE_DATA_INICIO)
     const d2 = !d1 ? texto.match(RE_DATA_EXT) : null
+    // período repetido no topo de cada página (ex.: Nubank "01 DE JULHO DE 2026 a 31 DE JULHO DE 2026"): mantém o dia atual
+    const dIni = d1 ?? d2
+    if (dIni && RE_ATE_DATA.test(texto.slice(dIni[0].length))) {
+      ultimo = null
+      continue
+    }
     let dataLinha: string | null = null
     if (d1 && Number(d1[2]) >= 1 && Number(d1[2]) <= 12) {
       dataLinha = montarData(d1[1], d1[2], d1[3])
