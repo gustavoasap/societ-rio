@@ -367,6 +367,7 @@ describe('exportação', () => {
       arquivo: '',
       exportado_em: null,
       vinculos: [],
+      desconsiderado: false,
       ...p,
     })
     const linhas = linhasExportacao(

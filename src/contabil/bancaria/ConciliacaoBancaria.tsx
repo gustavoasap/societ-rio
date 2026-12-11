@@ -10,6 +10,8 @@ import {
   ChevronRight,
   CloudOff,
   Download,
+  Eye,
+  EyeOff,
   FileUp,
   History,
   House,
@@ -89,7 +91,7 @@ interface Empresa {
   cnpj: string | null
 }
 
-type FiltroStatus = 'todos' | 'pendentes' | 'classificados' | 'exportar' | 'exportados'
+type FiltroStatus = 'todos' | 'pendentes' | 'classificados' | 'exportar' | 'exportados' | 'desconsiderados'
 const POR_PAGINA = 100
 const TIPOS: TipoPeriodo[] = ['dia', 'semana', 'mes', 'bimestre', 'trimestre', 'semestre', 'ano', 'livre']
 const hoje = () => new Date().toISOString().slice(0, 10)
@@ -265,7 +267,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
         const { error } = await supabase.from('cb_movimentos').update(patch).eq('id', id)
         if (error) throw new Error(error.message)
       }
-      if (lote.some(([, p]) => 'contrapartida' in p)) semContaRef.current()
+      if (lote.some(([, p]) => 'contrapartida' in p || 'desconsiderado' in p)) semContaRef.current()
       if (!pendentes.current.size) setSalvar({ s: 'ok', quando: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) })
     } catch (e) {
       for (const [id, patch] of lote) pendentes.current.set(id, { ...patch, ...pendentes.current.get(id) })
@@ -320,9 +322,10 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
       if (filtroConta && m.conta_bancaria_id !== filtroConta) return false
       if (filtroNat && m.natureza !== filtroNat) return false
       const pend = pendencias(m, contasMap.get(m.conta_bancaria_id))
-      if (filtroStatus === 'pendentes' && m.contrapartida) return false
-      if (filtroStatus === 'classificados' && !m.contrapartida) return false
-      if (filtroStatus === 'exportar' && (pend.length || m.exportado_em)) return false
+      if (filtroStatus === 'pendentes' && (m.contrapartida || m.desconsiderado)) return false
+      if (filtroStatus === 'classificados' && (!m.contrapartida || m.desconsiderado)) return false
+      if (filtroStatus === 'exportar' && (pend.length || m.exportado_em || m.desconsiderado)) return false
+      if (filtroStatus === 'desconsiderados' && !m.desconsiderado) return false
       if (filtroStatus === 'exportados' && !m.exportado_em) return false
       if (t && !`${m.descricao} ${m.documento} ${m.complemento} ${m.nf_numero} ${m.contrapartida} ${m.valor.toFixed(2).replace('.', ',')}`.toLowerCase().includes(t)) return false
       return true
@@ -336,14 +339,20 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     let classif = 0
     let export_ = 0
     let prontos = 0
+    let descons = 0
     for (const m of base) {
+      // desconsiderados contam nas entradas/saídas (e no saldo), mas não na classificação nem na exportação
       if (m.natureza === 'C') ent += m.valor
       else sai += m.valor
+      if (m.desconsiderado) {
+        descons++
+        continue
+      }
       if (m.contrapartida) classif++
       if (m.exportado_em) export_++
       else if (!pendencias(m, contasMap.get(m.conta_bancaria_id)).length) prontos++
     }
-    return { ent, sai, total: base.length, classif, export_, prontos, semConta: base.length - classif }
+    return { ent, sai, total: base.length, classif, export_, prontos, descons, semConta: base.length - descons - classif }
   }, [movs, filtroConta, contasMap])
 
   // saldo final do período (conta escolhida ou soma das contas): inicial + entradas − saídas
@@ -373,7 +382,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
       await atualizarMovimentos(ids, patch)
       setMovs((ms) => ms.map((m) => (sel.has(m.id) ? { ...m, ...patch } : m)))
       setAviso(`${ids.length} movimento(s): ${msg}.`)
-      if ('contrapartida' in patch) atualizarSemConta()
+      if ('contrapartida' in patch || 'desconsiderado' in patch) atualizarSemConta()
     } catch (e) {
       setErro(e instanceof Error ? e.message : String(e))
     }
@@ -664,13 +673,13 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
               />
               <Cartao
                 rotulo="Classificados"
-                valor={`${resumo.classif} de ${resumo.total}`}
-                sub={resumo.total - resumo.classif ? `${resumo.total - resumo.classif} sem classificação` : 'tudo classificado'}
-                cor={resumo.total && resumo.classif === resumo.total ? 'text-emerald-700' : 'text-amber-700'}
+                valor={`${resumo.classif} de ${resumo.total - resumo.descons}`}
+                sub={(resumo.semConta ? `${resumo.semConta} sem classificação` : 'tudo classificado') + (resumo.descons ? ` · ${resumo.descons} desconsiderado(s)` : '')}
+                cor={resumo.total && !resumo.semConta ? 'text-emerald-700' : 'text-amber-700'}
                 onClick={() => setFiltroStatus(filtroStatus === 'pendentes' ? 'todos' : 'pendentes')}
                 ativo={filtroStatus === 'pendentes'}
               />
-              <Cartao rotulo="Exportados" valor={`${resumo.export_} de ${resumo.total}`} sub={`${resumo.prontos} pronto(s) para exportar`} onClick={() => setFiltroStatus(filtroStatus === 'exportar' ? 'todos' : 'exportar')} ativo={filtroStatus === 'exportar'} />
+              <Cartao rotulo="Exportados" valor={`${resumo.export_} de ${resumo.total - resumo.descons}`} sub={`${resumo.prontos} pronto(s) para exportar`} onClick={() => setFiltroStatus(filtroStatus === 'exportar' ? 'todos' : 'exportar')} ativo={filtroStatus === 'exportar'} />
             </div>
 
             {semConta && semConta.n > resumo.semConta && (
@@ -696,6 +705,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
                       ['classificados', 'Com conta', resumo.classif],
                       ['exportar', 'Prontos p/ exportar', resumo.prontos],
                       ['exportados', 'Exportados', resumo.export_],
+                      ...(resumo.descons || filtroStatus === 'desconsiderados' ? [['desconsiderados', 'Desconsiderados', resumo.descons]] : []),
                     ] as [FiltroStatus, string, number][]
                   ).map(([st, nome, qtd]) => (
                     <button
@@ -737,6 +747,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
                   onHistorico={(h) => emLote({ historico: h }, `histórico ${h}`)}
                   onNf={(v) => emLote({ tem_nf: v }, v ? 'marcados com "Tem NF"' : 'desmarcado "Tem NF"')}
                   onDesexportar={() => emLote({ exportado_em: null }, 'voltaram para "não exportado"')}
+                  onDesconsiderar={(v) => emLote({ desconsiderado: v }, v ? 'desconsiderados (não serão exportados)' : 'voltaram a ser considerados')}
                   onExcluir={excluirSelecionados}
                   onLimpar={() => setSel(new Set())}
                 />
@@ -1048,7 +1059,7 @@ const LinhaMovimento = memo(function LinhaMovimento({
   const pend = pendencias(m, conta)
   const entrada = m.natureza === 'C'
   return (
-    <tr className={`border-t border-slate-100 align-top ${marcado ? 'bg-brand-50/60' : m.exportado_em ? 'bg-slate-50/70' : ''}`}>
+    <tr className={`border-t border-slate-100 align-top ${marcado ? 'bg-brand-50/60' : m.exportado_em || m.desconsiderado ? 'bg-slate-50/70' : ''} ${m.desconsiderado ? 'text-slate-400 [&_input]:opacity-60' : ''}`}>
       <td className="px-3 py-2">
         <input type="checkbox" className="h-4 w-4 cursor-pointer" checked={marcado} onChange={(e) => onMarcar(m.id, e.target.checked)} />
       </td>
@@ -1148,7 +1159,11 @@ const LinhaMovimento = memo(function LinhaMovimento({
         </div>
       </td>
       <td className="px-2 py-2 text-right whitespace-nowrap">
-        {m.exportado_em ? (
+        {m.desconsiderado ? (
+          <span className="mr-1 rounded-full bg-slate-200 px-2 py-0.5 text-[0.6875rem] font-semibold text-slate-600" title="Lançado de outra forma no sistema contábil: conta no saldo, mas não é exportado">
+            Desconsiderado
+          </span>
+        ) : m.exportado_em ? (
           <span className="mr-1 rounded-full bg-slate-200 px-2 py-0.5 text-[0.6875rem] font-semibold text-slate-600" title={`Exportado em ${new Date(m.exportado_em).toLocaleString('pt-BR')}`}>
             Exportado
           </span>
@@ -1166,6 +1181,13 @@ const LinhaMovimento = memo(function LinhaMovimento({
         </button>
         <button className="icon-btn" title="Criar lançamento padrão a partir deste movimento" onClick={() => onNovaRegra(m)}>
           <Sparkles className="h-4 w-4" />
+        </button>
+        <button
+          className={`icon-btn ${m.desconsiderado ? 'text-brand-600' : ''}`}
+          title={m.desconsiderado ? 'Voltar a considerar este movimento (exportar e classificar)' : 'Desconsiderar: já lançado de outra forma no sistema contábil. Continua no saldo, mas não é exportado nem fica sem conta'}
+          onClick={() => onEditar(m.id, { desconsiderado: !m.desconsiderado })}
+        >
+          {m.desconsiderado ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
         </button>
       </td>
     </tr>
@@ -1198,6 +1220,7 @@ function BarraLote({
   onHistorico,
   onNf,
   onDesexportar,
+  onDesconsiderar,
   onExcluir,
   onLimpar,
 }: {
@@ -1207,6 +1230,7 @@ function BarraLote({
   onHistorico: (h: string) => void
   onNf: (v: boolean) => void
   onDesexportar: () => void
+  onDesconsiderar: (v: boolean) => void
   onExcluir: () => void
   onLimpar: () => void
 }) {
@@ -1235,6 +1259,12 @@ function BarraLote({
       </button>
       <button className="btn-secondary btn-sm" onClick={onDesexportar} title="Para exportar de novo">
         Marcar como não exportado
+      </button>
+      <button className="btn-secondary btn-sm" onClick={() => onDesconsiderar(true)} title="Já lançados de outra forma no sistema contábil: continuam no saldo, mas não são exportados nem ficam sem conta">
+        <EyeOff className="h-4 w-4" /> Desconsiderar
+      </button>
+      <button className="btn-secondary btn-sm" onClick={() => onDesconsiderar(false)}>
+        <Eye className="h-4 w-4" /> Considerar de novo
       </button>
       <button className="btn-danger btn-sm" onClick={onExcluir}>
         <Trash2 className="h-4 w-4" /> Excluir
@@ -1269,7 +1299,7 @@ function ModalExportar({
   const [marcar, setMarcar] = useState(true)
   const [gerando, setGerando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
-  const base = movs.filter((m) => !soNovos || !m.exportado_em)
+  const base = movs.filter((m) => !m.desconsiderado && (!soNovos || !m.exportado_em))
   const comPend = base.filter((m) => pendencias(m, contas.get(m.conta_bancaria_id)).length)
   const prontos = base.filter((m) => !pendencias(m, contas.get(m.conta_bancaria_id)).length)
   const total = prontos.reduce((s, m) => s + m.valor, 0)
