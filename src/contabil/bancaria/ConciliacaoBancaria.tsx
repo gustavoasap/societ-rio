@@ -45,19 +45,23 @@ import {
   carregarNotasAbertas,
   carregarPlano,
   carregarRegras,
+  carregarSaldos,
   carregarVinculados,
   classificarLote,
   excluirMovimentos,
+  fecharSaldo,
   incluirExcecao,
   movimentosPendentes,
   resumoSemConta,
   ultimaData,
   type Classificacao,
+  type SaldoConta,
 } from './dados'
 import { completarCnpjs, contaDoTipo, docsDeFornecedores, docsDeNotas, montarBaixa, sugerirTodas, type Baixa, type FonteFornecedores, type MovVinculado, type SugestaoNota } from './documentos'
 import { ModalBaixa, ModalSugestoes } from './ModalBaixa'
 import { ModalNotas, type AbaNotas } from './ModalNotas'
 import { ModalExtratos } from './ModalExtratos'
+import { ModalSaldo } from './ModalSaldo'
 import { gerarArquivoLancamentos } from './exportar'
 import { ModalImportar } from './ModalImportar'
 import {
@@ -136,6 +140,8 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
   const [baixaMov, setBaixaMov] = useState<Movimento | null>(null)
   const [modalNotas, setModalNotas] = useState<AbaNotas | null>(null)
   const [extratos, setExtratos] = useState(false)
+  const [saldos, setSaldos] = useState<SaldoConta[]>([])
+  const [verSaldo, setVerSaldo] = useState(false)
   const [revisarSugestoes, setRevisarSugestoes] = useState(false)
   const catalogo = useCatalogo(plano, historicos)
   const pendentes = useRef(new Map<string, Partial<Movimento>>())
@@ -215,9 +221,10 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     const n = ++pedido.current
     setCarregando(true)
     try {
-      const m = await carregarMovimentos(clienteId, per.ini, per.fim)
+      const [m, s] = await Promise.all([carregarMovimentos(clienteId, per.ini, per.fim), carregarSaldos(clienteId, per.ini, per.fim).catch(() => [] as SaldoConta[])])
       if (n !== pedido.current) return
       setMovs(m)
+      setSaldos(s)
       setSel(new Set())
     } catch (e) {
       setErro(e instanceof Error ? e.message : String(e))
@@ -338,6 +345,22 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     }
     return { ent, sai, total: base.length, classif, export_, prontos, semConta: base.length - classif }
   }, [movs, filtroConta, contasMap])
+
+  // saldo final do período (conta escolhida ou soma das contas): inicial + entradas − saídas
+  const saldo = useMemo(() => {
+    const ids = filtroConta ? [filtroConta] : contas.map((c) => c.id)
+    const porConta = ids.map((id) => fecharSaldo(saldos.find((x) => x.conta_bancaria_id === id), movs.filter((m) => m.conta_bancaria_id === id)))
+    const usadas = porConta.filter((p) => p.inicial !== null || p.ent || p.sai)
+    const r2 = (v: number) => Math.round(v * 100) / 100
+    const faltam = usadas.filter((p) => p.inicial === null).length
+    const soma = (f: (p: (typeof porConta)[number]) => number | null) => r2(usadas.reduce((t, p) => t + (f(p) ?? 0), 0))
+    return {
+      faltam,
+      inicial: faltam || !usadas.length ? null : soma((p) => p.inicial),
+      final: faltam || !usadas.length ? null : soma((p) => p.final),
+      diferenca: soma((p) => p.diferenca),
+    }
+  }, [filtroConta, contas, saldos, movs])
 
   // ----- ações em lote -----
   const selecionados = visiveis.filter((m) => sel.has(m.id))
@@ -628,7 +651,17 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
               <Cartao rotulo="Entradas no período" valor={fmtMoeda(resumo.ent)} cor="text-emerald-700" onClick={() => setFiltroNat(filtroNat === 'C' ? '' : 'C')} ativo={filtroNat === 'C'} />
               <Cartao rotulo="Saídas no período" valor={fmtMoeda(resumo.sai)} cor="text-rose-700" onClick={() => setFiltroNat(filtroNat === 'D' ? '' : 'D')} ativo={filtroNat === 'D'} />
-              <Cartao rotulo="Movimento líquido" valor={fmtMoeda(resumo.ent - resumo.sai)} />
+              <Cartao
+                rotulo={`Saldo final em ${dataBr(per.fim)}`}
+                valor={saldo.final === null ? '—' : fmtMoeda(saldo.final)}
+                sub={
+                  saldo.final === null
+                    ? `${saldo.faltam ? 'sem saldo inicial: clique para informar' : 'sem movimentos'} · líquido ${fmtMoeda(resumo.ent - resumo.sai)}`
+                    : `inicial ${fmtMoeda(saldo.inicial ?? 0)} · líquido ${fmtMoeda(resumo.ent - resumo.sai)}${saldo.diferenca ? ` · difere do extrato em ${fmtMoeda(saldo.diferenca)}` : ''}`
+                }
+                cor={saldo.final === null || saldo.diferenca ? 'text-amber-700' : 'text-slate-800'}
+                onClick={() => setVerSaldo(true)}
+              />
               <Cartao
                 rotulo="Classificados"
                 valor={`${resumo.classif} de ${resumo.total}`}
@@ -866,6 +899,18 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
       )}
       {revisarSugestoes && (
         <ModalSugestoes movs={movs} sugestoes={sugestoes} contaDoTipo={contaDoTipoCb} catalogo={catalogo} onClose={() => setRevisarSugestoes(false)} onBaixar={aplicarBaixas} />
+      )}
+      {verSaldo && clienteId && (
+        <ModalSaldo
+          clienteId={clienteId}
+          empresaNome={empresa?.razao_social ?? ''}
+          contas={filtroConta ? contas.filter((c) => c.id === filtroConta) : contas}
+          saldos={saldos}
+          movs={movs}
+          per={per}
+          onClose={() => setVerSaldo(false)}
+          onMudou={recarregarMovs}
+        />
       )}
       {extratos && clienteId && (
         <ModalExtratos

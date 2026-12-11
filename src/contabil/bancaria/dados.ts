@@ -285,3 +285,66 @@ export function extratosRepetidos(lista: Extrato[]): Map<string, Extrato[]> {
   for (const g of grupos.values()) if (g.length > 1) for (const e of g) r.set(chaveExtrato(e), g.filter((x) => x !== e))
   return r
 }
+
+// ---------- saldos (para fechar com o razão) ----------
+
+export interface SaldoConta {
+  conta_bancaria_id: string
+  /** Saldo no fim do dia anterior ao início do período (null = nenhum saldo conhecido nessa conta). */
+  saldo_inicial: number | null
+  base_data: string | null
+  base_origem: 'extrato' | 'manual' | null
+  base_arquivo: string | null
+  /** Último saldo conhecido dentro do período (do extrato ou informado), para conferir. */
+  ext_data: string | null
+  ext_saldo: number | null
+  ext_origem: 'extrato' | 'manual' | null
+}
+
+export async function carregarSaldos(clienteId: string, ini: string, fim: string): Promise<SaldoConta[]> {
+  const { data, error } = await supabase.rpc('cb_saldos_periodo', { p_cliente: clienteId, p_ini: ini, p_fim: fim })
+  if (error) throw new Error(error.message)
+  const num = (v: unknown) => (v === null || v === undefined ? null : Number(v))
+  return ((data as SaldoConta[]) ?? []).map((s) => ({ ...s, saldo_inicial: num(s.saldo_inicial), ext_saldo: num(s.ext_saldo) }))
+}
+
+/** Grava (ou troca) o saldo no fim do dia `data`. */
+export async function salvarSaldo(s: { cliente_id: string; conta_bancaria_id: string; data: string; saldo: number; origem: 'extrato' | 'manual'; arquivo?: string }) {
+  const { error } = await supabase
+    .from('cb_saldos')
+    .upsert({ ...s, saldo: Math.round(s.saldo * 100) / 100, arquivo: s.arquivo ?? '', created_at: new Date().toISOString() }, { onConflict: 'conta_bancaria_id,data,origem' })
+  if (error) throw new Error(error.message)
+}
+
+export async function excluirSaldoManual(contaId: string, data: string) {
+  const { error } = await supabase.from('cb_saldos').delete().eq('conta_bancaria_id', contaId).eq('data', data).eq('origem', 'manual')
+  if (error) throw new Error(error.message)
+}
+
+/** Dia anterior (AAAA-MM-DD). */
+export function diaAnterior(iso: string) {
+  const d = new Date(`${iso}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() - 1)
+  return d.toISOString().slice(0, 10)
+}
+
+/**
+ * Saldo de cada conta no período: inicial (do banco) + entradas − saídas = final; e a conferência com o
+ * último saldo conhecido dentro do período (saldo do extrato naquele dia × saldo calculado pelos movimentos).
+ */
+export function fecharSaldo(s: SaldoConta | undefined, movs: Pick<Movimento, 'data' | 'valor' | 'natureza'>[]) {
+  let ent = 0
+  let sai = 0
+  let ateExt = 0
+  for (const m of movs) {
+    if (m.natureza === 'C') ent += m.valor
+    else sai += m.valor
+    if (s?.ext_data && m.data <= s.ext_data) ateExt += m.natureza === 'C' ? m.valor : -m.valor
+  }
+  const r2 = (v: number) => Math.round(v * 100) / 100
+  const inicial = s?.saldo_inicial ?? null
+  const final = inicial === null ? null : r2(inicial + ent - sai)
+  const calcExt = inicial !== null && s?.ext_data ? r2(inicial + ateExt) : null
+  const diferenca = calcExt !== null && s?.ext_saldo !== null && s?.ext_saldo !== undefined ? r2(s.ext_saldo - calcExt) : null
+  return { inicial, ent: r2(ent), sai: r2(sai), final, calcExt, diferenca }
+}

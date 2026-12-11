@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { lerXlsx } from '../../lib/planilhaSimples'
 import { buscarContas, lerHistoricos, lerPlano, novasContas, novosHistoricos, resolverConta, sugerirContaDoBanco } from './plano'
+import { fecharSaldo } from './dados'
 import { bancoDoExtrato, dataBR, lerLinhasPdf, lerOfx, lerTabela, numeroBR, type LinhaPdf } from './extrato'
 import { alcance, classificar, complementoDaRegra, complementoFinal, lerModoComplemento, montarComplemento, deslocar, linhasExportacao, partidas, periodoDe, regraPara, rotuloPeriodo, sugerirTextoRegra } from './lancamentos'
 import { gerarArquivoLancamentos } from './exportar'
@@ -184,6 +185,44 @@ describe('PDF Nubank', () => {
       ['2026-07-20', 971.81],
       ['2026-07-20', 10],
     ])
+  })
+})
+
+describe('PDF: saldo inicial e final', () => {
+  it('resumo no topo com "Saldo final do período" antes do "Saldo inicial" (Nubank)', () => {
+    const L = (...itens: [number, string][]): LinhaPdf => itens.map(([x, t]) => ({ x, t }))
+    const r = lerLinhasPdf(
+      [
+        L([20, 'Saldo final do período'], [600, 'R$ 1.150,00']),
+        L([20, 'Saldo inicial'], [600, 'R$ 1.000,00']),
+        L([20, '02 JUL 2026'], [80, 'Total de entradas'], [600, '+250,00']),
+        L([80, 'Transferência Recebida CLIENTE'], [600, '250,00'], [700, '1.250,00']),
+        L([20, '03 JUL 2026'], [80, 'Total de saídas'], [600, '- 100,00']),
+        L([80, 'Transferência enviada pelo Pix FORNECEDOR'], [600, '100,00'], [700, '1.150,00']),
+        L([80, 'Saldo do dia'], [600, '1.150,00']),
+      ],
+      2026,
+    )
+    expect(r.saldoInicial).toBe(1000)
+    expect(r.saldoFinal).toBe(1150)
+    expect(r.movimentos.map((m) => [m.natureza, m.valor])).toEqual([
+      ['C', 250],
+      ['D', 100],
+    ])
+  })
+})
+
+describe('saldo do período (fecharSaldo)', () => {
+  it('inicial + entradas − saídas e conferência com o saldo do extrato', () => {
+    const base = { conta_bancaria_id: 'c', saldo_inicial: 1000, base_data: '2026-06-30', base_origem: 'extrato' as const, base_arquivo: 'a.pdf', ext_data: '2026-07-15', ext_saldo: 1150, ext_origem: 'extrato' as const }
+    const movs = [
+      { data: '2026-07-02', valor: 250, natureza: 'C' as const },
+      { data: '2026-07-03', valor: 100, natureza: 'D' as const },
+      { data: '2026-07-20', valor: 50.5, natureza: 'D' as const },
+    ]
+    expect(fecharSaldo(base, movs)).toEqual({ inicial: 1000, ent: 250, sai: 150.5, final: 1099.5, calcExt: 1150, diferenca: 0 })
+    expect(fecharSaldo({ ...base, ext_saldo: 1160 }, movs).diferenca).toBe(10)
+    expect(fecharSaldo(undefined, movs).final).toBeNull()
   })
 })
 
