@@ -1,7 +1,7 @@
 // Arquivo de importação de lançamentos simples (layout do sistema contábil):
 // aba "Lancamentos", colunas Data | Conta | Valor | Debito | Credito | Historico | SCP | Departamento | Documento | CNPJ.
 // Cabeçalhos exatamente assim (sem espaços nem acentos). "Conta" é o complemento do histórico; Debito, Credito e
-// Historico são códigos (reduzido da conta e código do histórico padrão). A coluna CNPJ vai sempre com 0.
+// Historico são códigos (reduzido da conta e código do histórico padrão). As colunas Documento e CNPJ vão sempre vazias (o nº da NF já vai no complemento).
 import { strToU8, zipSync } from 'fflate'
 import { CABECALHO_EXPORTACAO, type LinhaExportacao } from './lancamentos'
 
@@ -61,8 +61,8 @@ export function gerarArquivoLancamentos(linhas: LinhaExportacao[]) {
         [codigo(l.historico), 0],
         [null, 0],
         [null, 0],
-        [l.documento ? codigo(l.documento) : null, 0],
-        [0, 0], // CNPJ: sempre zerado, em qualquer empresa
+        [null, 0], // Documento: sempre vazio
+        [null, 0], // CNPJ: sempre vazio, em qualquer empresa
       ]
       return `<row r="${r}">${vals.map(([v, s], i) => cel(`${letra(i)}${r}`, v, s)).join('')}</row>`
     })

@@ -42,7 +42,7 @@ export function gerarLancamento(modelo: Uint8Array, linhas: LinhaLancamento[], c
   const corpo = xml.slice(ini + '<sheetData>'.length, fim)
   const cabecalho = corpo.match(/<row r="1"[\s\S]*?<\/row>/)?.[0]
   if (!cabecalho) throw new Error('Cabeçalho do modelo não encontrado.')
-  // estilos das células de dados do modelo: A data · B texto · C valor · D/E/F números · G/H/I vazio · J (CNPJ) sempre 0
+  // estilos das células de dados do modelo: A data · B texto · C valor · D/E/F números · G/H/I/J vazios (Documento e CNPJ sempre vazios)
   const linhasXml = linhas
     .map((l, i) => {
       const r = i + 2
@@ -55,7 +55,7 @@ export function gerarLancamento(modelo: Uint8Array, linhas: LinhaLancamento[], c
         numeroOuTexto(`D${r}`, 6, contas.debito) +
         numeroOuTexto(`E${r}`, 6, contas.credito) +
         numeroOuTexto(`F${r}`, 6, contas.historico) +
-        `<c r="G${r}" s="7"/><c r="H${r}" s="7"/><c r="I${r}" s="9"/><c r="J${r}" s="6"><v>0</v></c>` +
+        `<c r="G${r}" s="7"/><c r="H${r}" s="7"/><c r="I${r}" s="9"/><c r="J${r}" s="9"/>` +
         `</row>`
       )
     })
