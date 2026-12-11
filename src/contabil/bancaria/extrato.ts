@@ -11,7 +11,7 @@ import type { ExtratoLido, MovimentoLido } from './tipos'
 // Ordem importa: os mais específicos primeiro (ex.: "Banco Inter" antes de "Caixa")
 const BANCOS: { codigo: string; nome: string; re: RegExp }[] = [
   { codigo: '001', nome: 'Banco do Brasil', re: /banco do brasil|bb\.com\.br|\bbanco 001\b/i },
-  { codigo: '341', nome: 'Itaú', re: /ita[uú]\s?(unibanco|empresas|personnalit[eé])?|itau\.com\.br/i },
+  { codigo: '341', nome: 'Itaú', re: /\bita[uú](?![a-zà-ü])|itau\.com\.br/i },
   { codigo: '237', nome: 'Bradesco', re: /bradesco/i },
   { codigo: '033', nome: 'Santander', re: /santander/i },
   { codigo: '077', nome: 'Banco Inter', re: /banco inter\b|bancointer|inter\.co\b|inter&co/i },
@@ -56,6 +56,36 @@ export function bancoPorCodigo(codigo: string) {
 export function bancoPorTexto(texto: string) {
   const b = BANCOS.find((x) => x.re.test(texto))
   return b ? { codigo: b.codigo, nome: b.nome } : null
+}
+
+// linhas com o banco de quem pagou/recebeu (ex.: "ITAÚ UNIBANCO S.A. (0341) Agência: 1234"), não o do extrato
+const RE_CONTRAPARTE = /\(\d{3,4}\)|\d{1,3}(?:\.\d{3})*,\d{2}|ag[eê]ncia:?\s*\d.*conta|\b(?:pix|ted|doc|transf)/i
+// rodapé/cabeçalho do próprio banco (atendimento, ouvidoria, site)
+const RE_INSTITUCIONAL = /ouvidoria|\bsac\b|atendimento|central de relacionamento|\.com\.br|www\.|\.gov\.br|extrato (?:gerado|emitido)/i
+
+/**
+ * Banco do extrato pelas linhas do arquivo. Os bancos citados nos movimentos (contrapartes de PIX/TED)
+ * não contam: primeiro o rodapé/cabeçalho institucional (ouvidoria, site), depois o banco mais citado
+ * fora dos movimentos (empate: o que aparece antes).
+ */
+export function bancoDoExtrato(linhas: string[]) {
+  const fora = linhas.filter((l) => l && !RE_CONTRAPARTE.test(l))
+  const maisCitado = (ls: string[]) => {
+    let melhor: { b: (typeof BANCOS)[number]; n: number; i: number } | null = null
+    for (const b of BANCOS) {
+      let n = 0
+      let i = -1
+      ls.forEach((l, k) => {
+        if (b.re.test(l)) {
+          n++
+          if (i < 0) i = k
+        }
+      })
+      if (n && (!melhor || n > melhor.n || (n === melhor.n && i < melhor.i))) melhor = { b, n, i }
+    }
+    return melhor ? { codigo: melhor.b.codigo, nome: melhor.b.nome } : null
+  }
+  return maisCitado(linhas.filter((l) => l && RE_INSTITUCIONAL.test(l) && !/\(\d{3,4}\)/.test(l))) ?? maisCitado(fora) ?? bancoPorTexto(linhas.join(' '))
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -234,7 +264,7 @@ export function lerTabela(linhas: string[][]): ExtratoLido {
     .slice(0, 25)
     .map((l) => l.join(' '))
     .join(' ')
-  const banco = bancoPorTexto(topo)
+  const banco = bancoDoExtrato(linhas.slice(0, 25).map((l) => l.join(' ')))
   const { agencia, conta } = agenciaConta(topo)
   const cab = linhas.slice(0, 40).findIndex((l) => {
     const c = l.map((x) => semAcentoMin(x ?? ''))
@@ -378,7 +408,7 @@ const RE_ATE_DATA = /^\s*(?:a|at[eé]|à|-|–)\s*\d{1,2}(?:[/.-]\d{1,2}|\s*(?:d
 export function lerLinhasPdf(linhas: LinhaPdf[], anoPadrao = new Date().getFullYear()): ExtratoLido & { revisar: Set<string> } {
   const textos = linhas.map((l) => l.map((i) => i.t).join(' ').replace(/\s+/g, ' ').trim())
   const tudo = textos.join('\n')
-  const banco = bancoPorTexto(textos.slice(0, 40).join(' ')) ?? bancoPorTexto(tudo)
+  const banco = bancoDoExtrato(textos)
   const { agencia, conta } = agenciaConta(textos.slice(0, 40).join(' '))
   const anoTexto = tudo.match(/\b\d{1,2}\/\d{1,2}\/(20\d{2})\b/)?.[1] ?? tudo.match(/\b(20\d{2})\b/)?.[1]
   let ano = anoTexto ? Number(anoTexto) : anoPadrao

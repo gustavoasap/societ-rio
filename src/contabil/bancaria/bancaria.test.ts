@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { lerXlsx } from '../../lib/planilhaSimples'
 import { buscarContas, lerHistoricos, lerPlano, novasContas, novosHistoricos, resolverConta, sugerirContaDoBanco } from './plano'
-import { dataBR, lerLinhasPdf, lerOfx, lerTabela, numeroBR, type LinhaPdf } from './extrato'
+import { bancoDoExtrato, dataBR, lerLinhasPdf, lerOfx, lerTabela, numeroBR, type LinhaPdf } from './extrato'
 import { alcance, classificar, complementoDaRegra, complementoFinal, lerModoComplemento, montarComplemento, deslocar, linhasExportacao, partidas, periodoDe, regraPara, rotuloPeriodo, sugerirTextoRegra } from './lancamentos'
 import { gerarArquivoLancamentos } from './exportar'
 import type { ContaBancaria, Movimento, Regra } from './tipos'
@@ -177,12 +177,39 @@ describe('PDF Nubank', () => {
       ],
       2026,
     )
+    expect(r.banco?.codigo).toBe('260')
     expect(r.movimentos.map((m) => [m.data, m.valor])).toEqual([
       ['2026-07-01', 0.04],
       ['2026-07-20', 717.91],
       ['2026-07-20', 971.81],
       ['2026-07-20', 10],
     ])
+  })
+})
+
+describe('banco do extrato', () => {
+  it('Nubank com PIX do Itaú nos movimentos continua Nubank (pelo rodapé)', () => {
+    const L = (...itens: [number, string][]): LinhaPdf => itens.map(([x, t]) => ({ x, t }))
+    const r = lerLinhasPdf(
+      [
+        L([360, '23.998.007 DEBORA PAZIN LEAO']),
+        L([360, 'CNPJ 23.998.007/0001-40 Agência 0001 Conta 766451239-5']),
+        L([20, '01 DE JULHO DE 2026 a 31 DE JULHO DE 2026'], [500, 'VALORES EM R$']),
+        L([20, '02 JUL 2026'], [80, 'Total de entradas'], [600, '+500,00']),
+        L([80, 'Transferência Recebida'], [250, 'JOAO DA SILVA - ITAÚ UNIBANCO S.A.'], [600, '300,00']),
+        L([250, 'ITAÚ UNIBANCO S.A. (0341) Agência: 1234 Conta: 5678-9']),
+        L([80, 'Transferência Recebida'], [250, 'MARIA - Itaú'], [600, '200,00']),
+        L([80, 'Tem alguma dúvida? Mande uma mensagem para nosso time de atendimento pelo chat do app']),
+        L([80, 'disponíveis em nubank.com.br/contatos#ouvidoria . Atendimento das 8h às 18h em dias úteis.']),
+      ],
+      2026,
+    )
+    expect(r.banco?.codigo).toBe('260')
+    expect(r.movimentos).toHaveLength(2)
+  })
+  it('Itaú com "Itaúna" no endereço do cliente não vira outro banco, e "Itaúna" sozinha não é Itaú', () => {
+    expect(bancoDoExtrato(['Itaú Unibanco - Extrato de conta corrente', 'Rua X, Itaúna MG'])?.codigo).toBe('341')
+    expect(bancoDoExtrato(['Cliente: Padaria de Itaúna', 'Banco Inter - Extrato'])?.codigo).toBe('077')
   })
 })
 
