@@ -155,6 +155,37 @@ describe('leitura do extrato', () => {
   })
 })
 
+describe('PDF Nubank', () => {
+  it('o período no topo da página não muda o dia: os movimentos seguem no dia do agrupador anterior', () => {
+    const L = (...itens: [number, string][]): LinhaPdf => itens.map(([x, t]) => ({ x, t }))
+    const r = lerLinhasPdf(
+      [
+        L([360, 'Nu Pagamentos S.A.']),
+        L([20, '01 DE JULHO DE 2026 a 31 DE JULHO DE 2026'], [500, 'VALORES EM R$']),
+        L([20, '01 JUL 2026'], [80, 'Total de entradas'], [600, '+0,04']),
+        L([80, 'Rendimento líquido'], [600, '0,04']),
+        L([80, 'Saldo do dia'], [600, '100,04']),
+        L([20, '20 JUL 2026'], [80, 'Total de entradas'], [600, '+1.689,72']),
+        L([80, 'Extrato gerado dia 03 de agosto de 2026 às 16:45'], [600, '5 de 9']),
+        L([360, '23.998.007 DEBORA PAZIN LEAO']),
+        L([20, '01 DE JULHO DE 2026 a 31 DE JULHO DE 2026'], [500, 'VALORES EM R$']),
+        L([80, 'Transferência Recebida'], [250, 'AMAZON SERVICOS DE VAREJO DO BRASIL LTDA -'], [600, '717,91']),
+        L([250, '15.436.940/0001-03 - Bank of America Merrill']),
+        L([80, 'Transferência Recebida'], [250, 'AMAZON SERVICOS DE VAREJO DO BRASIL LTDA -'], [600, '971,81']),
+        L([20, '21/07/2026 a 31/07/2026']),
+        L([80, 'Transferência Recebida'], [250, 'CLIENTE X'], [600, '-10,00']),
+      ],
+      2026,
+    )
+    expect(r.movimentos.map((m) => [m.data, m.valor])).toEqual([
+      ['2026-07-01', 0.04],
+      ['2026-07-20', 717.91],
+      ['2026-07-20', 971.81],
+      ['2026-07-20', 10],
+    ])
+  })
+})
+
 describe('PDF com valores alinhados à direita (layout Bradesco)', () => {
   it('cada valor vai para a coluna de centro mais próximo; documento pela coluna Dcto.', () => {
     const L = (...itens: [number, string][]): LinhaPdf => itens.map(([x, t]) => ({ x, t }))
