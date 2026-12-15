@@ -116,6 +116,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
   const [fStatus, setFStatus] = useState('')
   const [fParceiro, setFParceiro] = useState('')
   const [fRegime, setFRegime] = useState('')
+  const [fInscricao, setFInscricao] = useState('')
   const [fPendencia, setFPendencia] = useState('')
   const [fHonorario, setFHonorario] = useState('')
   const [fDocumento, setFDocumento] = useState('')
@@ -184,6 +185,10 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
       if (fStatus && c.status !== fStatus) return false
       if (fParceiro && (fParceiro === 'nenhum' ? c.parceiro_id : c.parceiro_id !== fParceiro)) return false
       if (fRegime && (fRegime === 'nao_informado' ? c.regime_tributario : c.regime_tributario !== fRegime)) return false
+      // "Estadual" e "Municipal" incluem quem tem as duas inscrições
+      if (fInscricao === 'nao_informada' && c.tipo_inscricao) return false
+      if (fInscricao === 'ambas' && c.tipo_inscricao !== 'ambas') return false
+      if ((fInscricao === 'estadual' || fInscricao === 'municipal') && c.tipo_inscricao !== fInscricao && c.tipo_inscricao !== 'ambas') return false
       if (fHonorario === 'sem' && (vigentes.has(c.id) || c.sem_honorario)) return false
       if (fHonorario === 'confirmado' && !c.sem_honorario) return false
       if (fHonorario === 'com' && !vigentes.has(c.id)) return false
@@ -217,7 +222,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
       const r = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'pt-BR')
       return ordem.asc ? r : -r
     })
-  }, [aba, ativos, inativos, busca, fStatus, fParceiro, fRegime, fPendencia, fHonorario, fDocumento, docs, certs, ordem, vigentes])
+  }, [aba, ativos, inativos, busca, fStatus, fParceiro, fRegime, fInscricao, fPendencia, fHonorario, fDocumento, docs, certs, ordem, vigentes])
 
   const ativosSemHonorario = useMemo(() => ativos.filter((c) => !vigentes.has(c.id) && !c.sem_honorario), [ativos, vigentes])
   const ativosSemContrato = useMemo(() => ativos.filter((c) => !docs.get(c.id)?.contrato), [ativos, docs])
@@ -318,6 +323,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
     setFPendencia(filtros.pendencia ?? '')
     setFParceiro(filtros.parceiro ?? '')
     setFRegime('')
+    setFInscricao('')
     setBusca('')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -685,6 +691,18 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                 opcoes={[...REGIMES, { value: 'nao_informado', label: 'Regime não informado' }]}
                 vazio="Todos os regimes"
                 className="input w-auto"
+              />
+              <Select
+                value={fInscricao}
+                onChange={setFInscricao}
+                opcoes={[
+                  { value: 'estadual', label: 'Inscrição estadual' },
+                  { value: 'municipal', label: 'Inscrição municipal' },
+                  { value: 'ambas', label: 'Estadual e municipal' },
+                  { value: 'nao_informada', label: 'Inscrição não informada' },
+                ]}
+                vazio="Todas as inscrições"
+                className={`input w-auto ${fInscricao === 'nao_informada' ? 'border-amber-300 bg-amber-50 text-amber-800' : ''}`}
               />
               {!espelho && aba === 'ativos' && (
                 <Select
