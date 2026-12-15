@@ -207,3 +207,7 @@ export function camposFaltando(s: SocioCadastro) {
 
 /** MEI não tem sócios (é o próprio empresário): não entra nos filtros/avisos de sócios faltando. */
 export const dispensaSocios = (c: { regime_tributario?: string | null }) => c.regime_tributario === 'mei'
+
+/** Não precisa de Contrato Social: MEI ou marcado como "desconsiderar contrato" na Base de Clientes. */
+export const dispensaContrato = (c: { regime_tributario?: string | null; contrato_desconsiderado?: boolean | null }) =>
+  dispensaSocios(c) || !!c.contrato_desconsiderado

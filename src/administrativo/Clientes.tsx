@@ -37,7 +37,7 @@ import { ClienteForm } from './ClienteForm'
 import { AtualizarTodas } from './AtualizarTodas'
 import { CadastroLote } from './CadastroLote'
 import { ConsultaIe } from './ConsultaIe'
-import { camposFaltando, dispensaSocios, socioSoNomeCpf } from './socios'
+import { camposFaltando, dispensaContrato, dispensaSocios, socioSoNomeCpf } from './socios'
 import { ImportarDocumentos } from './ImportarDocumentos'
 import { ConfigDrive } from './CriarPastaDrive'
 import { obterUrlDrive, procurarDocumentosDrive } from './drive'
@@ -126,7 +126,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
   const [fSegmento, setFSegmento] = useState('')
   const [sel, setSel] = useState<Set<string>>(new Set())
   // Campo alterado em lote ('' = seleção desligada)
-  const [campoLote, setCampoLote] = useState<'' | 'parceiro' | 'regime' | 'segmento' | 'inscricao'>('')
+  const [campoLote, setCampoLote] = useState<'' | 'parceiro' | 'regime' | 'segmento' | 'inscricao' | 'contrato'>('')
   const [valorLote, setValorLote] = useState('')
   const [aplicandoLote, setAplicandoLote] = useState(false)
   const [fPendencia, setFPendencia] = useState('')
@@ -222,7 +222,8 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
       if (fHonorario === 'sem' && (vigentes.has(c.id) || c.sem_honorario)) return false
       if (fHonorario === 'confirmado' && !c.sem_honorario) return false
       if (fHonorario === 'com' && !vigentes.has(c.id)) return false
-      if (fDocumento === 'sem_contrato' && docs.get(c.id)?.contrato) return false
+      if (fDocumento === 'sem_contrato' && (docs.get(c.id)?.contrato || dispensaContrato(c))) return false
+      if (fDocumento === 'contrato_desconsiderado' && !dispensaContrato(c)) return false
       if (fDocumento === 'com_contrato' && !docs.get(c.id)?.contrato) return false
       if (fDocumento === 'sem_cartao' && docs.get(c.id)?.cartao) return false
       if (fDocumento.startsWith('sem_socios') || fDocumento.startsWith('socios_')) if (dispensaSocios(c)) return false
@@ -282,7 +283,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
   const selecionaveis = modoLote ? lista.filter(podeLote) : []
 
   const ativosSemHonorario = useMemo(() => ativos.filter((c) => !vigentes.has(c.id) && !c.sem_honorario), [ativos, vigentes])
-  const ativosSemContrato = useMemo(() => ativos.filter((c) => !docs.get(c.id)?.contrato), [ativos, docs])
+  const ativosSemContrato = useMemo(() => ativos.filter((c) => !docs.get(c.id)?.contrato && !dispensaContrato(c)), [ativos, docs])
   const resumoCert = useMemo(() => {
     const r = { sem: 0, vencendo: 0, vencido: 0 }
     for (const c of ativos) {
@@ -392,6 +393,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
     { value: 'regime', label: 'Regime tributário' },
     { value: 'segmento', label: 'Segmento' },
     { value: 'inscricao', label: 'Tipo de inscrição' },
+    { value: 'contrato', label: 'Contrato Social' },
   ]
   const opcoesLote =
     campoLote === 'parceiro'
@@ -400,7 +402,12 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
         ? REGIMES
         : campoLote === 'segmento'
           ? SEGMENTOS
-          : INSCRICOES
+          : campoLote === 'contrato'
+            ? [
+                { value: 'desconsiderar', label: 'Desconsiderar o Contrato Social' },
+                { value: 'considerar', label: 'Voltar a exigir o Contrato Social' },
+              ]
+            : INSCRICOES
 
   /** Liga a seleção em lote para um campo (ao filtrar "não informado", já abre no campo certo). */
   function abrirLote(campo: typeof campoLote) {
@@ -423,7 +430,9 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
           ? { regime_tributario: valorLote }
           : campoLote === 'segmento'
             ? { segmento: valorLote }
-            : { tipo_inscricao: valorLote }
+            : campoLote === 'contrato'
+              ? { contrato_desconsiderado: valorLote === 'desconsiderar' }
+              : { tipo_inscricao: valorLote }
     setAplicandoLote(true)
     let q = supabase.from('adm_clientes').update(dados).in('id', ids)
     if (campoLote === 'inscricao') q = q.is('tipo_inscricao', null)
@@ -482,7 +491,11 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
       { titulo: 'Segmento', largura: 12, valor: (c) => labelDe(SEGMENTOS, c.segmento) },
       { titulo: 'Tipo de inscrição', largura: 14, valor: (c) => labelDe(INSCRICOES, c.tipo_inscricao) },
       { titulo: 'Número da inscrição', largura: 18, valor: (c) => c.inscricao },
-      { titulo: 'Contrato Social', largura: 14, valor: (c) => (docs.get(c.id)?.contrato ? 'Sim' : 'Não') },
+      {
+        titulo: 'Contrato Social',
+        largura: 14,
+        valor: (c) => (docs.get(c.id)?.contrato ? 'Sim' : dispensaSocios(c) ? 'MEI (não se aplica)' : c.contrato_desconsiderado ? 'Desconsiderado' : 'Não'),
+      },
       { titulo: 'Cartão CNPJ', largura: 12, valor: (c) => (docs.get(c.id)?.cartao ? 'Sim' : 'Não') },
       { titulo: 'Sócios preenchidos', largura: 12, valor: (c) => ((c.socios ?? []).length ? 'Sim' : dispensaSocios(c) ? 'MEI (não se aplica)' : 'Não') },
       { titulo: 'Sócios (CPF)', largura: 50, valor: (c) => (c.socios ?? []).map((x) => (x.cpf ? `${x.nome} (${x.cpf})` : x.nome)).join('; ') },
@@ -684,6 +697,17 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                   </button>
                   {!espelho && (
                     <>
+                      <button
+                        className="btn-secondary btn-sm"
+                        title="Marque as empresas que não precisam de Contrato Social (MEI já fica de fora)"
+                        onClick={() => {
+                          setFDocumento('sem_contrato')
+                          abrirLote('contrato')
+                          setValorLote('desconsiderar')
+                        }}
+                      >
+                        Desconsiderar contrato
+                      </button>
                       <button className="btn-secondary btn-sm" onClick={procurarNoDrive} disabled={!!procurandoDocs && procurandoDocs.startsWith('Procurando')}>
                         <FolderSearch className="h-3.5 w-3.5" />
                         Procurar no Drive
@@ -911,6 +935,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                 opcoes={[
                   { value: 'sem_contrato', label: 'Sem Contrato Social' },
                   { value: 'com_contrato', label: 'Com Contrato Social' },
+                  { value: 'contrato_desconsiderado', label: 'Contrato desconsiderado / MEI' },
                   { value: 'sem_cartao', label: 'Sem Cartão CNPJ' },
                   { value: 'sem_socios', label: 'Sem sócios preenchidos' },
                   { value: 'socios_so_nome_cpf', label: 'Sócios só com nome e CPF' },
@@ -1005,7 +1030,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                     ? selecionaveis.length
                       ? `${selecionaveis.length} empresa(s) desta lista têm o número da inscrição mas estão sem o tipo: só essas podem ser marcadas.`
                       : 'Nenhuma empresa desta lista tem o número da inscrição sem o tipo: preencha o número pelo lápis (ou use "Consultar IE") para poder definir o tipo.'
-                    : `Marque as empresas na lista (o quadradinho do cabeçalho marca as ${selecionaveis.length} da lista filtrada) e escolha o novo valor.${campoLote === 'parceiro' ? ' "Nenhum" registra que ninguém indicou a empresa; sem parceiro informado continua aparecendo como "—".' : ''}`}
+                    : `Marque as empresas na lista (o quadradinho do cabeçalho marca as ${selecionaveis.length} da lista filtrada) e escolha o novo valor.${campoLote === 'parceiro' ? ' "Nenhum" registra que ninguém indicou a empresa; sem parceiro informado continua aparecendo como "—".' : ''}${campoLote === 'contrato' ? ' Desconsiderado, a empresa sai dos avisos e do filtro "Sem Contrato Social" (MEI já fica de fora). Para desfazer, filtre "Contrato desconsiderado / MEI".' : ''}`}
                 </p>
               </div>
             )}
@@ -1087,6 +1112,20 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                               {modoLote && campoLote === 'regime' && (
                                 <div className="mt-0.5 text-xs text-slate-600">
                                   Regime: {c.regime_tributario ? labelDe(REGIMES, c.regime_tributario) : <b className="text-amber-700">não informado</b>}
+                                </div>
+                              )}
+                              {modoLote && campoLote === 'contrato' && (
+                                <div className="mt-0.5 text-xs text-slate-600">
+                                  Contrato Social:{' '}
+                                  {docs.get(c.id)?.contrato ? (
+                                    'enviado'
+                                  ) : dispensaSocios(c) ? (
+                                    'MEI (não se aplica)'
+                                  ) : c.contrato_desconsiderado ? (
+                                    <b className="text-slate-500">desconsiderado</b>
+                                  ) : (
+                                    <b className="text-amber-700">não enviado</b>
+                                  )}
                                 </div>
                               )}
                               {modoLote && campoLote === 'segmento' && (

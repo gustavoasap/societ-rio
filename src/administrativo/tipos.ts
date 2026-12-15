@@ -46,6 +46,8 @@ export interface Cliente {
   parceiro_id: string | null
   /** Confirmado que nenhum parceiro indicou (parceiro_id nulo sem isto = parceiro não informado) */
   sem_parceiro?: boolean
+  /** Contrato Social desconsiderado (não cobra nos avisos de "sem Contrato Social") */
+  contrato_desconsiderado?: boolean
   /** Atendimento suspenso (ex.: falta de pagamento), com o contrato ainda ativo. Nulo = não suspenso */
   suspenso_em?: string | null
   suspenso_motivo?: string | null
