@@ -250,11 +250,18 @@ export function ClienteExpandido({
               <span>
                 <b>Cliente suspenso</b> desde {formatarData(c.suspenso_em)}
                 {c.suspenso_motivo ? ` · ${c.suspenso_motivo}` : ''}
+                <span className="block text-xs text-orange-700">
+                  Não gera honorário enquanto suspenso. Ao reativar, os meses desde a suspensão voltam a ser cobrados.
+                </span>
               </span>
               <span className="flex-1" />
               <button
                 className="btn-secondary btn-sm bg-white"
-                onClick={() => confirm(`Reativar ${c.razao_social}? Ele volta para Clientes ativos.`) && onSuspender(null, null)}
+                onClick={() =>
+                  confirm(
+                    `Reativar ${c.razao_social}?\n\nEle volta para Clientes ativos e os honorários desde ${formatarData(c.suspenso_em!)} voltam a ser cobrados.`,
+                  ) && onSuspender(null, null)
+                }
               >
                 <PlayCircle className="h-3.5 w-3.5" />
                 Reativar cliente

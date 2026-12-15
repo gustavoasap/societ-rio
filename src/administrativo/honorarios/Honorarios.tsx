@@ -52,6 +52,7 @@ import {
   type CondicaoCliente,
   type PlanoParceiro,
   type Situacao,
+  suspensoNoMes,
 } from './calculo'
 import { DetalharCondicoes, type ItemParceiro } from './Condicoes'
 import { AjustarValor, AlterarVencimento, ConfigHonorarios, MarcarRecebido } from './Modais'
@@ -158,16 +159,21 @@ export function Honorarios({ session }: { session: Session }) {
     [clientes, condicoes, planos, periodos],
   )
 
-  // Todas as linhas do início do controle até o mês atual (ou o mês escolhido, se for depois)
-  const todas = useMemo(() => {
+  // Todas as linhas do início do controle até o mês atual (ou o mês escolhido, se for depois).
+  // Suspenso: a partir do mês da suspensão não cobra (vai para "pausadas"), salvo mês já recebido;
+  // ao reativar, a suspensão some e esses meses voltam a ser cobrados.
+  const { todas, pausadas } = useMemo(() => {
     const r: Linha[] = []
+    const p: Linha[] = []
     for (const m of mesesEntre(inicio, ultimo))
       for (const c of clientes) {
         const par = parceiroDoMes(periodosPorCliente.get(c.id) ?? [], m, nomesParceiros)
         const l = linhaDoMes(c, honsPorCliente.get(c.id) ?? [], mensais.get(chaveMensal(c.id, m)) ?? null, m, cfg, hoje, par, condPorCliente.get(c.id))
-        if (l) r.push(l)
+        if (!l) continue
+        if (suspensoNoMes(c, m) && !l.mensal?.recebido_em) p.push(l)
+        else r.push(l)
       }
-    return r
+    return { todas: r, pausadas: p }
   }, [inicio, ultimo, clientes, honsPorCliente, mensais, cfg, hoje, periodosPorCliente, nomesParceiros, condPorCliente])
 
   /** Mensalidades que o parceiro deve pagar nos meses pedidos (também meses futuros), para o relatório do boleto. */
@@ -226,10 +232,27 @@ export function Honorarios({ session }: { session: Session }) {
   }, [todas, hoje, desdeInad])
 
   // Clientes suspensos continuam no controle, mas em aba própria (fora dos totais de "Honorários do mês")
-  const daAba = useMemo(() => todas.filter((l) => !!l.cliente.suspenso_em === (aba === 'suspensos')), [todas, aba])
-  const doMes = useMemo(() => daAba.filter((l) => l.competencia === mes), [daAba, mes])
-  const resumo = useMemo(() => resumoDoMes(daAba, mes, hoje), [daAba, mes, hoje])
-  const nSuspensos = useMemo(() => clientes.filter((c) => c.suspenso_em).length, [clientes])
+  const doMes = useMemo(() => todas.filter((l) => l.competencia === mes), [todas, mes])
+  const resumo = useMemo(() => resumoDoMes(todas, mes, hoje), [todas, mes, hoje])
+  // Aba Suspensos: o que volta a ser cobrado se reativar (meses desde a suspensão) e o que já devia antes
+  const suspensos = useMemo(
+    () =>
+      clientes
+        .filter((c) => c.suspenso_em)
+        .map((c) => {
+          const meses = pausadas.filter((l) => l.cliente.id === c.id)
+          return {
+            c,
+            meses,
+            aCobrar: meses.reduce((s, l) => s + l.aberto, 0),
+            antes: todas.filter((l) => l.cliente.id === c.id && l.aberto > 0 && l.vencimento < hoje).reduce((s, l) => s + l.aberto, 0),
+            vigente: honorarioDoMes(honsPorCliente.get(c.id) ?? [], mesHoje()),
+          }
+        })
+        .sort((a, b) => a.c.codigo - b.c.codigo),
+    [clientes, pausadas, todas, hoje, honsPorCliente],
+  )
+  const nSuspensos = suspensos.length
   const semHonorario = useMemo(() => clientes.filter((c) => !(honsPorCliente.get(c.id) ?? []).length && !c.sem_honorario), [clientes, honsPorCliente])
   const confirmadosSem = useMemo(() => clientes.filter((c) => !(honsPorCliente.get(c.id) ?? []).length && c.sem_honorario), [clientes, honsPorCliente])
 
@@ -519,14 +542,66 @@ export function Honorarios({ session }: { session: Session }) {
 
         {carregando ? (
           <p className="p-10 text-center text-sm text-slate-400">Carregando...</p>
-        ) : aba === 'mes' || aba === 'suspensos' ? (
+        ) : aba === 'suspensos' ? (
           <>
-            {aba === 'suspensos' && (
-              <p className="rounded-2xl bg-orange-50 px-4 py-3 text-sm text-orange-800 ring-1 ring-orange-200">
-                Clientes <b>suspensos</b> na Base de Clientes. Os honorários continuam sendo controlados aqui, separados dos totais de “Honorários do mês”.
-                {!nSuspensos && ' Nenhum cliente suspenso no momento.'}
+            <p className="rounded-2xl bg-orange-50 px-4 py-3 text-sm text-orange-800 ring-1 ring-orange-200">
+              Cliente <b>suspenso</b> não gera honorário a partir do mês da suspensão. Se for <b>reativado</b> na Base de Clientes, os meses suspensos voltam a
+              ser cobrados (ex.: suspenso em julho e reativado em setembro → julho, agosto e setembro entram no controle). Meses anteriores à suspensão
+              continuam cobrados normalmente.
+            </p>
+            {!nSuspensos ? (
+              <p className="rounded-2xl bg-white p-10 text-center text-sm text-slate-400 shadow-sm ring-1 ring-slate-200/70">
+                Nenhum cliente suspenso no momento.
               </p>
+            ) : (
+              <div className="overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70">
+                <table className="w-full text-sm">
+                  <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-500 uppercase">
+                    <tr>
+                      <th className="py-3 pr-2 pl-5">Cliente</th>
+                      <th className="px-2 py-3">Suspenso desde</th>
+                      <th className="px-2 py-3">Motivo</th>
+                      <th className="px-2 py-3 text-right">Honorário</th>
+                      <th className="px-2 py-3">Meses suspensos</th>
+                      <th className="px-2 py-3 text-right">Volta a cobrar se reativar</th>
+                      <th className="py-3 pr-5 pl-2 text-right">Em atraso antes da suspensão</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {suspensos.map(({ c, meses, aCobrar, antes, vigente }) => (
+                      <tr key={c.id}>
+                        <td className="py-2.5 pr-2 pl-5">
+                          <span className="font-mono text-xs text-slate-400">{String(c.codigo).padStart(3, '0')}</span>{' '}
+                          <span className="font-semibold text-slate-800">{c.razao_social}</span>
+                        </td>
+                        <td className="px-2 py-2.5 whitespace-nowrap text-orange-700 tabular-nums">{formatarData(c.suspenso_em!)}</td>
+                        <td className="px-2 py-2.5 text-slate-600">{c.suspenso_motivo || '—'}</td>
+                        <td className="px-2 py-2.5 text-right tabular-nums">{vigente ? valorTexto(Number(vigente.valor)) : '—'}</td>
+                        <td className="px-2 py-2.5 text-xs text-slate-600">
+                          {meses.length ? `${meses.length} (${meses.map((l) => mesCurto(l.competencia)).join(', ')})` : '—'}
+                        </td>
+                        <td className="px-2 py-2.5 text-right font-semibold text-slate-800 tabular-nums">{aCobrar ? valorTexto(aCobrar) : '—'}</td>
+                        <td className={`py-2.5 pr-5 pl-2 text-right tabular-nums ${antes ? 'font-semibold text-rose-600' : 'text-slate-400'}`}>
+                          {antes ? valorTexto(antes) : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="bg-slate-50 text-sm font-bold">
+                    <tr>
+                      <td className="py-2.5 pr-2 pl-5" colSpan={5}>
+                        {nSuspensos} cliente(s) suspenso(s)
+                      </td>
+                      <td className="px-2 py-2.5 text-right tabular-nums">{valorTexto(suspensos.reduce((s, x) => s + x.aCobrar, 0))}</td>
+                      <td className="py-2.5 pr-5 pl-2 text-right text-rose-600 tabular-nums">{valorTexto(suspensos.reduce((s, x) => s + x.antes, 0))}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
             )}
+          </>
+        ) : aba === 'mes' ? (
+          <>
             <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200/70">
               <div className="flex items-center gap-1">
                 <button
@@ -579,7 +654,7 @@ export function Honorarios({ session }: { session: Session }) {
               ))}
             </div>
 
-            {aba === 'mes' && porParceiro.length > 0 && (
+            {porParceiro.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {porParceiro.map((g) => (
                   <button
@@ -600,7 +675,7 @@ export function Honorarios({ session }: { session: Session }) {
               </div>
             )}
 
-            {aba === 'mes' && semHonorario.length > 0 && (
+            {semHonorario.length > 0 && (
               <div className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-800 ring-1 ring-rose-200">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span>
@@ -638,7 +713,7 @@ export function Honorarios({ session }: { session: Session }) {
               </div>
             )}
 
-            {aba === 'mes' && confirmadosSem.length > 0 && (
+            {confirmadosSem.length > 0 && (
               <details className="rounded-2xl bg-white px-4 py-3 text-sm text-slate-600 ring-1 ring-slate-200/70">
                 <summary className="cursor-pointer font-semibold">{confirmadosSem.length} cliente(s) com “sem honorário” confirmado</summary>
                 <ul className="mt-2 grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">

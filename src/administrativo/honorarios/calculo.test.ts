@@ -14,6 +14,7 @@ import {
   type ClienteHon,
   type ConfigHon,
   type HonorarioBase,
+  suspensoNoMes,
 } from './calculo'
 import { lerCsv, lerOfx, nomeNaDescricao, sugerir } from './extrato'
 
@@ -291,7 +292,10 @@ describe('condições de início (regra do dia 20, plano do parceiro e caução)
   it('montarCondicoes junta o período cadastrado à mão (prioridade) com o do plano', () => {
     const manual = { id: 'm1', cliente_id: 'c1', parceiro_id: 'way', inicio: '2026-10-01', meses: 2, observacao: null }
     const { porCliente, periodos } = montarCondicoes(
-      [{ id: 'c1', data_abertura: '2026-12-23' }, { id: 'c2', data_abertura: null }],
+      [
+        { id: 'c1', data_abertura: '2026-12-23' },
+        { id: 'c2', data_abertura: null },
+      ],
       [
         { cliente_id: 'c1', plano_id: 'p3', observacao: null },
         { cliente_id: 'c2', plano_id: null, observacao: null },
@@ -302,5 +306,15 @@ describe('condições de início (regra do dia 20, plano do parceiro e caução)
     expect(periodos.get('c1')!.map((p) => p.id)).toEqual(['m1', 'cond:c1'])
     // sem data de abertura não dá para aplicar a regra
     expect(porCliente.has('c2')).toBe(false)
+  })
+})
+
+describe('cliente suspenso', () => {
+  it('não cobra a partir do mês da suspensão; reativado (sem data) volta a cobrar tudo', () => {
+    const c = { suspenso_em: '2026-07-15' }
+    expect(suspensoNoMes(c, '2026-06')).toBe(false)
+    expect(suspensoNoMes(c, '2026-07')).toBe(true)
+    expect(suspensoNoMes(c, '2026-09')).toBe(true)
+    expect(suspensoNoMes({ suspenso_em: null }, '2026-07')).toBe(false)
   })
 })

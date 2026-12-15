@@ -82,6 +82,9 @@ export interface Linha {
 }
 
 export const mesDe = (iso: string) => iso.slice(0, 7)
+
+/** Cliente suspenso não gera honorário a partir do mês da suspensão; ao reativar, esses meses voltam a ser cobrados. */
+export const suspensoNoMes = (c: Pick<ClienteHon, 'suspenso_em'>, mes: string) => !!c.suspenso_em && mes >= mesDe(c.suspenso_em)
 export const competenciaDe = (mes: string) => `${mes}-01`
 export const chaveMensal = (clienteId: string, mes: string) => `${clienteId}|${mes}`
 
