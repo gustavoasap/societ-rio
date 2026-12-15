@@ -10,6 +10,7 @@ import {
   Handshake,
   House,
   LineChart,
+  ListChecks,
   LogOut,
   Pencil,
   Search,
@@ -37,6 +38,7 @@ import {
   mesDe,
   mesHoje,
   mesesEntre,
+  montarCondicoes,
   resumoDoMes,
   somarMes,
   type ClienteHon,
@@ -46,8 +48,11 @@ import {
   type Mensal,
   type InadImportada,
   type PeriodoParceiro,
+  type CondicaoCliente,
+  type PlanoParceiro,
   type Situacao,
 } from './calculo'
+import { DetalharCondicoes, type ItemParceiro } from './Condicoes'
 import { AjustarValor, AlterarVencimento, ConfigHonorarios, MarcarRecebido } from './Modais'
 import { mesCurto, nomeMes, salvarMensal, valorTexto } from './util'
 import { ImportarExtrato } from './ImportarExtrato'
@@ -77,6 +82,9 @@ export function Honorarios({ session }: { session: Session }) {
   const [hons, setHons] = useState<HonorarioBase[]>([])
   const [mensais, setMensais] = useState<Map<string, Mensal>>(new Map())
   const [periodos, setPeriodos] = useState<PeriodoParceiro[]>([])
+  const [planos, setPlanos] = useState<PlanoParceiro[]>([])
+  const [condicoes, setCondicoes] = useState<CondicaoCliente[]>([])
+  const [detalhando, setDetalhando] = useState(false)
   const [importadas, setImportadas] = useState<InadImportada[]>([])
   const [importandoInad, setImportandoInad] = useState(false)
   const [parceiros, setParceiros] = useState<{ id: string; nome: string }[]>([])
@@ -96,13 +104,13 @@ export function Honorarios({ session }: { session: Session }) {
   const [vencendo, setVencendo] = useState<Linha | null>(null)
 
   const carregar = useCallback(async () => {
-    const [c, cl, h, m, pp, pa, ii] = await comRetentativa(() =>
+    const [c, cl, h, m, pp, pa, ii, pl, co] = await comRetentativa(() =>
       Promise.all([
         supabase.from('adm_hon_config').select('inicio, dia_vencimento, vence_mes_seguinte, tarifa_boleto, inadimplencia_desde').eq('id', 1).maybeSingle(),
         supabase
           .from('adm_clientes')
           .select(
-            'id, codigo, razao_social, nome_fantasia, cnpj, responsavel, status, data_abertura, data_inicio_servicos, carencia_meses, sem_honorario, sem_honorario_motivo',
+            'id, codigo, razao_social, nome_fantasia, cnpj, responsavel, status, data_abertura, parceiro_id, data_inicio_servicos, carencia_meses, sem_honorario, sem_honorario_motivo',
           )
           .neq('status', 'encerrado')
           .order('codigo'),
@@ -111,9 +119,11 @@ export function Honorarios({ session }: { session: Session }) {
         supabase.from('adm_hon_parceiro').select('id, cliente_id, parceiro_id, inicio, meses, observacao'),
         supabase.from('soc_parceiros').select('id, nome').order('nome'),
         supabase.from('adm_hon_inad_importada').select('id, cliente_id, vencimento, competencia, valor, descricao').is('recebido_em', null).range(0, 9999),
+        supabase.from('adm_hon_plano').select('id, parceiro_id, nome, meses, ativo').order('meses'),
+        supabase.from('adm_hon_condicao').select('cliente_id, plano_id, observacao').range(0, 9999),
       ]),
     )
-    const falha = c.error ?? cl.error ?? h.error ?? m.error ?? pp.error ?? pa.error ?? ii.error
+    const falha = c.error ?? cl.error ?? h.error ?? m.error ?? pp.error ?? pa.error ?? ii.error ?? pl.error ?? co.error
     if (falha) setErro(falha.message)
     if (c.data) setCfg(c.data as ConfigHon)
     setClientes((cl.data as ClienteHon[]) ?? [])
@@ -122,6 +132,8 @@ export function Honorarios({ session }: { session: Session }) {
     setPeriodos((pp.data as PeriodoParceiro[]) ?? [])
     setParceiros((pa.data as { id: string; nome: string }[]) ?? [])
     setImportadas((ii.data as InadImportada[]) ?? [])
+    setPlanos((pl.data as PlanoParceiro[]) ?? [])
+    setCondicoes((co.data as CondicaoCliente[]) ?? [])
   }, [])
 
   useEffect(() => {
@@ -139,11 +151,11 @@ export function Honorarios({ session }: { session: Session }) {
   }, [hons])
 
   const nomesParceiros = useMemo(() => new Map(parceiros.map((p) => [p.id, p.nome])), [parceiros])
-  const periodosPorCliente = useMemo(() => {
-    const m = new Map<string, PeriodoParceiro[]>()
-    for (const p of periodos) m.set(p.cliente_id, [...(m.get(p.cliente_id) ?? []), p])
-    return m
-  }, [periodos])
+  // Períodos pagos pelo parceiro (cadastrados à mão + os dos planos) e a condição de início de cada cliente
+  const { periodos: periodosPorCliente, porCliente: condPorCliente } = useMemo(
+    () => montarCondicoes(clientes, condicoes, planos, periodos),
+    [clientes, condicoes, planos, periodos],
+  )
 
   // Todas as linhas do início do controle até o mês atual (ou o mês escolhido, se for depois)
   const todas = useMemo(() => {
@@ -151,11 +163,37 @@ export function Honorarios({ session }: { session: Session }) {
     for (const m of mesesEntre(inicio, ultimo))
       for (const c of clientes) {
         const par = parceiroDoMes(periodosPorCliente.get(c.id) ?? [], m, nomesParceiros)
-        const l = linhaDoMes(c, honsPorCliente.get(c.id) ?? [], mensais.get(chaveMensal(c.id, m)) ?? null, m, cfg, hoje, par)
+        const l = linhaDoMes(c, honsPorCliente.get(c.id) ?? [], mensais.get(chaveMensal(c.id, m)) ?? null, m, cfg, hoje, par, condPorCliente.get(c.id))
         if (l) r.push(l)
       }
     return r
-  }, [inicio, ultimo, clientes, honsPorCliente, mensais, cfg, hoje, periodosPorCliente, nomesParceiros])
+  }, [inicio, ultimo, clientes, honsPorCliente, mensais, cfg, hoje, periodosPorCliente, nomesParceiros, condPorCliente])
+
+  /** Mensalidades que o parceiro deve pagar nos meses pedidos (também meses futuros), para o relatório do boleto. */
+  const itensParceiro = useCallback(
+    (parceiroId: string, meses: string[]) => {
+      const r: ItemParceiro[] = []
+      for (const m of meses)
+        for (const c of clientes) {
+          const par = parceiroDoMes(periodosPorCliente.get(c.id) ?? [], m, nomesParceiros)
+          if (!par || par.parceiroId !== parceiroId) continue
+          const mensal = mensais.get(chaveMensal(c.id, m)) ?? null
+          const l = linhaDoMes(c, honsPorCliente.get(c.id) ?? [], mensal, m, cfg, hoje, par, condPorCliente.get(c.id))
+          const sem = !!l && l.valor === 0 && !l.mensal?.recebido_em
+          r.push({
+            mes: m,
+            cliente: c,
+            parcela: par.parcela,
+            total: par.total,
+            valor: l ? l.valor : null,
+            situacao: !l ? 'Sem honorário' : sem ? 'Sem mensalidade' : SITUACOES[l.situacao].label,
+            recebidoEm: l?.mensal?.recebido_em ?? null,
+          })
+        }
+      return r
+    },
+    [clientes, periodosPorCliente, nomesParceiros, mensais, honsPorCliente, cfg, hoje, condPorCliente],
+  )
 
   // Mensalidades do mês pagas por parceiro (um botão por parceiro)
   const porParceiro = useMemo(() => {
@@ -427,6 +465,10 @@ export function Honorarios({ session }: { session: Session }) {
             <button className="btn btn-sm bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20" onClick={() => setPeriodosAbertos({})}>
               <Handshake className="h-4 w-4" />
               Parceiros
+            </button>
+            <button className="btn btn-sm bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20" onClick={() => setDetalhando(true)}>
+              <ListChecks className="h-4 w-4" />
+              Detalhar condições
             </button>
             <button className="btn btn-sm bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20" onClick={() => setReajustando(true)}>
               <TrendingUp className="h-4 w-4" />
@@ -729,6 +771,11 @@ export function Honorarios({ session }: { session: Session }) {
                                 {l.aberto > 0 && <div className="text-orange-700">falta {valorTexto(l.aberto)}</div>}
                                 <div className="text-slate-400">{l.mensal.origem === 'extrato' ? 'pelo extrato' : 'manual'}</div>
                               </>
+                            ) : l.situacao === 'caucao' ? (
+                              <>
+                                {valorTexto(l.recebido)}
+                                <div className="text-slate-400">caução da abertura</div>
+                              </>
                             ) : (
                               '—'
                             )}
@@ -742,7 +789,7 @@ export function Honorarios({ session }: { session: Session }) {
                                     <Undo2 className="h-3.5 w-3.5" />
                                     Desfazer
                                   </button>
-                                ) : l.valor > 0 ? (
+                                ) : l.valor > 0 && l.situacao !== 'caucao' ? (
                                   <button
                                     className="btn-primary btn-sm w-full justify-center from-emerald-500 to-emerald-600"
                                     onClick={() => setRecebendo([l])}
@@ -1014,6 +1061,18 @@ export function Honorarios({ session }: { session: Session }) {
           periodos={periodos}
           clienteInicial={periodosAbertos.cliente}
           onClose={() => setPeriodosAbertos(null)}
+          onSalvo={carregar}
+        />
+      )}
+      {detalhando && (
+        <DetalharCondicoes
+          clientes={clientes}
+          parceiros={parceiros}
+          planos={planos}
+          condicoes={condicoes}
+          periodosManuais={periodos}
+          itensParceiro={itensParceiro}
+          onClose={() => setDetalhando(false)}
           onSalvo={carregar}
         />
       )}
