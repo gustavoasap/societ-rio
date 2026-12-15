@@ -34,6 +34,7 @@ import { Select } from '../components/ui'
 import { ClienteForm } from './ClienteForm'
 import { AtualizarTodas } from './AtualizarTodas'
 import { CadastroLote } from './CadastroLote'
+import { ConsultaIe } from './ConsultaIe'
 import { ImportarDocumentos } from './ImportarDocumentos'
 import { ConfigDrive } from './CriarPastaDrive'
 import { obterUrlDrive, procurarDocumentosDrive } from './drive'
@@ -139,6 +140,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
   const [editando, setEditando] = useState<Cliente | 'novo' | null>(null)
   const [expandidos, setExpandidos] = useState<Set<string>>(new Set())
   const [menuExportar, setMenuExportar] = useState(false)
+  const [consultaIe, setConsultaIe] = useState(false)
   const [atualizandoTodas, setAtualizandoTodas] = useState(false)
   const [encerrando, setEncerrando] = useState<Cliente | null>(null)
   const [dataEnc, setDataEnc] = useState(hojeISO())
@@ -775,6 +777,16 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                   className="input w-auto"
                 />
               )}
+              {!espelho && (
+                <button
+                  className="btn-secondary"
+                  onClick={() => setConsultaIe(true)}
+                  title="Consulta na SEFAZ-SP a inscrição estadual das empresas desta lista (certificado da ASAP)"
+                >
+                  <Search className="h-4 w-4" />
+                  Consultar IE (SEFAZ-SP)
+                </button>
+              )}
               <div className="relative">
                 <button
                   className="btn-secondary"
@@ -1101,6 +1113,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
       {atualizarSocios && <AtualizarSocios clientes={clientes} onClose={() => setAtualizarSocios(false)} onFeito={carregar} />}
       {enviarCert && <ImportarCertificados clientes={clientes} onClose={() => setEnviarCert(false)} onFeito={carregar} />}
       {documentos && <ImportarDocumentos clientes={clientes} onClose={() => setDocumentos(false)} onFeito={carregar} />}
+      {consultaIe && <ConsultaIe clientes={lista} onClose={() => setConsultaIe(false)} onFeito={carregar} />}
       {lote && <CadastroLote clientes={clientes} onClose={() => setLote(false)} onFeito={carregar} />}
       {atualizandoTodas && <AtualizarTodas clientes={clientes} onClose={() => setAtualizandoTodas(false)} onFeito={carregar} />}
       {editando && (

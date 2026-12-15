@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Building2, Check, Download, Loader2, RefreshCw, Users } from 'lucide-react'
+import { Building2, Check, Download, Loader2, RefreshCw, Search, Users } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { consultarSerpro } from '../lib/cnpjSerpro'
 import { camposDoCartao, consultarCnpj, enderecoTexto, type DadosCnpj } from '../lib/cnpj'
@@ -12,6 +12,8 @@ import { socioPorNome } from './socios'
 import { baixarParaComputador } from './drive'
 import { SenhaCertificado } from './Cofre'
 import { clientesComSenha, useSocio } from './cofre'
+import { ConsultaIe } from './ConsultaIe'
+import { ufDoEndereco } from './consultaIeSefaz'
 
 interface Doc {
   tipo: string
@@ -75,6 +77,7 @@ export function DetalhesEmpresa({
   const [sociosCad, setSociosCad] = useState<SocioCadastro[]>(cliente.socios ?? [])
   const [documentos, setDocumentos] = useState<Doc[]>([])
   const [baixando, setBaixando] = useState<string | null>(null)
+  const [consultaIe, setConsultaIe] = useState(false)
 
   async function baixar(d: Doc) {
     if (!d.drive_id) return
@@ -198,7 +201,25 @@ export function DetalhesEmpresa({
             label="Tipo de inscrição"
             value={cliente.tipo_inscricao ? (INSCRICOES.find((i) => i.value === cliente.tipo_inscricao)?.label ?? cliente.tipo_inscricao) : 'Não informada'}
           />
-          <Info label="Número da inscrição" value={cliente.inscricao ? <span className="font-mono">{cliente.inscricao}</span> : 'Não informado'} />
+          <Info
+            label="Número da inscrição"
+            value={
+              <span className="flex flex-wrap items-center gap-2">
+                {cliente.inscricao ? <span className="font-mono">{cliente.inscricao}</span> : 'Não informado'}
+                {!espelho && cliente.cnpj && (ufDoEndereco(cliente.endereco) ?? 'SP') === 'SP' && (
+                  <button
+                    className="btn-secondary btn-sm"
+                    onClick={() => setConsultaIe(true)}
+                    title="Consulta a inscrição estadual na SEFAZ-SP com o certificado da ASAP"
+                  >
+                    <Search className="h-3.5 w-3.5" />
+                    Consultar IE na SEFAZ-SP
+                  </button>
+                )}
+              </span>
+            }
+          />
+          {consultaIe && <ConsultaIe clientes={[cliente]} iniciar onClose={() => setConsultaIe(false)} onFeito={onAtualizado} />}
           <p className="self-center text-[0.6875rem] text-slate-400">
             {espelho
               ? 'Dados do cadastro do cliente (mantidos pelo Administrativo).'
