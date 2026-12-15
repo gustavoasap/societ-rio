@@ -12,6 +12,8 @@ export interface ClienteHon {
   data_inicio_servicos: string | null
   carencia_meses: number | null
   data_abertura?: string | null
+  /** Parceiro que indicou o cliente (Base de Clientes) */
+  parceiro_id?: string | null
   sem_honorario: boolean
   sem_honorario_motivo: string | null
 }
@@ -47,7 +49,7 @@ export interface ConfigHon {
   inadimplencia_desde: string
 }
 
-export type Situacao = 'recebido' | 'parcial' | 'vencido' | 'a_vencer' | 'isento'
+export type Situacao = 'recebido' | 'parcial' | 'vencido' | 'a_vencer' | 'isento' | 'caucao'
 
 export const SITUACOES: Record<Situacao, { label: string; pill: string }> = {
   recebido: { label: 'Recebido', pill: 'border-emerald-200 bg-emerald-50 text-emerald-700' },
@@ -55,6 +57,7 @@ export const SITUACOES: Record<Situacao, { label: string; pill: string }> = {
   vencido: { label: 'Vencido', pill: 'border-rose-200 bg-rose-50 text-rose-700' },
   a_vencer: { label: 'A vencer', pill: 'border-amber-200 bg-amber-50 text-amber-700' },
   isento: { label: 'Sem cobrança', pill: 'border-slate-200 bg-slate-100 text-slate-600' },
+  caucao: { label: 'Pago pelo caução', pill: 'border-sky-200 bg-sky-50 text-sky-700' },
 }
 
 export interface Linha {
@@ -145,6 +148,90 @@ export function parceiroDoMes(periodos: PeriodoParceiro[], mes: string, nomes: M
   return null
 }
 
+// ---------------------------------------------------------------------------
+// Condições de início (planos de isenção do parceiro e caução)
+// ---------------------------------------------------------------------------
+
+/** Plano de isenção de um parceiro (ex.: Way Group - 3 meses). Vale só para os clientes daquele parceiro. */
+export interface PlanoParceiro {
+  id: string
+  parceiro_id: string
+  nome: string
+  meses: number
+  ativo: boolean
+}
+
+/** Condição de início do cliente: plano do parceiro ou, com plano_id nulo, sem cobertura (caução). */
+export interface CondicaoCliente {
+  cliente_id: string
+  plano_id: string | null
+  observacao: string | null
+}
+
+/** Aberto deste dia em diante, a mensalidade começa no mês seguinte ao da abertura. */
+export const DIA_CORTE = 20
+
+/** 1º mês (AAAA-MM) com mensalidade: o da abertura, ou o seguinte se aberto do dia 20 ao fim do mês. */
+export function primeiroMesDevido(dataAbertura: string) {
+  const mes = mesDe(dataAbertura)
+  return Number(dataAbertura.slice(8, 10)) >= DIA_CORTE ? somarMes(mes, 1) : mes
+}
+
+export interface CondicaoResolvida {
+  /** 1º mês com mensalidade (AAAA-MM) */
+  primeiroMes: string
+  plano: PlanoParceiro | null
+  /** Período pago pelo parceiro (null = sem cobertura) */
+  periodo: PeriodoParceiro | null
+  /** Mês pago pelo caução (sem cobertura) */
+  mesCaucao: string | null
+  /** 1º mês em que o cliente paga */
+  clientePagaDe: string
+}
+
+/** Aplica a regra do dia 20 e o plano à data de abertura. null = sem data de abertura (não dá para calcular). */
+export function resolverCondicao(cond: CondicaoCliente, plano: PlanoParceiro | null, dataAbertura: string | null | undefined): CondicaoResolvida | null {
+  if (!dataAbertura) return null
+  const primeiroMes = primeiroMesDevido(dataAbertura)
+  if (cond.plano_id && plano) {
+    const periodo: PeriodoParceiro = {
+      id: `cond:${cond.cliente_id}`,
+      cliente_id: cond.cliente_id,
+      parceiro_id: plano.parceiro_id,
+      inicio: competenciaDe(primeiroMes),
+      meses: plano.meses,
+      observacao: plano.nome,
+    }
+    return { primeiroMes, plano, periodo, mesCaucao: null, clientePagaDe: somarMes(primeiroMes, plano.meses) }
+  }
+  return { primeiroMes, plano: null, periodo: null, mesCaucao: primeiroMes, clientePagaDe: somarMes(primeiroMes, 1) }
+}
+
+/**
+ * Condições de todos os clientes: a condição resolvida de cada um e os períodos do parceiro,
+ * já juntando os cadastrados à mão (adm_hon_parceiro) com os que vêm do plano.
+ */
+export function montarCondicoes(
+  clientes: Pick<ClienteHon, 'id' | 'data_abertura'>[],
+  condicoes: CondicaoCliente[],
+  planos: PlanoParceiro[],
+  periodosManuais: PeriodoParceiro[],
+) {
+  const planoPorId = new Map(planos.map((p) => [p.id, p]))
+  const abertura = new Map(clientes.map((c) => [c.id, c.data_abertura ?? null]))
+  const porCliente = new Map<string, CondicaoResolvida>()
+  const periodos = new Map<string, PeriodoParceiro[]>()
+  for (const p of periodosManuais) periodos.set(p.cliente_id, [...(periodos.get(p.cliente_id) ?? []), p])
+  for (const c of condicoes) {
+    const r = resolverCondicao(c, c.plano_id ? (planoPorId.get(c.plano_id) ?? null) : null, abertura.get(c.cliente_id))
+    if (!r) continue
+    porCliente.set(c.cliente_id, r)
+    // O período cadastrado à mão tem prioridade (vem antes na lista)
+    if (r.periodo) periodos.set(c.cliente_id, [...(periodos.get(c.cliente_id) ?? []), r.periodo])
+  }
+  return { porCliente, periodos }
+}
+
 export function vencimentoDe(mes: string, dia: number, mesSeguinte: boolean) {
   const m = mesSeguinte ? somarMes(mes, 1) : mes
   const [a, mm] = m.split('-').map(Number)
@@ -163,18 +250,24 @@ export function linhaDoMes(
   cfg: ConfigHon,
   hoje: string,
   parceiro: ParceiroDoMes | null = null,
+  condicao: CondicaoResolvida | null = null,
 ): Linha | null {
   if (c.status === 'encerrado') return null
   const h = honorarioDoMes(hons, mes)
   const ajustado = mensal?.valor_ajustado !== null && mensal?.valor_ajustado !== undefined
   if (!h && !ajustado && !mensal?.recebido_em) return null
+  // Antes do 1º mês devido (aberto do dia 20 em diante: o mês de abertura não conta) não há mensalidade
+  if (condicao && mes < condicao.primeiroMes && !ajustado && !mensal?.recebido_em) return null
   const base = h ? Number(h.valor) : null
   const valor = centavos(ajustado ? Number(mensal!.valor_ajustado) : (base ?? 0))
-  const recebido = mensal?.recebido_em ? centavos(mensal.valor_recebido !== null ? Number(mensal.valor_recebido) : valor) : 0
+  // Sem cobertura: o caução pago na abertura é a 1ª mensalidade
+  const peloCaucao = !!condicao?.mesCaucao && condicao.mesCaucao === mes && !mensal?.recebido_em && valor > 0
+  const recebido = mensal?.recebido_em ? centavos(mensal.valor_recebido !== null ? Number(mensal.valor_recebido) : valor) : peloCaucao ? valor : 0
   const aberto = centavos(Math.max(0, valor - recebido))
   const vencimento = vencimentoDe(mes, h?.dia_vencimento ?? cfg.dia_vencimento, cfg.vence_mes_seguinte)
   let situacao: Situacao
   if (mensal?.recebido_em) situacao = aberto > 0 ? 'parcial' : 'recebido'
+  else if (peloCaucao) situacao = 'caucao'
   else if (valor === 0) situacao = 'isento'
   else situacao = vencimento < hoje ? 'vencido' : 'a_vencer'
   return { cliente: c, competencia: mes, base, valor, ajustado, parceiro, vencimento, mensal, recebido, aberto, situacao }

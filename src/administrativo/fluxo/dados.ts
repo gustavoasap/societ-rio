@@ -9,7 +9,10 @@ import {
   linhaDoMes,
   mesDe as mesHon,
   mesesEntre as mesesHon,
+  montarCondicoes,
   parceiroDoMes,
+  type CondicaoCliente,
+  type PlanoParceiro,
   type ClienteHon,
   type ConfigHon,
   type HonorarioBase,
@@ -105,17 +108,21 @@ export async function carregarFluxo(): Promise<Carregado> {
       supabase.from('adm_hon_config').select('inicio, dia_vencimento, vence_mes_seguinte, tarifa_boleto, inadimplencia_desde').eq('id', 1).maybeSingle(),
       supabase
         .from('adm_clientes')
-        .select('id, codigo, razao_social, nome_fantasia, cnpj, responsavel, status, data_abertura, data_inicio_servicos, carencia_meses, sem_honorario, sem_honorario_motivo')
+        .select(
+          'id, codigo, razao_social, nome_fantasia, cnpj, responsavel, status, data_abertura, parceiro_id, data_inicio_servicos, carencia_meses, sem_honorario, sem_honorario_motivo',
+        )
         .order('codigo'),
       supabase.from('adm_honorarios').select('cliente_id, valor, vigencia_inicio, vigencia_fim, dia_vencimento'),
       supabase.from('adm_hon_mensal').select('*').range(0, 19999),
       supabase.from('adm_hon_parceiro').select('id, cliente_id, parceiro_id, inicio, meses, observacao'),
       supabase.from('soc_caucoes').select('*').range(0, 9999),
+      supabase.from('adm_hon_plano').select('id, parceiro_id, nome, meses, ativo'),
+      supabase.from('adm_hon_condicao').select('cliente_id, plano_id, observacao').range(0, 9999),
     ]),
   )
   const falha = res.find((r) => r.error)?.error
   if (falha) throw new Error(falha.message)
-  const [cfg, contas, cats, recs, lancs, nfse, sims, saldos, hcfg, cli, hons, mens, pps, caus] = res.map((r) => r.data) as unknown[]
+  const [cfg, contas, cats, recs, lancs, nfse, sims, saldos, hcfg, cli, hons, mens, pps, caus, planos, conds] = res.map((r) => r.data) as unknown[]
 
   const config: ConfigFluxo = { ...CONFIG_PADRAO, ...((cfg as Partial<ConfigFluxo>) ?? {}) }
   for (const k of ['iss_fixo_valor', 'reserva_meses', 'cen_pess_receita', 'cen_pess_despesa', 'cen_otim_crescimento'] as const) config[k] = n(config[k])
@@ -137,8 +144,13 @@ export async function carregarFluxo(): Promise<Carregado> {
   const honsPorCliente = new Map<string, HonorarioBase[]>()
   for (const h of (hons as HonorarioBase[]) ?? []) honsPorCliente.set(h.cliente_id, [...(honsPorCliente.get(h.cliente_id) ?? []), { ...h, valor: n(h.valor) }])
   const mensais = new Map(((mens as Mensal[]) ?? []).map((m) => [chaveMensal(m.cliente_id, mesHon(m.competencia)), m]))
-  const periodosPorCliente = new Map<string, PeriodoParceiro[]>()
-  for (const p of (pps as PeriodoParceiro[]) ?? []) periodosPorCliente.set(p.cliente_id, [...(periodosPorCliente.get(p.cliente_id) ?? []), p])
+  // Mesma regra do Controle de Honorários: períodos do parceiro (manuais + planos) e condição de início (dia 20, caução)
+  const { periodos: periodosPorCliente, porCliente: condPorCliente } = montarCondicoes(
+    clientes,
+    (conds as CondicaoCliente[]) ?? [],
+    (planos as PlanoParceiro[]) ?? [],
+    (pps as PeriodoParceiro[]) ?? [],
+  )
   const nomes = new Map<string, string>()
   const desde = mesHon(honCfg.inadimplencia_desde ?? honCfg.inicio)
   const honorarios: HonorarioMes[] = []
@@ -147,7 +159,7 @@ export async function carregarFluxo(): Promise<Carregado> {
   for (const mes of mesesHon(inicioHon, ate)) {
     const h: HonorarioMes = { mes, previsto: 0, recebido: 0, clientes: 0, vencido: 0 }
     for (const c of clientes) {
-      const l = linhaDoMes(c, honsPorCliente.get(c.id) ?? [], mensais.get(chaveMensal(c.id, mes)) ?? null, mes, honCfg, hoje, parceiroDoMes(periodosPorCliente.get(c.id) ?? [], mes, nomes))
+      const l = linhaDoMes(c, honsPorCliente.get(c.id) ?? [], mensais.get(chaveMensal(c.id, mes)) ?? null, mes, honCfg, hoje, parceiroDoMes(periodosPorCliente.get(c.id) ?? [], mes, nomes), condPorCliente.get(c.id))
       if (!l) continue
       h.previsto += l.valor
       h.recebido += l.recebido
