@@ -14,3 +14,15 @@ describe('sócios do cadastro', () => {
     expect(socioPorNome(s, 'MARIA')).toBeUndefined()
   })
 })
+
+describe('sócio só com CPF', () => {
+  it('o contrato completa nome e endereço pelo CPF', async () => {
+    const { mesclarSocios, socioVazio, camposFaltando, socioSoNomeCpf } = await import('./socios')
+    const atuais = [{ ...socioVazio(), nome: '', cpf: '228.096.258-67' }]
+    expect(socioSoNomeCpf(atuais[0])).toBe(true)
+    expect(camposFaltando(atuais[0])).toContain('nome')
+    const r = mesclarSocios(atuais, [{ ...socioVazio(), nome: 'THIAGO FERNANDES RIBEIRO', cpf: '228.096.258-67', rua: 'RUA CARAPICUIBA', cep: '30692-570' }])
+    expect(r).toHaveLength(1)
+    expect(r[0]).toMatchObject({ nome: 'THIAGO FERNANDES RIBEIRO', rua: 'RUA CARAPICUIBA' })
+  })
+})

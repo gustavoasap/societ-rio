@@ -137,7 +137,8 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
   const [certs, setCerts] = useState<Map<string, DocCertificado[]>>(new Map())
   const [painelCert, setPainelCert] = useState<null | 'pendentes' | 'vencendo' | 'vencidos'>(null)
   const [enviarCert, setEnviarCert] = useState(false)
-  const [atualizarSocios, setAtualizarSocios] = useState(false)
+  // Clientes a atualizar pelo Contrato Social (null = janela fechada)
+  const [atualizarSocios, setAtualizarSocios] = useState<Cliente[] | null>(null)
   const [lote, setLote] = useState(false)
   const [documentos, setDocumentos] = useState(false)
   const [configDrive, setConfigDrive] = useState<{ atual: string | null } | null>(null)
@@ -577,7 +578,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
             </button>
             <button
               className="btn bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20"
-              onClick={() => setAtualizarSocios(true)}
+              onClick={() => setAtualizarSocios(clientes)}
               title="Lê o Contrato Social salvo no Drive e completa os sócios de quem está sem sócios ou com dados faltando"
             >
               <UsersRound className="h-4 w-4" />
@@ -724,7 +725,29 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                   <button className="btn-secondary btn-sm" onClick={() => setFDocumento('socios_incompletos')}>
                     Ver todos os incompletos
                   </button>
+                  {!espelho && (
+                    <button
+                      className="btn-secondary btn-sm"
+                      onClick={() => setAtualizarSocios(clientes)}
+                      title="Lê o Contrato Social salvo no Drive e completa os dados que faltam"
+                    >
+                      <UsersRound className="h-3.5 w-3.5" />
+                      Atualizar pelo contrato
+                    </button>
+                  )}
                 </span>
+              </div>
+            )}
+            {!espelho && fDocumento.startsWith('socios_') && lista.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-violet-50/60 px-4 py-3 text-sm text-violet-900 ring-1 ring-violet-200">
+                <span>
+                  <b>{lista.length} empresa(s)</b> nesta lista com sócios incompletos. Dá para completar lendo o Contrato Social salvo no Drive (só preenche o
+                  que está vazio; cor/raça não vem no contrato).
+                </span>
+                <button className="btn-primary btn-sm" onClick={() => setAtualizarSocios(lista)}>
+                  <UsersRound className="h-3.5 w-3.5" />
+                  Atualizar estas pelo contrato
+                </button>
               </div>
             )}
             {aba === 'ativos' && ativosSemSocios.length > 0 && !fDocumento.startsWith('sem_socios') && (
@@ -739,7 +762,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                     Ver quais são
                   </button>
                   {!espelho && (
-                    <button className="btn-secondary btn-sm" onClick={() => setAtualizarSocios(true)}>
+                    <button className="btn-secondary btn-sm" onClick={() => setAtualizarSocios(clientes)}>
                       <UsersRound className="h-3.5 w-3.5" />
                       Atualizar sócios pelo contrato
                     </button>
@@ -1017,7 +1040,12 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                                   .filter((x) => camposFaltando(x).length)
                                   .map((x, i) => (
                                     <div key={i} className="mt-0.5 text-xs text-violet-800">
-                                      {x.nome || 'Sócio sem nome'}: {socioSoNomeCpf(x) ? <b>só nome e CPF</b> : <>falta {camposFaltando(x).join(', ')}</>}
+                                      {x.nome || 'Sócio sem nome'}:{' '}
+                                      {socioSoNomeCpf(x) ? (
+                                        <b>{x.nome?.trim() ? 'só nome e CPF' : 'só o CPF (sem nome)'}</b>
+                                      ) : (
+                                        <>falta {camposFaltando(x).join(', ')}</>
+                                      )}
                                     </div>
                                   ))}
                               {modoLote && campoLote === 'regime' && (
@@ -1240,7 +1268,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
         />
       )}
       {detalhesDe && <DetalhesEmpresa cliente={detalhesDe} espelho onClose={() => setDetalhesDe(null)} onAtualizado={carregar} />}
-      {atualizarSocios && <AtualizarSocios clientes={clientes} onClose={() => setAtualizarSocios(false)} onFeito={carregar} />}
+      {atualizarSocios && <AtualizarSocios clientes={atualizarSocios} onClose={() => setAtualizarSocios(null)} onFeito={carregar} />}
       {enviarCert && <ImportarCertificados clientes={clientes} onClose={() => setEnviarCert(false)} onFeito={carregar} />}
       {documentos && <ImportarDocumentos clientes={clientes} onClose={() => setDocumentos(false)} onFeito={carregar} />}
       {consultaIe && <ConsultaIe clientes={lista} onClose={() => setConsultaIe(false)} onFeito={carregar} />}

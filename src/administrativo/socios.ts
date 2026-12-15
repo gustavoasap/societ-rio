@@ -190,6 +190,7 @@ export const socioSoNomeCpf = (s: SocioCadastro) => ![s.cep, s.rua, s.numero, s.
 /** Campos que faltam para o cadastro completo do sócio (complemento é opcional). */
 export function camposFaltando(s: SocioCadastro) {
   const campos: [string, string | null | undefined][] = [
+    ['nome', s.nome],
     ['CPF', s.cpf],
     ['CEP', s.cep],
     ['rua', s.rua],

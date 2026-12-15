@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, Loader2, Square, UsersRound, XCircle } from 'lucide-react'
 import { Modal } from '../components/ui'
 import { atualizarSociosDoCliente, contratosDoDrive, sociosIncompletos, type DocContrato, type ResultadoCliente } from './lerContratosDrive'
+import { camposFaltando, socioSoNomeCpf } from './socios'
 import type { Cliente } from './tipos'
 
 const cod = (n: number) => String(n).padStart(3, '0')
@@ -9,12 +10,8 @@ const cod = (n: number) => String(n).padStart(3, '0')
 function oQueFalta(c: Cliente) {
   const l = c.socios ?? []
   if (!l.length) return 'Sem sócios'
-  const f = new Set<string>()
-  for (const s of l) {
-    if (!s.cpf) f.add('CPF')
-    if (!s.doc_numero) f.add('documento')
-    if (!s.rua || !s.cep) f.add('endereço')
-  }
+  if (l.some(socioSoNomeCpf)) return 'Sócio(s) só com nome e CPF'
+  const f = new Set(l.flatMap((s) => camposFaltando(s).filter((x) => x !== 'cor/raça')))
   return `Falta ${[...f].join(', ')}`
 }
 

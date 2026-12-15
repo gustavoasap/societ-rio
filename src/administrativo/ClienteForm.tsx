@@ -428,6 +428,7 @@ export function ClienteForm({
             onChange={(v) => set('socios', v)}
             cnpj={d.cnpj}
             razaoSocial={d.razao_social}
+            clienteId={cliente?.id}
             onContrato={(f) => setContratos((l) => [...l.filter((x) => x.name !== f.name), f])}
             avisoDrive={
               contratos.length
