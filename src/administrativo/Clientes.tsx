@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
+  Loader2,
   ArrowDown,
   ArrowUp,
   Archive,
@@ -117,6 +118,10 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
   const [fParceiro, setFParceiro] = useState('')
   const [fRegime, setFRegime] = useState('')
   const [fInscricao, setFInscricao] = useState('')
+  // Alteração em lote do tipo de inscrição (para quem tem o número mas está sem tipo)
+  const [selInscricao, setSelInscricao] = useState<Set<string>>(new Set())
+  const [tipoLote, setTipoLote] = useState('')
+  const [aplicandoLote, setAplicandoLote] = useState(false)
   const [fPendencia, setFPendencia] = useState('')
   const [fHonorario, setFHonorario] = useState('')
   const [fDocumento, setFDocumento] = useState('')
@@ -185,10 +190,16 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
       if (fStatus && c.status !== fStatus) return false
       if (fParceiro && (fParceiro === 'nenhum' ? c.parceiro_id : c.parceiro_id !== fParceiro)) return false
       if (fRegime && (fRegime === 'nao_informado' ? c.regime_tributario : c.regime_tributario !== fRegime)) return false
-      // "Estadual" e "Municipal" incluem quem tem as duas inscrições
-      if (fInscricao === 'nao_informada' && c.tipo_inscricao) return false
-      if (fInscricao === 'ambas' && c.tipo_inscricao !== 'ambas') return false
-      if ((fInscricao === 'estadual' || fInscricao === 'municipal') && c.tipo_inscricao !== fInscricao && c.tipo_inscricao !== 'ambas') return false
+      // Inscrição só conta como informada com o tipo E o número; "Estadual" e "Municipal" incluem quem tem as duas
+      if (fInscricao) {
+        const temNumero = !!c.inscricao?.trim()
+        const informada = !!c.tipo_inscricao && temNumero
+        if (fInscricao === 'nao_informada' && informada) return false
+        if (fInscricao === 'numero_sem_tipo' && !(temNumero && !c.tipo_inscricao)) return false
+        if (fInscricao === 'ambas' && !(informada && c.tipo_inscricao === 'ambas')) return false
+        if ((fInscricao === 'estadual' || fInscricao === 'municipal') && !(informada && (c.tipo_inscricao === fInscricao || c.tipo_inscricao === 'ambas')))
+          return false
+      }
       if (fHonorario === 'sem' && (vigentes.has(c.id) || c.sem_honorario)) return false
       if (fHonorario === 'confirmado' && !c.sem_honorario) return false
       if (fHonorario === 'com' && !vigentes.has(c.id)) return false
@@ -223,6 +234,11 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
       return ordem.asc ? r : -r
     })
   }, [aba, ativos, inativos, busca, fStatus, fParceiro, fRegime, fInscricao, fPendencia, fHonorario, fDocumento, docs, certs, ordem, vigentes])
+
+  // Alteração em lote do tipo de inscrição: só quem tem o número e está sem tipo (nunca na Base espelho)
+  const podeLoteInscricao = (c: Cliente) => !!c.inscricao?.trim() && !c.tipo_inscricao
+  const modoLoteInscricao = !espelho && (fInscricao === 'nao_informada' || fInscricao === 'numero_sem_tipo')
+  const selecionaveisInscricao = modoLoteInscricao ? lista.filter(podeLoteInscricao) : []
 
   const ativosSemHonorario = useMemo(() => ativos.filter((c) => !vigentes.has(c.id) && !c.sem_honorario), [ativos, vigentes])
   const ativosSemContrato = useMemo(() => ativos.filter((c) => !docs.get(c.id)?.contrato), [ativos, docs])
@@ -315,6 +331,18 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
     carregar()
   }
 
+  async function aplicarInscricaoLote() {
+    const ids = [...selInscricao]
+    if (!confirm(`Alterar o tipo de inscrição de ${ids.length} empresa(s) para "${labelDe(INSCRICOES, tipoLote)}"?`)) return
+    setAplicandoLote(true)
+    const { error } = await supabase.from('adm_clientes').update({ tipo_inscricao: tipoLote }).in('id', ids).is('tipo_inscricao', null)
+    setAplicandoLote(false)
+    if (error) return alert(`Não foi possível alterar: ${error.message}`)
+    setSelInscricao(new Set())
+    setTipoLote('')
+    await carregar()
+  }
+
   function irPara(a: Aba, filtros: { status?: string; pendencia?: string; parceiro?: string; honorario?: string } = {}) {
     setAba(a)
     setFHonorario(filtros.honorario ?? '')
@@ -324,6 +352,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
     setFParceiro(filtros.parceiro ?? '')
     setFRegime('')
     setFInscricao('')
+    setSelInscricao(new Set())
     setBusca('')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -694,15 +723,19 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
               />
               <Select
                 value={fInscricao}
-                onChange={setFInscricao}
+                onChange={(v) => {
+                  setFInscricao(v)
+                  setSelInscricao(new Set())
+                }}
                 opcoes={[
                   { value: 'estadual', label: 'Inscrição estadual' },
                   { value: 'municipal', label: 'Inscrição municipal' },
                   { value: 'ambas', label: 'Estadual e municipal' },
                   { value: 'nao_informada', label: 'Inscrição não informada' },
+                  { value: 'numero_sem_tipo', label: 'Com número, mas sem tipo' },
                 ]}
                 vazio="Todas as inscrições"
-                className={`input w-auto ${fInscricao === 'nao_informada' ? 'border-amber-300 bg-amber-50 text-amber-800' : ''}`}
+                className={`input w-auto ${fInscricao === 'nao_informada' || fInscricao === 'numero_sem_tipo' ? 'border-amber-300 bg-amber-50 text-amber-800' : ''}`}
               />
               {!espelho && aba === 'ativos' && (
                 <Select
@@ -774,11 +807,43 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
               </div>
             </div>
 
+            {modoLoteInscricao && (
+              <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+                <span>
+                  {selecionaveisInscricao.length ? (
+                    <>
+                      <b>{selecionaveisInscricao.length}</b> empresa(s) têm o número da inscrição mas estão sem o tipo. Marque as empresas e escolha o tipo.
+                    </>
+                  ) : (
+                    'Nenhuma empresa desta lista tem o número da inscrição: preencha o número pelo lápis para poder definir o tipo.'
+                  )}
+                </span>
+                <span className="flex-1" />
+                <span className="font-semibold">{selInscricao.size} selecionada(s)</span>
+                <Select value={tipoLote} onChange={setTipoLote} opcoes={INSCRICOES} vazio="Alterar para..." className="input w-auto bg-white" />
+                <button className="btn-primary btn-sm" disabled={!selInscricao.size || !tipoLote || aplicandoLote} onClick={aplicarInscricaoLote}>
+                  {aplicandoLote && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  Aplicar
+                </button>
+              </div>
+            )}
             <div className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70">
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="border-b border-slate-100 text-left text-[0.6875rem] font-bold text-slate-400">
                     <tr>
+                      {modoLoteInscricao && (
+                        <th className="w-10 py-3 pl-5">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-brand-600"
+                            aria-label="Selecionar todas com número de inscrição"
+                            disabled={!selecionaveisInscricao.length}
+                            checked={!!selecionaveisInscricao.length && selecionaveisInscricao.every((c) => selInscricao.has(c.id))}
+                            onChange={(e) => setSelInscricao(e.target.checked ? new Set(selecionaveisInscricao.map((c) => c.id)) : new Set())}
+                          />
+                        </th>
+                      )}
                       {cabecalho('codigo', 'Cód.', 'pl-5')}
                       {cabecalho('razao_social', 'Cliente')}
                       <th className="px-3 py-3 tracking-wide uppercase">Parceiro</th>
@@ -795,6 +860,26 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                       return (
                         <Fragment key={c.id}>
                           <tr className={`transition ${expandidos.has(c.id) ? 'bg-brand-50/40' : 'hover:bg-slate-50/70'}`}>
+                            {modoLoteInscricao && (
+                              <td className="py-3 pl-5">
+                                <input
+                                  type="checkbox"
+                                  className="h-4 w-4 accent-brand-600 disabled:opacity-30"
+                                  aria-label={`Selecionar ${c.razao_social}`}
+                                  disabled={!podeLoteInscricao(c)}
+                                  title={podeLoteInscricao(c) ? undefined : 'Sem o número da inscrição: preencha pelo lápis'}
+                                  checked={selInscricao.has(c.id)}
+                                  onChange={(e) =>
+                                    setSelInscricao((s) => {
+                                      const n = new Set(s)
+                                      if (e.target.checked) n.add(c.id)
+                                      else n.delete(c.id)
+                                      return n
+                                    })
+                                  }
+                                />
+                              </td>
+                            )}
                             <td className="py-3 pr-3 pl-5 font-mono text-sm font-semibold text-slate-700 tabular-nums">{String(c.codigo).padStart(3, '0')}</td>
                             <td className="min-w-56 px-3 py-3">
                               <button
@@ -804,6 +889,20 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                                 {c.razao_social}
                               </button>
                               <div className="font-mono text-xs text-slate-400">{formatarCnpj(c.cnpj) || 'CNPJ não informado'}</div>
+                              {modoLoteInscricao && (
+                                <div className="mt-0.5 text-xs">
+                                  {c.inscricao?.trim() ? (
+                                    <span className="text-slate-600">
+                                      Inscrição nº <span className="font-mono">{c.inscricao}</span> ·{' '}
+                                      {c.tipo_inscricao ? labelDe(INSCRICOES, c.tipo_inscricao) : <b className="text-amber-700">tipo não informado</b>}
+                                    </span>
+                                  ) : (
+                                    <span className="text-amber-700">
+                                      Sem número de inscrição{c.tipo_inscricao ? ` (tipo: ${labelDe(INSCRICOES, c.tipo_inscricao)})` : ''}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                               {c.responsavel && (
                                 <div className="mt-0.5 text-xs text-slate-500" title={c.email ?? undefined}>
                                   {c.responsavel}
@@ -896,7 +995,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                           </tr>
                           {!espelho && expandidos.has(c.id) && (
                             <tr className="bg-brand-50/40">
-                              <td colSpan={8} className="px-5 pt-1 pb-5">
+                              <td colSpan={modoLoteInscricao ? 9 : 8} className="px-5 pt-1 pb-5">
                                 <ClienteExpandido
                                   cliente={c}
                                   vigente={v}
@@ -912,7 +1011,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                     })}
                     {lista.length === 0 && (
                       <tr>
-                        <td colSpan={8} className="p-10 text-center text-sm text-slate-400">
+                        <td colSpan={modoLoteInscricao ? 9 : 8} className="p-10 text-center text-sm text-slate-400">
                           {aba === 'inativos' ? 'Nenhum cliente inativo com esses filtros.' : 'Nenhum cliente encontrado com esses filtros.'}
                         </td>
                       </tr>
