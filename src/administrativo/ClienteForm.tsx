@@ -47,6 +47,7 @@ const VAZIO: Dados = {
   email: null,
   telefone: null,
   parceiro_id: null,
+  sem_parceiro: false,
   regime_tributario: null,
   segmento: null,
   tipo_inscricao: null,
@@ -388,10 +389,13 @@ export function ClienteForm({
           </Field>
           <Field label="Parceiro" className="sm:col-span-2">
             <Select
-              value={d.parceiro_id ?? ''}
-              onChange={(v) => set('parceiro_id', v || null)}
-              opcoes={parceiros.map((p) => ({ value: p.id, label: p.nome }))}
-              vazio="Nenhum"
+              value={d.parceiro_id ?? (d.sem_parceiro ? 'nenhum' : '')}
+              onChange={(v) => {
+                set('parceiro_id', v && v !== 'nenhum' ? v : null)
+                set('sem_parceiro', v === 'nenhum')
+              }}
+              opcoes={[...parceiros.map((p) => ({ value: p.id, label: p.nome })), { value: 'nenhum', label: 'Nenhum (ninguém indicou)' }]}
+              vazio="Não informado"
             />
           </Field>
           <Field label="Regime tributário" className="sm:col-span-2">

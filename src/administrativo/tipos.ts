@@ -44,6 +44,8 @@ export interface Cliente {
   email: string | null
   telefone: string | null
   parceiro_id: string | null
+  /** Confirmado que nenhum parceiro indicou (parceiro_id nulo sem isto = parceiro não informado) */
+  sem_parceiro?: boolean
   regime_tributario: string | null
   segmento: string | null
   tipo_inscricao: string | null
@@ -93,6 +95,8 @@ export const COR_STATUS: Record<StatusCliente, string> = {
 
 export const REGIMES = [
   { value: 'simples', label: 'Simples Nacional' },
+  { value: 'simples_puro', label: 'Simples Nacional Puro (a partir de 2027)' },
+  { value: 'simples_hibrido', label: 'Simples Nacional Híbrido (a partir de 2027)' },
   { value: 'mei', label: 'MEI' },
   { value: 'presumido', label: 'Lucro Presumido' },
   { value: 'real', label: 'Lucro Real' },

@@ -1836,7 +1836,7 @@ function Cartao({ titulo, valor, sub, destaque, onClick }: { titulo: string; val
 
 function Creditos({ config, regime, bloqueado, onConfig }: { config: ConfigCmv; regime: string | null; bloqueado: boolean; onConfig: (c: ConfigCmv) => void }) {
   const [aberto, setAberto] = useState(false)
-  const regra = regime === 'real' ? 'Lucro Real: credita ICMS, PIS e COFINS' : regime === 'presumido' ? 'Lucro Presumido: credita só o ICMS (PIS/COFINS cumulativos ficam no custo)' : regime === 'simples' || regime === 'mei' ? 'Simples Nacional: sem crédito — todos os tributos da compra viram custo' : 'Regime não informado: sem crédito'
+  const regra = regime === 'real' ? 'Lucro Real: credita ICMS, PIS e COFINS' : regime === 'presumido' ? 'Lucro Presumido: credita só o ICMS (PIS/COFINS cumulativos ficam no custo)' : regime?.startsWith('simples') || regime === 'mei' ? 'Simples Nacional: sem crédito — todos os tributos da compra viram custo' : 'Regime não informado: sem crédito'
   return (
     <div className="mt-2 text-xs text-slate-500">
       <span>

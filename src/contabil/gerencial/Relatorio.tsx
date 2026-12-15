@@ -47,7 +47,7 @@ const SECOES = [
   { id: 'glossario', label: 'Glossário' },
 ] as const
 
-const REGIME: Record<string, string> = { simples: 'Simples Nacional', mei: 'MEI', presumido: 'Lucro Presumido', real: 'Lucro Real', outro: 'Outro' }
+const REGIME: Record<string, string> = { simples: 'Simples Nacional', simples_puro: 'Simples Nacional Puro', simples_hibrido: 'Simples Nacional Híbrido', mei: 'MEI', presumido: 'Lucro Presumido', real: 'Lucro Real', outro: 'Outro' }
 
 const RECOMENDA: Record<string, string> = {
   'Prejuízo no período': 'Revisar a formação de preços, renegociar custos com fornecedores e cortar despesas que não trazem retorno. Acompanhar mês a mês até o resultado voltar a ser positivo.',

@@ -183,3 +183,23 @@ export async function completarPeloCep(lista: SocioCadastro[]) {
     }),
   )
 }
+
+/** Sócio só com nome e CPF (sem endereço, documento nem cor/raça). */
+export const socioSoNomeCpf = (s: SocioCadastro) => ![s.cep, s.rua, s.numero, s.bairro, s.cidade, s.uf, s.doc_numero, s.cor_raca].some((v) => v?.trim())
+
+/** Campos que faltam para o cadastro completo do sócio (complemento é opcional). */
+export function camposFaltando(s: SocioCadastro) {
+  const campos: [string, string | null | undefined][] = [
+    ['CPF', s.cpf],
+    ['CEP', s.cep],
+    ['rua', s.rua],
+    ['número', s.numero],
+    ['bairro', s.bairro],
+    ['cidade', s.cidade],
+    ['UF', s.uf],
+    ['cor/raça', s.cor_raca],
+    ['documento', s.doc_numero],
+    ['órgão emissor', s.doc_orgao],
+  ]
+  return campos.filter(([, v]) => !v?.trim()).map(([n]) => n)
+}
