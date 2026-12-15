@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, Loader2, Square, UsersRound, XCircle } from 'lucide-react'
 import { Modal } from '../components/ui'
 import { atualizarSociosDoCliente, contratosDoDrive, sociosIncompletos, type DocContrato, type ResultadoCliente } from './lerContratosDrive'
-import { camposFaltando, socioSoNomeCpf } from './socios'
+import { camposFaltando, dispensaSocios, socioSoNomeCpf } from './socios'
 import type { Cliente } from './tipos'
 
 const cod = (n: number) => String(n).padStart(3, '0')
@@ -34,7 +34,7 @@ export function AtualizarSocios({ clientes, onClose, onFeito }: { clientes: Clie
   }, [])
 
   const grupos = useMemo(() => {
-    const ativos = clientes.filter((c) => c.status !== 'encerrado' && sociosIncompletos(c.socios))
+    const ativos = clientes.filter((c) => c.status !== 'encerrado' && !dispensaSocios(c) && sociosIncompletos(c.socios))
     const temArquivo = (c: Cliente) => (docs?.get(c.id) ?? []).some((d) => d.drive_id)
     return {
       alvos: ativos.filter(temArquivo).sort((a, b) => a.codigo - b.codigo),

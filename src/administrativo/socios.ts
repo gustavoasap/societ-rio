@@ -204,3 +204,6 @@ export function camposFaltando(s: SocioCadastro) {
   ]
   return campos.filter(([, v]) => !v?.trim()).map(([n]) => n)
 }
+
+/** MEI não tem sócios (é o próprio empresário): não entra nos filtros/avisos de sócios faltando. */
+export const dispensaSocios = (c: { regime_tributario?: string | null }) => c.regime_tributario === 'mei'

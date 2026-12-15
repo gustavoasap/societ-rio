@@ -37,7 +37,7 @@ import { ClienteForm } from './ClienteForm'
 import { AtualizarTodas } from './AtualizarTodas'
 import { CadastroLote } from './CadastroLote'
 import { ConsultaIe } from './ConsultaIe'
-import { camposFaltando, socioSoNomeCpf } from './socios'
+import { camposFaltando, dispensaSocios, socioSoNomeCpf } from './socios'
 import { ImportarDocumentos } from './ImportarDocumentos'
 import { ConfigDrive } from './CriarPastaDrive'
 import { obterUrlDrive, procurarDocumentosDrive } from './drive'
@@ -225,6 +225,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
       if (fDocumento === 'sem_contrato' && docs.get(c.id)?.contrato) return false
       if (fDocumento === 'com_contrato' && !docs.get(c.id)?.contrato) return false
       if (fDocumento === 'sem_cartao' && docs.get(c.id)?.cartao) return false
+      if (fDocumento.startsWith('sem_socios') || fDocumento.startsWith('socios_')) if (dispensaSocios(c)) return false
       if (fDocumento === 'sem_socios' && (c.socios ?? []).length) return false
       if (fDocumento === 'socios_so_nome_cpf' && !(c.socios ?? []).some(socioSoNomeCpf)) return false
       if (fDocumento === 'socios_incompletos' && !(c.socios ?? []).some((x) => camposFaltando(x).length)) return false
@@ -291,9 +292,11 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
     }
     return r
   }, [ativos, certs])
-  const ativosSemSocios = useMemo(() => ativos.filter((c) => !(c.socios ?? []).length), [ativos])
-  const ativosSociosSoNomeCpf = useMemo(() => ativos.filter((c) => (c.socios ?? []).some(socioSoNomeCpf)).length, [ativos])
-  const ativosSociosIncompletos = useMemo(() => ativos.filter((c) => (c.socios ?? []).some((x) => camposFaltando(x).length)).length, [ativos])
+  // MEI não tem sócios: fica fora dos avisos de sócios faltando
+  const ativosComSocios = useMemo(() => ativos.filter((c) => !dispensaSocios(c)), [ativos])
+  const ativosSemSocios = useMemo(() => ativosComSocios.filter((c) => !(c.socios ?? []).length), [ativosComSocios])
+  const ativosSociosSoNomeCpf = useMemo(() => ativosComSocios.filter((c) => (c.socios ?? []).some(socioSoNomeCpf)).length, [ativosComSocios])
+  const ativosSociosIncompletos = useMemo(() => ativosComSocios.filter((c) => (c.socios ?? []).some((x) => camposFaltando(x).length)).length, [ativosComSocios])
   const semSociosComContrato = useMemo(() => ativosSemSocios.filter((c) => docs.get(c.id)?.contrato).length, [ativosSemSocios, docs])
 
   /** Procura os contratos/cartões nas pastas do Drive e lê os sócios dos contratos de quem ainda não tem sócios. */
@@ -481,7 +484,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
       { titulo: 'Número da inscrição', largura: 18, valor: (c) => c.inscricao },
       { titulo: 'Contrato Social', largura: 14, valor: (c) => (docs.get(c.id)?.contrato ? 'Sim' : 'Não') },
       { titulo: 'Cartão CNPJ', largura: 12, valor: (c) => (docs.get(c.id)?.cartao ? 'Sim' : 'Não') },
-      { titulo: 'Sócios preenchidos', largura: 12, valor: (c) => ((c.socios ?? []).length ? 'Sim' : 'Não') },
+      { titulo: 'Sócios preenchidos', largura: 12, valor: (c) => ((c.socios ?? []).length ? 'Sim' : dispensaSocios(c) ? 'MEI (não se aplica)' : 'Não') },
       { titulo: 'Sócios (CPF)', largura: 50, valor: (c) => (c.socios ?? []).map((x) => (x.cpf ? `${x.nome} (${x.cpf})` : x.nome)).join('; ') },
       ...ETAPAS.map((e) => ({ titulo: e.label, largura: 14, valor: (c: Cliente) => (c[e.campo] ? labelDe(OPCOES_ETAPA, c[e.campo]) : '') })),
       { titulo: 'Honorário mensal', tipo: 'moeda', largura: 15, valor: (c) => vigentes.get(c.id)?.valor ?? null },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cpfValido, socioPorNome } from './socios'
+import { cpfValido, dispensaSocios, socioPorNome } from './socios'
 
 describe('sócios do cadastro', () => {
   it('valida CPF pelos dígitos verificadores', () => {
@@ -24,5 +24,13 @@ describe('sócio só com CPF', () => {
     const r = mesclarSocios(atuais, [{ ...socioVazio(), nome: 'THIAGO FERNANDES RIBEIRO', cpf: '228.096.258-67', rua: 'RUA CARAPICUIBA', cep: '30692-570' }])
     expect(r).toHaveLength(1)
     expect(r[0]).toMatchObject({ nome: 'THIAGO FERNANDES RIBEIRO', rua: 'RUA CARAPICUIBA' })
+  })
+})
+
+describe('MEI', () => {
+  it('dispensa sócios só para MEI', () => {
+    expect(dispensaSocios({ regime_tributario: 'mei' })).toBe(true)
+    expect(dispensaSocios({ regime_tributario: 'simples' })).toBe(false)
+    expect(dispensaSocios({ regime_tributario: null })).toBe(false)
   })
 })
