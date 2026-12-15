@@ -77,7 +77,7 @@ export function ClienteExpandido({
   onHonorario: () => void
 }) {
   const [historico, setHistorico] = useState<Honorario[]>([])
-  const [form, setForm] = useState<{ valor: string; inicio: string; dia: string; descricao: string } | null>(null)
+  const [form, setForm] = useState<{ valor: string; abertura: string; inicio: string; dia: string; descricao: string } | null>(null)
   const [erro, setErro] = useState<string | null>(null)
   const [semForm, setSemForm] = useState<string | null>(null)
   const [salvando, setSalvando] = useState(false)
@@ -97,6 +97,8 @@ export function ClienteExpandido({
     setErro(null)
     setForm({
       valor: vigente ? moedaDigitada(String(vigente.valor).replace('.', ',')) : '',
+      // Sempre traz a data de abertura da empresa (Base de Clientes); se faltar, dá para informar aqui
+      abertura: c.data_abertura ?? '',
       // Competência a partir da qual vale: reajuste no mês seguinte; primeiro honorário no mês atual
       inicio: vigente ? somarMes(mesHoje(), 1) : mesHoje(),
       dia: String(vigente?.dia_vencimento ?? 10),
@@ -125,6 +127,13 @@ export function ClienteExpandido({
     })
     setSalvando(false)
     if (error) return setErro(error.message)
+    if ((form.abertura || null) !== (c.data_abertura ?? null)) {
+      const { error: e2 } = await supabase
+        .from('adm_clientes')
+        .update({ data_abertura: form.abertura || null })
+        .eq('id', c.id)
+      if (e2) return setErro(`Honorário gravado, mas a data de abertura não: ${e2.message}`)
+    }
     setForm(null)
     if (c.sem_honorario) await marcarSemHonorario(c.id, false)
     carregarHistorico()
@@ -345,7 +354,7 @@ export function ClienteExpandido({
         </div>
 
         {form && (
-          <div className="mt-3 grid items-end gap-2 rounded-xl bg-brand-50 p-3 ring-1 ring-brand-100 sm:grid-cols-[1fr_1fr_7rem_1.5fr_auto]">
+          <div className="mt-3 grid items-end gap-2 rounded-xl bg-brand-50 p-3 ring-1 ring-brand-100 sm:grid-cols-[1fr_12rem_1fr_7rem_1.5fr_auto]">
             <label>
               <span className="mb-1 block text-[0.6875rem] font-semibold text-slate-600">Valor mensal</span>
               <input
@@ -356,6 +365,12 @@ export function ClienteExpandido({
                 onChange={(e) => setForm({ ...form, valor: e.target.value })}
                 onBlur={(e) => setForm({ ...form, valor: moedaDigitada(e.target.value) })}
               />
+            </label>
+            <label>
+              <span className="mb-1 block text-[0.6875rem] font-semibold text-slate-600">
+                Data de abertura{!c.data_abertura && <span className="text-amber-600"> · não informada</span>}
+              </span>
+              <CampoData className="input" value={form.abertura} onChange={(v) => setForm({ ...form, abertura: v })} />
             </label>
             <label>
               <span className="mb-1 block text-[0.6875rem] font-semibold text-slate-600">A partir da competência</span>
@@ -384,12 +399,12 @@ export function ClienteExpandido({
               </button>
             </div>
             {vigente && (
-              <p className="text-xs text-brand-700 sm:col-span-5">
+              <p className="text-xs text-brand-700 sm:col-span-6">
                 Até a competência anterior continua valendo o honorário atual (relatórios e Controle de Honorários usam o valor antigo nesses meses); o
                 histórico é mantido.
               </p>
             )}
-            {erro && <p className="text-xs font-semibold text-rose-600 sm:col-span-5">{erro}</p>}
+            {erro && <p className="text-xs font-semibold text-rose-600 sm:col-span-6">{erro}</p>}
           </div>
         )}
 

@@ -5,9 +5,9 @@ import App from './App.tsx'
 import { avisarPortalAtualizado } from './lib/importar'
 
 // Portal atualizado com a página aberta: faixa no topo pedindo para recarregar (sem recarregar sozinho,
-// para não perder o que está sendo feito)
-window.addEventListener('vite:preloadError', (e) => {
-  e.preventDefault()
+// para não perder o que está sendo feito). Sem preventDefault: o erro segue para quem importou, que mostra a
+// mensagem certa; com preventDefault o import "dava certo" vazio e quebrava com "Cannot destructure ... undefined".
+window.addEventListener('vite:preloadError', () => {
   avisarPortalAtualizado()
 })
 window.addEventListener('portal:atualizado', () => {

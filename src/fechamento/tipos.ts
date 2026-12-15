@@ -105,6 +105,9 @@ export interface EmpresaFech {
   parceiro: string | null
   link_drive: string | null
   responsavel: string | null
+  /** Cliente suspenso (Base de Clientes): continua no controle, em aba separada */
+  suspenso_em?: string | null
+  suspenso_motivo?: string | null
 }
 
 export interface StatusFech {

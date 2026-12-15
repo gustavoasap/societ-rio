@@ -16,6 +16,9 @@ export interface ClienteHon {
   parceiro_id?: string | null
   sem_honorario: boolean
   sem_honorario_motivo: string | null
+  /** Cliente suspenso (Base de Clientes): continua no controle, mas em aba separada */
+  suspenso_em?: string | null
+  suspenso_motivo?: string | null
 }
 
 export interface HonorarioBase {

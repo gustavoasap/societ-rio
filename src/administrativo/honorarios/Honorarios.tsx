@@ -12,6 +12,7 @@ import {
   LineChart,
   ListChecks,
   LogOut,
+  PauseCircle,
   Pencil,
   Search,
   Settings,
@@ -61,7 +62,7 @@ import { ReajusteMassa } from './ReajusteMassa'
 import { MensalidadesParceiro, PeriodosParceiro } from './Parceiros'
 import { marcarSemHonorario } from '../acoes'
 
-type Aba = 'mes' | 'inadimplentes' | 'evolucao'
+type Aba = 'mes' | 'suspensos' | 'inadimplentes' | 'evolucao'
 
 const SERIES = [
   { id: 'previsto', label: 'Honorário total (a receber)', cor: '#6366f1' },
@@ -110,7 +111,7 @@ export function Honorarios({ session }: { session: Session }) {
         supabase
           .from('adm_clientes')
           .select(
-            'id, codigo, razao_social, nome_fantasia, cnpj, responsavel, status, data_abertura, parceiro_id, data_inicio_servicos, carencia_meses, sem_honorario, sem_honorario_motivo',
+            'id, codigo, razao_social, nome_fantasia, cnpj, responsavel, status, data_abertura, parceiro_id, data_inicio_servicos, carencia_meses, sem_honorario, sem_honorario_motivo, suspenso_em, suspenso_motivo',
           )
           .neq('status', 'encerrado')
           .order('codigo'),
@@ -224,8 +225,11 @@ export function Honorarios({ session }: { session: Session }) {
     return [...m.values()].map((g) => ({ ...g, total: g.linhas.reduce((s, l) => s + l.aberto, 0) }))
   }, [todas, hoje, desdeInad])
 
-  const doMes = useMemo(() => todas.filter((l) => l.competencia === mes), [todas, mes])
-  const resumo = useMemo(() => resumoDoMes(todas, mes, hoje), [todas, mes, hoje])
+  // Clientes suspensos continuam no controle, mas em aba própria (fora dos totais de "Honorários do mês")
+  const daAba = useMemo(() => todas.filter((l) => !!l.cliente.suspenso_em === (aba === 'suspensos')), [todas, aba])
+  const doMes = useMemo(() => daAba.filter((l) => l.competencia === mes), [daAba, mes])
+  const resumo = useMemo(() => resumoDoMes(daAba, mes, hoje), [daAba, mes, hoje])
+  const nSuspensos = useMemo(() => clientes.filter((c) => c.suspenso_em).length, [clientes])
   const semHonorario = useMemo(() => clientes.filter((c) => !(honsPorCliente.get(c.id) ?? []).length && !c.sem_honorario), [clientes, honsPorCliente])
   const confirmadosSem = useMemo(() => clientes.filter((c) => !(honsPorCliente.get(c.id) ?? []).length && c.sem_honorario), [clientes, honsPorCliente])
 
@@ -496,6 +500,7 @@ export function Honorarios({ session }: { session: Session }) {
           {(
             [
               { id: 'mes', label: 'Honorários do mês', icone: CalendarRange },
+              { id: 'suspensos', label: 'Suspensos', icone: PauseCircle, n: nSuspensos },
               { id: 'inadimplentes', label: 'Inadimplentes', icone: AlertTriangle, n: listaInad.length },
               { id: 'evolucao', label: 'Evolução', icone: LineChart },
             ] as const
@@ -514,8 +519,14 @@ export function Honorarios({ session }: { session: Session }) {
 
         {carregando ? (
           <p className="p-10 text-center text-sm text-slate-400">Carregando...</p>
-        ) : aba === 'mes' ? (
+        ) : aba === 'mes' || aba === 'suspensos' ? (
           <>
+            {aba === 'suspensos' && (
+              <p className="rounded-2xl bg-orange-50 px-4 py-3 text-sm text-orange-800 ring-1 ring-orange-200">
+                Clientes <b>suspensos</b> na Base de Clientes. Os honorários continuam sendo controlados aqui, separados dos totais de “Honorários do mês”.
+                {!nSuspensos && ' Nenhum cliente suspenso no momento.'}
+              </p>
+            )}
             <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200/70">
               <div className="flex items-center gap-1">
                 <button
@@ -568,7 +579,7 @@ export function Honorarios({ session }: { session: Session }) {
               ))}
             </div>
 
-            {porParceiro.length > 0 && (
+            {aba === 'mes' && porParceiro.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {porParceiro.map((g) => (
                   <button
@@ -589,7 +600,7 @@ export function Honorarios({ session }: { session: Session }) {
               </div>
             )}
 
-            {semHonorario.length > 0 && (
+            {aba === 'mes' && semHonorario.length > 0 && (
               <div className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-800 ring-1 ring-rose-200">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span>
@@ -627,7 +638,7 @@ export function Honorarios({ session }: { session: Session }) {
               </div>
             )}
 
-            {confirmadosSem.length > 0 && (
+            {aba === 'mes' && confirmadosSem.length > 0 && (
               <details className="rounded-2xl bg-white px-4 py-3 text-sm text-slate-600 ring-1 ring-slate-200/70">
                 <summary className="cursor-pointer font-semibold">{confirmadosSem.length} cliente(s) com “sem honorário” confirmado</summary>
                 <ul className="mt-2 grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
@@ -720,6 +731,12 @@ export function Honorarios({ session }: { session: Session }) {
                               <span className="font-mono text-xs text-slate-400">{String(l.cliente.codigo).padStart(3, '0')}</span>
                               <span className="font-semibold text-slate-800">{l.cliente.razao_social}</span>
                             </div>
+                            {l.cliente.suspenso_em && (
+                              <span className="mt-0.5 ml-9 inline-block rounded-full bg-orange-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-orange-700 ring-1 ring-orange-200">
+                                Suspenso desde {formatarData(l.cliente.suspenso_em)}
+                                {l.cliente.suspenso_motivo && ` · ${l.cliente.suspenso_motivo}`}
+                              </span>
+                            )}
                             {l.parceiro && (
                               <span className="mt-0.5 ml-9 inline-block rounded-full bg-violet-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-violet-700 ring-1 ring-violet-200">
                                 Responsabilidade do parceiro {l.parceiro.nome} · {l.parceiro.parcela}/{l.parceiro.total}
@@ -884,6 +901,11 @@ export function Honorarios({ session }: { session: Session }) {
                         <td className="py-2.5 pr-2 pl-5">
                           <span className="font-mono text-xs text-slate-400">{String(i.cliente.codigo).padStart(3, '0')}</span>{' '}
                           <span className="font-semibold text-slate-800">{i.cliente.razao_social}</span>
+                          {i.cliente.suspenso_em && (
+                            <span className="ml-2 rounded-full bg-orange-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-orange-700 ring-1 ring-orange-200">
+                              Suspenso
+                            </span>
+                          )}
                         </td>
                         <td className="px-2 py-2.5 text-xs text-slate-600">{i.cliente.responsavel ?? '—'}</td>
                         <td className="px-2 py-2.5">
