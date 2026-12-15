@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
   Loader2,
+  PauseCircle,
   ListChecks,
   ArrowDown,
   ArrowUp,
@@ -74,7 +75,7 @@ import {
 } from './tipos'
 import { CampoData } from '../components/CampoData'
 
-type Aba = 'painel' | 'ativos' | 'inativos'
+type Aba = 'painel' | 'ativos' | 'suspensos' | 'inativos'
 type Ordem = 'codigo' | 'razao_social' | 'honorario' | 'data_assinatura'
 
 const COR_ETAPA: Record<Etapa | 'vazio', string> = {
@@ -187,11 +188,13 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
   }, [carregar])
 
   const nomeParceiro = useCallback((id: string | null) => parceiros.find((p) => p.id === id)?.nome ?? '', [parceiros])
-  const ativos = useMemo(() => clientes.filter((c) => c.status !== 'encerrado'), [clientes])
+  // Suspensos (contrato ativo, atendimento suspenso) ficam numa aba própria, fora dos ativos
+  const ativos = useMemo(() => clientes.filter((c) => c.status !== 'encerrado' && !c.suspenso_em), [clientes])
+  const suspensos = useMemo(() => clientes.filter((c) => c.status !== 'encerrado' && c.suspenso_em), [clientes])
   const inativos = useMemo(() => clientes.filter((c) => c.status === 'encerrado'), [clientes])
 
   const lista = useMemo(() => {
-    const base = aba === 'inativos' ? inativos : ativos
+    const base = aba === 'inativos' ? inativos : aba === 'suspensos' ? suspensos : ativos
     const t = busca.trim().toLowerCase()
     const dig = t.replace(/\D/g, '')
     const filtrada = base.filter((c) => {
@@ -251,7 +254,25 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
       const r = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'pt-BR')
       return ordem.asc ? r : -r
     })
-  }, [aba, ativos, inativos, busca, fStatus, fParceiro, fSegmento, fRegime, fInscricao, fPendencia, fHonorario, fDocumento, docs, certs, ordem, vigentes])
+  }, [
+    aba,
+    ativos,
+    suspensos,
+    inativos,
+    busca,
+    fStatus,
+    fParceiro,
+    fSegmento,
+    fRegime,
+    fInscricao,
+    fPendencia,
+    fHonorario,
+    fDocumento,
+    docs,
+    certs,
+    ordem,
+    vigentes,
+  ])
 
   // Alteração em lote (nunca na Base espelho).
   // Tipo de inscrição: só quem tem o número e está sem tipo; os outros campos, qualquer empresa da lista
@@ -323,6 +344,17 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
       .from('adm_clientes')
       .update({ [campo]: valor })
       .eq('id', c.id)
+    if (error) {
+      setErro(error.message)
+      carregar()
+    }
+  }
+
+  /** Suspende (motivo + data) ou reativa (motivo null) o cliente. */
+  async function suspender(c: Cliente, motivo: string | null, data: string | null) {
+    const dados = motivo ? { suspenso_em: data ?? hojeISO(), suspenso_motivo: motivo } : { suspenso_em: null, suspenso_motivo: null }
+    setClientes((l) => l.map((x) => (x.id === c.id ? { ...x, ...dados } : x)))
+    const { error } = await supabase.from('adm_clientes').update(dados).eq('id', c.id)
     if (error) {
       setErro(error.message)
       carregar()
@@ -502,6 +534,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
   const ABAS: { id: Aba; label: string; icone: typeof Users; n?: number }[] = [
     ...(espelho ? [] : [{ id: 'painel' as const, label: 'Painel', icone: LayoutDashboard }]),
     { id: 'ativos', label: 'Clientes ativos', icone: Users, n: ativos.length },
+    { id: 'suspensos', label: 'Suspensos', icone: PauseCircle, n: suspensos.length },
     { id: 'inativos', label: 'Inativos', icone: Archive, n: inativos.length },
   ]
 
@@ -1089,6 +1122,14 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                                   : labelDe(STATUS_CLIENTE, c.status)}
                               </span>
                               {c.situacao_encerramento && <div className="mt-1 pl-1 text-xs font-semibold text-rose-600">{c.situacao_encerramento}</div>}
+                              {c.suspenso_em && c.status !== 'encerrado' && (
+                                <div className="mt-1 max-w-56">
+                                  <span className="inline-block rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap text-orange-700">
+                                    Suspenso desde {formatarData(c.suspenso_em)}
+                                  </span>
+                                  {c.suspenso_motivo && <div className="mt-0.5 pl-1 text-xs text-orange-700">{c.suspenso_motivo}</div>}
+                                </div>
+                              )}
                             </td>
                             <td className="px-3 py-3 whitespace-nowrap text-slate-600 tabular-nums">{formatarData(c.data_assinatura)}</td>
                             <td className={`px-3 py-3 text-right font-semibold whitespace-nowrap text-slate-900 tabular-nums ${espelho ? 'hidden' : ''}`}>
@@ -1171,6 +1212,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                                   vigente={v}
                                   onCampo={(campo, valor) => atualizarCampo(c, campo, valor)}
                                   onStatus={(st) => mudarStatus(c, st)}
+                                  onSuspender={(motivo, data) => suspender(c, motivo, data)}
                                   onHonorario={carregar}
                                 />
                               </td>
@@ -1182,7 +1224,11 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
                     {lista.length === 0 && (
                       <tr>
                         <td colSpan={modoLote ? 9 : 8} className="p-10 text-center text-sm text-slate-400">
-                          {aba === 'inativos' ? 'Nenhum cliente inativo com esses filtros.' : 'Nenhum cliente encontrado com esses filtros.'}
+                          {aba === 'inativos'
+                            ? 'Nenhum cliente inativo com esses filtros.'
+                            : aba === 'suspensos'
+                              ? 'Nenhum cliente suspenso com esses filtros.'
+                              : 'Nenhum cliente encontrado com esses filtros.'}
                         </td>
                       </tr>
                     )}
@@ -1191,7 +1237,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
                 <span>
-                  {lista.length} de {aba === 'inativos' ? inativos.length : ativos.length} cliente(s)
+                  {lista.length} de {aba === 'inativos' ? inativos.length : aba === 'suspensos' ? suspensos.length : ativos.length} cliente(s)
                 </span>
                 <span className="flex flex-wrap items-center gap-3">
                   {(['concluida', 'pdf_enviado', 'pendente', 'na'] as const).map((k) => (

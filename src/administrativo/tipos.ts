@@ -46,6 +46,9 @@ export interface Cliente {
   parceiro_id: string | null
   /** Confirmado que nenhum parceiro indicou (parceiro_id nulo sem isto = parceiro não informado) */
   sem_parceiro?: boolean
+  /** Atendimento suspenso (ex.: falta de pagamento), com o contrato ainda ativo. Nulo = não suspenso */
+  suspenso_em?: string | null
+  suspenso_motivo?: string | null
   regime_tributario: string | null
   segmento: string | null
   tipo_inscricao: string | null

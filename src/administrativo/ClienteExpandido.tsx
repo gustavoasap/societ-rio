@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Building2, Check, CircleDollarSign, History, Plus, Trash2 } from 'lucide-react'
+import { Building2, Check, CircleDollarSign, History, PauseCircle, PlayCircle, Plus, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { formatarData, lerNumeroBR, moedaDigitada } from '../lib/format'
 import { CampoData, CampoMes } from '../components/CampoData'
@@ -44,6 +44,8 @@ const COR_STATUS_SELECT: Record<StatusCliente, string> = {
   encerrado: 'border-slate-200 bg-slate-100 text-slate-600',
 }
 
+const MOTIVOS_SUSPENSAO = ['Falta de pagamento', 'A pedido do cliente', 'Documentação pendente', 'Outro']
+
 function Cartao({ numero, titulo, ok, cor, children }: { numero: number; titulo: string; ok: boolean; cor: string; children: React.ReactNode }) {
   return (
     <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-3">
@@ -61,6 +63,7 @@ export function ClienteExpandido({
   vigente,
   onCampo,
   onStatus,
+  onSuspender,
   onHonorario,
 }: {
   cliente: Cliente
@@ -68,6 +71,8 @@ export function ClienteExpandido({
   /** Grava um campo do cliente (certificado, procuração, onboarding, data de assinatura). */
   onCampo: (campo: keyof Cliente, valor: string | null) => void
   onStatus: (status: StatusCliente) => void
+  /** Suspende (motivo e data) ou reativa (motivo null) o cliente. */
+  onSuspender: (motivo: string | null, data: string | null) => void
   /** Chamado depois de gravar um honorário, para recarregar a lista. */
   onHonorario: () => void
 }) {
@@ -77,6 +82,7 @@ export function ClienteExpandido({
   const [semForm, setSemForm] = useState<string | null>(null)
   const [salvando, setSalvando] = useState(false)
   const [detalhes, setDetalhes] = useState(false)
+  const [suspensao, setSuspensao] = useState<{ motivo: string; outro: string; data: string } | null>(null)
 
   const carregarHistorico = useCallback(async () => {
     const { data } = await supabase.from('adm_honorarios').select('*').eq('cliente_id', c.id).order('vigencia_inicio', { ascending: false })
@@ -224,6 +230,83 @@ export function ClienteExpandido({
           </>
         )}
       </div>
+
+      {!encerrado && (
+        <div
+          className={`mt-3 rounded-xl border p-3 text-sm ${c.suspenso_em ? 'border-orange-200 bg-orange-50 text-orange-900' : 'border-slate-100 bg-slate-50/60'}`}
+        >
+          {c.suspenso_em ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <PauseCircle className="h-4 w-4 text-orange-600" />
+              <span>
+                <b>Cliente suspenso</b> desde {formatarData(c.suspenso_em)}
+                {c.suspenso_motivo ? ` · ${c.suspenso_motivo}` : ''}
+              </span>
+              <span className="flex-1" />
+              <button
+                className="btn-secondary btn-sm bg-white"
+                onClick={() => confirm(`Reativar ${c.razao_social}? Ele volta para Clientes ativos.`) && onSuspender(null, null)}
+              >
+                <PlayCircle className="h-3.5 w-3.5" />
+                Reativar cliente
+              </button>
+            </div>
+          ) : suspensao ? (
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="block">
+                <span className="mb-1 block text-[0.6875rem] font-semibold text-slate-500">Motivo da suspensão</span>
+                <Select
+                  value={suspensao.motivo}
+                  onChange={(v) => setSuspensao({ ...suspensao, motivo: v })}
+                  opcoes={MOTIVOS_SUSPENSAO.map((m) => ({ value: m, label: m }))}
+                  className="input w-56 py-1.5 text-sm"
+                />
+              </label>
+              {suspensao.motivo === 'Outro' && (
+                <label className="block">
+                  <span className="mb-1 block text-[0.6875rem] font-semibold text-slate-500">Qual?</span>
+                  <input
+                    className="input w-64 py-1.5 text-sm"
+                    value={suspensao.outro}
+                    onChange={(e) => setSuspensao({ ...suspensao, outro: e.target.value })}
+                    placeholder="Descreva o motivo"
+                    autoFocus
+                  />
+                </label>
+              )}
+              <label className="block">
+                <span className="mb-1 block text-[0.6875rem] font-semibold text-slate-500">A partir de</span>
+                <CampoData className="input w-40 py-1.5 text-sm" value={suspensao.data} onChange={(v) => setSuspensao({ ...suspensao, data: v })} />
+              </label>
+              <button
+                className="btn-primary btn-sm"
+                disabled={!suspensao.data || (suspensao.motivo === 'Outro' && !suspensao.outro.trim())}
+                onClick={() => {
+                  onSuspender(suspensao.motivo === 'Outro' ? suspensao.outro.trim() : suspensao.motivo, suspensao.data)
+                  setSuspensao(null)
+                }}
+              >
+                Suspender
+              </button>
+              <button className="btn-secondary btn-sm" onClick={() => setSuspensao(null)}>
+                Cancelar
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-slate-500">Atendimento normal.</span>
+              <span className="flex-1" />
+              <button
+                className="btn-secondary btn-sm hover:text-orange-700"
+                onClick={() => setSuspensao({ motivo: MOTIVOS_SUSPENSAO[0], outro: '', data: new Date().toLocaleDateString('sv-SE') })}
+              >
+                <PauseCircle className="h-3.5 w-3.5" />
+                Suspender cliente
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="mt-3 rounded-xl border border-slate-100 bg-slate-50/60 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
