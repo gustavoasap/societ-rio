@@ -36,7 +36,6 @@ export function Layout({ nome, primeiroNome, children }: { nome: string; primeir
       acoes={<BotaoGuia rota={rota} />}
       secao={{ titulo: 'Financeiro', itens: SECAO }}
       novoLancamento={() => abrirLancamento()}
-      saudacao={rota === '/' ? { data: hojeTexto, titulo: `${saudacao()}, ${primeiroNome}` } : undefined}
       barra={[
         { label: 'Resumo', icone: House, para: BASE, ativo: rota === '/' },
         { label: 'Lançamentos', icone: ArrowLeftRight, para: abs('/lancamentos'), ativo: ativo('/lancamentos') },
@@ -47,7 +46,7 @@ export function Layout({ nome, primeiroNome, children }: { nome: string; primeir
     >
       <div className="mx-auto max-w-7xl px-4 pt-5 pb-menu sm:px-6 lg:px-8 lg:pt-7 lg:pb-12">
         {rota === '/' && (
-          <div className="mb-6 hidden lg:block">
+          <div className="mb-5">
             <p className="text-sm text-slate-500 first-letter:uppercase">{hojeTexto}</p>
             <h1 className="mt-0.5 text-2xl font-semibold tracking-tight text-slate-900">
               {saudacao()}, {primeiroNome}

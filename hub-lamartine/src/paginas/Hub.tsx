@@ -32,7 +32,6 @@ export function Hub({ nomeCompleto }: { nomeCompleto: string }) {
       nomeCompleto={nomeCompleto}
       trilha={['Início']}
       titulo="Hub Lamartine"
-      saudacao={{ data: hoje, titulo: `${saudacao()}, ${primeiro}` }}
       barra={[
         { label: 'Início', icone: House, para: '/', ativo: true },
         { label: 'Financeiro', icone: Wallet, para: '/financeiro' },
@@ -41,7 +40,7 @@ export function Hub({ nomeCompleto }: { nomeCompleto: string }) {
       ]}
     >
       <main className="mx-auto max-w-7xl space-y-8 px-4 pt-5 pb-menu sm:px-6 lg:px-8 lg:pt-7 lg:pb-12">
-        <div className="hidden lg:block">
+        <div>
           <p className="text-sm text-slate-500 first-letter:uppercase">{hoje}</p>
           <h1 className="mt-0.5 text-2xl font-semibold tracking-tight text-slate-900">
             {saudacao()}, {primeiro}
@@ -61,7 +60,7 @@ export function Hub({ nomeCompleto }: { nomeCompleto: string }) {
         {/* ---------------------------------------------- módulos */}
         <section>
           <h2 className="mb-2 text-sm font-medium text-slate-500">Módulos</h2>
-          <div className="grid grid-cols-1 overflow-hidden rounded-2xl border border-slate-200/80 bg-superficie shadow-cartao md:grid-cols-2">
+          <div className="grid grid-cols-1 overflow-hidden rounded-xl border border-slate-200 bg-superficie md:grid-cols-2">
             {MODULOS.map((m, i) => (
               <LinhaModulo key={m.titulo} m={m} i={i} />
             ))}
@@ -84,7 +83,7 @@ export function Hub({ nomeCompleto }: { nomeCompleto: string }) {
 function LinhaModulo({ m, i }: { m: (typeof MODULOS)[number]; i: number }) {
   const dentro = (
     <>
-      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${m.para ? 'bg-azul-50 text-azul-700 ring-1 ring-azul-100' : 'bg-slate-50 text-slate-400 ring-1 ring-slate-200/70'}`}>
+      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 ${m.para ? 'text-azul-700' : 'text-slate-400'}`}>
         <m.icone className="h-[1.125rem] w-[1.125rem]" />
       </span>
       <span className="min-w-0 flex-1">
@@ -148,7 +147,7 @@ function ResumoFinanceiro() {
     () => ({ contas: contas.dados ?? [], categorias: categorias.dados ?? [], pessoas: pessoas.dados ?? [], nome: '', abrirLancamento: () => {} }),
     [contas.dados, categorias.dados, pessoas.dados],
   )
-  if (contas.carregando || categorias.carregando || pessoas.carregando) return <CartaoResumo azul titulo="Financeiro" icone={Wallet} para="/financeiro" carregando />
+  if (contas.carregando || categorias.carregando || pessoas.carregando) return <CartaoResumo titulo="Financeiro" icone={Wallet} para="/financeiro" carregando />
   return (
     <Contexto.Provider value={ctx}>
       <ResumoFinanceiroDados />
@@ -158,35 +157,35 @@ function ResumoFinanceiro() {
 
 function ResumoFinanceiroDados() {
   const p = usePlano()
-  if (!p.dados) return <CartaoResumo azul titulo="Financeiro" icone={Wallet} para="/financeiro" carregando={p.carregando} />
+  if (!p.dados) return <CartaoResumo titulo="Financeiro" icone={Wallet} para="/financeiro" carregando={p.carregando} />
   const d = p.dados.disponivel
   const limite = d.renda - d.separar
   const fracao = limite > 0 ? d.gasto / limite : 1
   const semRenda = p.dados.plano.renda.total === 0 && d.renda === 0
   return (
-    <CartaoResumo azul titulo="Financeiro" icone={Wallet} para="/financeiro">
+    <CartaoResumo titulo="Financeiro" icone={Wallet} para="/financeiro">
       {semRenda ? (
-        <p className="text-sm text-white/85">Cadastre seu salário em Fixos e salário para ver quanto ainda pode gastar no mês.</p>
+        <p className="text-sm text-slate-600">Cadastre seu salário em Fixos e salário para ver quanto ainda pode gastar no mês.</p>
       ) : (
         <>
-          <div className="text-sm text-white/70">Ainda posso gastar este mês</div>
-          <div className={`mt-1 text-4xl font-semibold tracking-tight sm:text-5xl ${d.disponivel < 0 ? 'text-rose-200' : 'text-white'}`}>{moeda(d.disponivel)}</div>
-          <div className="mt-1 text-sm text-white/75">
+          <div className="rotulo">Ainda posso gastar este mês</div>
+          <div className={`mt-1 text-4xl font-semibold tracking-tight ${d.disponivel < 0 ? 'text-rose-700' : 'text-slate-900'}`}>{moeda(d.disponivel)}</div>
+          <div className="mt-1 text-sm text-slate-500">
             {d.disponivel > 0 ? (
               <>
-                cerca de <span className="font-semibold text-white">{moeda(d.porDia)}</span> por dia nos próximos {d.diasRestantes} dias
+                cerca de <span className="font-medium text-slate-800">{moeda(d.porDia)}</span> por dia nos próximos {d.diasRestantes} dias
               </>
             ) : (
               'Passou do limite do mês: segure os gastos variáveis.'
             )}
           </div>
-          <div className="mt-5">
-            <Progresso fracao={fracao} sobreAzul cor={fracao > 0.9 ? 'bg-amber-300' : 'bg-white'} alerta={d.disponivel < 0} />
+          <div className="mt-4">
+            <Progresso fracao={fracao} cor={fracao > 0.9 ? 'bg-amber-500' : 'bg-azul-600'} alerta={d.disponivel < 0} />
           </div>
-          <div className="mt-5 grid grid-cols-3 divide-x divide-white/15 rounded-xl bg-white/10">
-            <Mini rotulo="Renda do mês" valor={d.renda} />
-            <Mini rotulo="(−) Separar" valor={d.separar} />
-            <Mini rotulo="(−) Já gasto" valor={d.gasto} />
+          <div className="mt-4 grid grid-cols-3 divide-x divide-slate-200 rounded-lg border border-slate-200">
+            <Mini rotulo="Renda do mês" valor={d.renda} cor="text-emerald-700" />
+            <Mini rotulo="(−) Separar" valor={d.separar} cor="text-slate-900" />
+            <Mini rotulo="(−) Já gasto" valor={d.gasto} cor="text-slate-900" />
           </div>
         </>
       )}
@@ -194,11 +193,11 @@ function ResumoFinanceiroDados() {
   )
 }
 
-function Mini({ rotulo, valor }: { rotulo: string; valor: number }) {
+function Mini({ rotulo, valor, cor }: { rotulo: string; valor: number; cor: string }) {
   return (
-    <div className="min-w-0 px-3 py-2.5">
-      <div className="truncate text-xs text-white/60">{rotulo}</div>
-      <div className="truncate text-sm font-semibold text-white">{moeda(valor)}</div>
+    <div className="min-w-0 px-2.5 py-2">
+      <div className="truncate text-xs text-slate-500">{rotulo}</div>
+      <div className={`truncate text-sm font-medium ${cor}`}>{moeda(valor)}</div>
     </div>
   )
 }
@@ -231,21 +230,20 @@ function ResumoObjetivos() {
   )
 }
 
-function CartaoResumo({ titulo, icone: I, para, carregando, azul = false, children }: { titulo: string; icone: LucideIcon; para: string; carregando?: boolean; azul?: boolean; children?: ReactNode }) {
-  const osso = azul ? 'bg-white/15' : 'bg-slate-100'
+function CartaoResumo({ titulo, icone: I, para, carregando, children }: { titulo: string; icone: LucideIcon; para: string; carregando?: boolean; children?: ReactNode }) {
   return (
-    <Link para={para} className={azul ? 'destaque block h-full transition-[filter] hover:brightness-110 sm:p-6' : 'cartao block h-full transition-colors hover:border-slate-300'}>
+    <Link para={para} className="cartao block h-full transition-colors hover:border-slate-300">
       <div className="mb-3 flex items-center justify-between">
-        <span className={`flex items-center gap-2 text-sm font-medium ${azul ? 'text-white/80' : 'text-slate-900'}`}>
-          <I className={`h-4 w-4 ${azul ? '' : 'text-azul-600'}`} /> {titulo}
+        <span className="flex items-center gap-2 text-sm font-medium text-slate-900">
+          <I className="h-4 w-4 text-slate-500" /> {titulo}
         </span>
-        <ChevronRight className={`h-4 w-4 ${azul ? 'text-white/60' : 'text-slate-400'}`} />
+        <ChevronRight className="h-4 w-4 text-slate-400" />
       </div>
       {carregando ? (
         <div className="space-y-2.5">
-          <div className={`h-3 w-32 animate-pulse rounded ${osso}`} />
-          <div className={`h-9 w-48 animate-pulse rounded ${osso}`} />
-          <div className={`h-2 w-full animate-pulse rounded ${osso}`} />
+          <div className="h-3 w-32 animate-pulse rounded bg-slate-100" />
+          <div className="h-9 w-48 animate-pulse rounded bg-slate-100" />
+          <div className="h-2 w-full animate-pulse rounded bg-slate-100" />
         </div>
       ) : (
         children

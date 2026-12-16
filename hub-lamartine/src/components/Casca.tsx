@@ -112,10 +112,10 @@ export function Estrelas({ className = '' }: { className?: string }) {
   )
 }
 
-export function Marca({ tamanho = 'h-8 w-8', sobreAzul = false }: { tamanho?: string; sobreAzul?: boolean }) {
+export function Marca({ tamanho = 'h-7 w-7' }: { tamanho?: string }) {
   return (
-    <span className={`flex ${tamanho} shrink-0 items-center justify-center rounded-lg ${sobreAzul ? 'bg-white/12 text-white ring-1 ring-white/20' : 'bg-cruzeiro text-white'}`}>
-      <Estrelas className="h-[78%] w-[78%]" />
+    <span className={`flex ${tamanho} shrink-0 items-center justify-center rounded-md bg-marca text-white`}>
+      <Estrelas className="h-[82%] w-[82%]" />
     </span>
   )
 }
@@ -146,7 +146,6 @@ export function Casca({
   barra,
   secao,
   novoLancamento,
-  saudacao,
   children,
 }: {
   nomeCompleto: string
@@ -159,8 +158,6 @@ export function Casca({
   /** itens do módulo aberto, no menu lateral (caminhos absolutos) */
   secao?: { titulo: string; itens: { para: string; label: string; icone: LucideIcon; grupo: string }[] }
   novoLancamento?: () => void
-  /** data e saudação: no celular aparecem na faixa azul do topo */
-  saudacao?: { data: string; titulo: string }
   children: ReactNode
 }) {
   const caminho = useCaminho()
@@ -196,18 +193,15 @@ export function Casca({
   return (
     <div className={`min-h-dvh lg:grid ${recolhido ? 'lg:grid-cols-[3.5rem_minmax(0,1fr)]' : 'lg:grid-cols-[15rem_minmax(0,1fr)]'}`}>
       {/* ------------------------------------------------ menu lateral (computador) */}
-      <aside className="sticky top-0 hidden h-dvh flex-col bg-cruzeiro text-white lg:flex" aria-label="Menu">
-        <div className={`flex h-16 shrink-0 items-center gap-2.5 ${recolhido ? 'justify-center px-2' : 'px-4'}`}>
+      <aside className="sticky top-0 hidden h-dvh flex-col border-r border-slate-200 bg-superficie lg:flex" aria-label="Menu">
+        <div className={`flex h-14 shrink-0 items-center gap-2.5 ${recolhido ? 'justify-center px-2' : 'px-4'}`}>
           {!recolhido && (
             <Link para="~/" className="flex min-w-0 items-center gap-2.5" title="Início do hub">
-              <Marca sobreAzul />
-              <span className="min-w-0 leading-tight">
-                <span className="block truncate text-[0.9375rem] font-semibold tracking-tight">Hub Lamartine</span>
-                <span className="block truncate text-xs text-white/55">{nomeCompleto}</span>
-              </span>
+              <Marca />
+              <span className="truncate text-sm font-semibold text-slate-900">Hub Lamartine</span>
             </Link>
           )}
-          <button className={`icon-btn h-8 w-8 text-white/60 hover:bg-white/10 hover:text-white ${recolhido ? '' : 'ml-auto'}`} onClick={alternarMenu} aria-label={recolhido ? 'Abrir menu' : 'Recolher menu'} title={recolhido ? 'Abrir menu' : 'Recolher menu'}>
+          <button className={`icon-btn h-8 w-8 ${recolhido ? '' : 'ml-auto'}`} onClick={alternarMenu} aria-label={recolhido ? 'Abrir menu' : 'Recolher menu'} title={recolhido ? 'Abrir menu' : 'Recolher menu'}>
             {recolhido ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
           </button>
         </div>
@@ -215,7 +209,7 @@ export function Casca({
         <nav className={`flex min-h-0 flex-1 flex-col gap-px overflow-y-auto pb-3 ${recolhido ? 'px-2' : 'px-3'}`}>
           <ItemMenu para="/" label="Início" icone={House} ativo={caminho === '/'} recolhido={recolhido} />
           <button
-            className={`flex items-center gap-2.5 rounded-lg py-2 text-sm text-white/75 transition-colors hover:bg-white/10 hover:text-white ${recolhido ? 'justify-center px-0' : 'px-2.5'}`}
+            className={`flex items-center gap-2.5 rounded-md py-1.5 text-sm text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 ${recolhido ? 'justify-center px-0' : 'px-2.5'}`}
             onClick={() => setBusca(true)}
             title="Buscar (⌘K)"
           >
@@ -223,7 +217,7 @@ export function Casca({
             {!recolhido && (
               <>
                 Buscar
-                <kbd className="ml-auto rounded bg-white/10 px-1.5 font-mono text-[0.6875rem] text-white/60">⌘K</kbd>
+                <kbd className="ml-auto font-mono text-xs text-slate-400">⌘K</kbd>
               </>
             )}
           </button>
@@ -235,14 +229,14 @@ export function Casca({
             ) : (
               <span
                 key={m.titulo}
-                className={`flex items-center gap-2.5 rounded-lg py-2 text-sm text-white/40 ${recolhido ? 'justify-center px-0' : 'px-2.5'}`}
+                className={`flex items-center gap-2.5 rounded-md py-1.5 text-sm text-slate-400 ${recolhido ? 'justify-center px-0' : 'px-2.5'}`}
                 title={`${m.titulo} (em breve)`}
               >
                 <m.icone className="h-4 w-4 shrink-0" />
                 {!recolhido && (
                   <>
                     <span className="min-w-0 flex-1 truncate">{m.curto}</span>
-                    <span className="text-[0.6875rem] whitespace-nowrap text-white/40">em breve</span>
+                    <span className="text-xs whitespace-nowrap">em breve</span>
                   </>
                 )}
               </span>
@@ -258,14 +252,14 @@ export function Casca({
             ))}
         </nav>
 
-        <div className={`shrink-0 space-y-2 border-t border-white/10 py-3 ${recolhido ? 'px-2' : 'px-3'}`}>
-          <SeletorTema compacto={recolhido} sobreAzul />
+        <div className={`shrink-0 space-y-2 border-t border-slate-200 py-3 ${recolhido ? 'px-2' : 'px-3'}`}>
+          <SeletorTema compacto={recolhido} />
           <div className={`flex items-center gap-2 ${recolhido ? 'flex-col' : ''}`}>
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-xs font-semibold text-cruzeiro" title={nomeCompleto}>
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-700" title={nomeCompleto}>
               {nomeCompleto.charAt(0)}
             </span>
-            {!recolhido && <span className="min-w-0 flex-1 truncate text-sm text-white/85">{nomeCompleto}</span>}
-            <button className="icon-btn h-8 w-8 text-white/60 hover:bg-white/10 hover:text-white" onClick={sair} title="Sair" aria-label="Sair">
+            {!recolhido && <span className="min-w-0 flex-1 truncate text-sm text-slate-700">{nomeCompleto}</span>}
+            <button className="icon-btn h-8 w-8" onClick={sair} title="Sair" aria-label="Sair">
               <LogOut className="h-4 w-4" />
             </button>
           </div>
@@ -274,12 +268,12 @@ export function Casca({
 
       <div className="min-w-0">
         {/* ------------------------------------------------ barra de topo */}
-        <header className="safe-top sticky top-0 z-30 bg-cruzeiro text-white lg:border-b lg:border-slate-200 lg:bg-fundo/85 lg:text-slate-900 lg:backdrop-blur-md [&_.icon-btn]:text-white/85 [&_.icon-btn:hover]:bg-white/10 [&_.icon-btn:hover]:text-white lg:[&_.icon-btn]:text-slate-500 lg:[&_.icon-btn:hover]:bg-slate-100 lg:[&_.icon-btn:hover]:text-slate-900">
-          <div className="mx-auto flex h-14 max-w-7xl items-center gap-2 px-4 sm:px-6 lg:h-16 lg:px-8">
+        <header className="safe-top sticky top-0 z-30 border-b border-slate-200 bg-fundo/90 backdrop-blur-md">
+          <div className="mx-auto flex h-14 max-w-7xl items-center gap-2 px-4 sm:px-6 lg:px-8">
             <Link para="~/" className="lg:hidden" aria-label="Início do hub" title="Início do hub">
-              <Marca sobreAzul />
+              <Marca />
             </Link>
-            <h1 className="min-w-0 truncate pl-1 text-base font-semibold lg:hidden">{titulo}</h1>
+            <h1 className="min-w-0 truncate pl-1 text-base font-semibold text-slate-900 lg:hidden">{titulo}</h1>
             <p className="hidden min-w-0 truncate text-sm text-slate-500 lg:block">
               {['Hub', ...trilha].map((t, i, a) => (
                 <span key={i}>
@@ -309,17 +303,11 @@ export function Casca({
           </div>
         </header>
 
-        {saudacao && (
-          <div className="relative isolate overflow-hidden bg-cruzeiro px-4 pt-1 pb-14 text-white sm:px-6 lg:hidden">
-            <p className="text-sm text-white/65 first-letter:uppercase">{saudacao.data}</p>
-            <p className="mt-0.5 text-2xl font-semibold tracking-tight">{saudacao.titulo}</p>
-          </div>
-        )}
-        <div className={saudacao ? 'relative -mt-12 lg:mt-0' : ''}>{children}</div>
+        {children}
       </div>
 
       {/* ------------------------------------------------ barra inferior (celular e tablet) */}
-      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/80 bg-superficie/90 shadow-[0_-8px_24px_-16px_rgb(13_22_49/0.25)] backdrop-blur-xl lg:hidden" aria-label="Navegação">
+      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-superficie/95 backdrop-blur-md lg:hidden" aria-label="Navegação">
         <div className={`mx-auto grid max-w-lg items-center px-1 pt-1.5 pb-1`} style={{ gridTemplateColumns: `repeat(${barra.length}, minmax(0, 1fr))` }}>
           {barra.map((b) => (
             <BotaoBarra key={b.label} item={b} />
@@ -333,16 +321,16 @@ export function Casca({
 }
 
 function Grupo({ children, recolhido }: { children: ReactNode; recolhido: boolean }) {
-  if (recolhido) return <div className="mx-2 my-2 border-t border-white/10" />
-  return <div className="px-2.5 pt-5 pb-1.5 text-[0.6875rem] font-medium tracking-wide text-white/45">{children}</div>
+  if (recolhido) return <div className="mx-2 my-2 border-t border-slate-200" />
+  return <div className="px-2.5 pt-4 pb-1 text-xs font-medium text-slate-400">{children}</div>
 }
 
 function ItemMenu({ para, label, icone: I, ativo, recolhido }: { para: string; label: string; icone: LucideIcon; ativo: boolean; recolhido: boolean }) {
   return (
     <Link
       para={`~${para}`}
-      className={`relative flex items-center gap-2.5 rounded-lg py-2 text-sm transition-colors ${recolhido ? 'justify-center px-0' : 'px-2.5'} ${
-        ativo ? 'bg-white/15 font-medium text-white' : 'text-white/75 hover:bg-white/10 hover:text-white'
+      className={`flex items-center gap-2.5 rounded-md py-1.5 text-sm transition-colors ${recolhido ? 'justify-center px-0' : 'px-2.5'} ${
+        ativo ? 'bg-azul-50 font-medium text-azul-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
       }`}
       aria-current={ativo ? 'page' : undefined}
       title={recolhido ? label : undefined}
@@ -357,17 +345,15 @@ function BotaoBarra({ item: b }: { item: ItemBarra }) {
   if (b.principal)
     return (
       <div className="flex justify-center">
-        <button className="flex h-12 w-12 cursor-pointer items-center justify-center rounded-2xl bg-cruzeiro text-white shadow-destaque transition-transform active:scale-95" onClick={b.onClick} aria-label={b.label}>
+        <button className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl bg-marca text-white active:scale-95" onClick={b.onClick} aria-label={b.label}>
           <b.icone className="h-6 w-6" />
         </button>
       </div>
     )
-  const cls = `flex min-w-0 flex-col items-center gap-1 py-0.5 text-[0.6875rem] font-medium ${b.ativo ? 'text-azul-700' : 'text-slate-500'}`
+  const cls = `flex min-w-0 flex-col items-center gap-0.5 py-1 text-[0.6875rem] font-medium ${b.ativo ? 'text-azul-700' : 'text-slate-500'}`
   const dentro = (
     <>
-      <span className={`flex h-7 w-12 items-center justify-center rounded-full transition-colors ${b.ativo ? 'bg-azul-100' : ''}`}>
-        <b.icone className="h-[1.3rem] w-[1.3rem]" strokeWidth={b.ativo ? 2.2 : 1.8} />
-      </span>
+      <b.icone className="h-[1.375rem] w-[1.375rem]" strokeWidth={b.ativo ? 2.2 : 1.8} />
       <span className="max-w-full truncate">{b.label}</span>
     </>
   )
@@ -390,34 +376,26 @@ const TEMAS: { valor: Tema; label: string; icone: LucideIcon }[] = [
   { valor: 'sistema', label: 'Auto', icone: Monitor },
 ]
 
-export function SeletorTema({ compacto = false, sobreAzul = false }: { compacto?: boolean; sobreAzul?: boolean }) {
+export function SeletorTema({ compacto = false }: { compacto?: boolean }) {
   const { tema, definirTema } = useTema()
   if (compacto) {
     const i = TEMAS.findIndex((t) => t.valor === tema)
     const atual = TEMAS[i]
     const prox = TEMAS[(i + 1) % TEMAS.length]
     return (
-      <button className={`icon-btn mx-auto flex h-8 w-8 ${sobreAzul ? 'text-white/60 hover:bg-white/10 hover:text-white' : ''}`} onClick={() => definirTema(prox.valor)} title={`Tema: ${atual.label}`} aria-label={`Tema: ${atual.label}. Trocar para ${prox.label}`}>
+      <button className="icon-btn mx-auto flex h-8 w-8" onClick={() => definirTema(prox.valor)} title={`Tema: ${atual.label}`} aria-label={`Tema: ${atual.label}. Trocar para ${prox.label}`}>
         <atual.icone className="h-4 w-4" />
       </button>
     )
   }
   return (
-    <div className={`flex rounded-lg p-0.5 ${sobreAzul ? 'bg-white/10' : 'border border-slate-200'}`} role="radiogroup" aria-label="Tema">
+    <div className="flex rounded-lg border border-slate-200 p-0.5" role="radiogroup" aria-label="Tema">
       {TEMAS.map((t) => (
         <button
           key={t.valor}
           role="radio"
           aria-checked={tema === t.valor}
-          className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md py-1 text-xs transition-colors ${
-            sobreAzul
-              ? tema === t.valor
-                ? 'bg-white font-medium text-cruzeiro'
-                : 'text-white/65 hover:text-white'
-              : tema === t.valor
-                ? 'bg-slate-100 font-medium text-slate-900'
-                : 'text-slate-500 hover:text-slate-800'
-          }`}
+          className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md py-1 text-xs transition-colors ${tema === t.valor ? 'bg-slate-100 font-medium text-slate-900' : 'text-slate-500 hover:text-slate-800'}`}
           onClick={() => definirTema(t.valor)}
           title={t.valor === 'sistema' ? 'Automático: segue o aparelho' : t.label}
         >

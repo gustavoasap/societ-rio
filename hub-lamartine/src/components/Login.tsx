@@ -28,11 +28,10 @@ export function Login() {
   }
 
   return (
-    <div className="safe-top relative isolate flex min-h-dvh items-center justify-center overflow-hidden bg-cruzeiro p-4">
-      <Estrelas className="pointer-events-none absolute -top-16 -right-16 -z-10 h-96 w-96 text-white/[0.06]" />
-      <form onSubmit={entrar} className="animar-modal w-full max-w-sm space-y-5 rounded-2xl bg-superficie p-6 shadow-2xl sm:p-8">
+    <div className="safe-top flex min-h-dvh items-center justify-center bg-fundo p-4">
+      <form onSubmit={entrar} className="animar-modal w-full max-w-sm space-y-5 rounded-xl border border-slate-200 bg-superficie p-6 sm:p-7">
         <div className="flex flex-col items-center text-center">
-          <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-cruzeiro">
+          <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-marca">
             <Estrelas className="h-8 w-8 text-white" />
           </span>
           <h1 className="mt-4 text-xl font-semibold text-slate-900">Hub Lamartine</h1>

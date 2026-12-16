@@ -19,7 +19,7 @@ const sistemaEscuro = () => window.matchMedia('(prefers-color-scheme: dark)').ma
 export function aplicarTema(t: Tema = ler()) {
   const escuro = t === 'escuro' || (t === 'sistema' && sistemaEscuro())
   document.documentElement.classList.toggle('escuro', escuro)
-  for (const m of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) m.content = escuro ? '#0f2f86' : '#003399'
+  for (const m of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) m.content = escuro ? '#0b0c0e' : '#fafaf9'
 }
 
 export function definirTema(t: Tema) {

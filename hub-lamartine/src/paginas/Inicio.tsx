@@ -97,7 +97,7 @@ export function Inicio() {
         )
       </p>
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <Numero rotulo="Patrimônio" valor={v(patrimonio)} icone={<Landmark className="h-4 w-4" />} explica={
+        <Numero rotulo="Patrimônio" valor={v(patrimonio)} icone={<Landmark className="h-4 w-4" />} destaque explica={
           <>
             <Conta
               linhas={[
@@ -393,10 +393,10 @@ function DisponivelMes({ oculto }: { oculto: boolean }) {
   const fracao = limite > 0 ? d.gasto / limite : 1
   const semRenda = p.dados.plano.renda.total === 0 && d.renda === 0
   return (
-    <Link para="/plano" className="destaque block transition-[filter] hover:brightness-110 sm:p-6">
+    <Link para="/plano" className="block rounded-2xl bg-superficie p-4 shadow-sm ring-1 ring-slate-200/70 transition hover:ring-azul-300 sm:p-5">
       {semRenda ? (
-        <div className="flex items-center gap-3 text-sm text-white/85">
-          <Wallet className="h-5 w-5" />
+        <div className="flex items-center gap-3 text-sm text-slate-600">
+          <Wallet className="h-5 w-5 text-azul-600" />
           <span>
             Cadastre seu salário em <b>Fixos e salário</b> para ver aqui quanto ainda pode gastar no mês, já descontando o que deve ser separado.
           </span>
@@ -405,9 +405,9 @@ function DisponivelMes({ oculto }: { oculto: boolean }) {
         <>
           <div className="flex flex-wrap items-end justify-between gap-2">
             <div>
-              <div className="flex items-center gap-1.5 text-sm font-medium text-white/75">
-                <Wallet className="h-4 w-4" /> Ainda posso gastar este mês
-                <Explicar titulo="Ainda posso gastar este mês" claro>
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+                <Wallet className="h-4 w-4 text-azul-600" /> Ainda posso gastar este mês
+                <Explicar titulo="Ainda posso gastar este mês">
                   <Conta
                     linhas={[
                       { rotulo: 'Renda do mês', valor: d.renda, dica: 'O que já entrou no mês ou, se ainda for menor, a renda prevista no Meu plano.' },
@@ -419,31 +419,31 @@ function DisponivelMes({ oculto }: { oculto: boolean }) {
                   {d.disponivel > 0 && <Origem>Dividido pelos {d.diasRestantes} dias que faltam: cerca de {moeda(d.porDia)} por dia.</Origem>}
                 </Explicar>
               </div>
-              <div className={`mt-1 text-4xl font-semibold tracking-tight tabular-nums sm:text-5xl ${d.disponivel < 0 ? 'text-rose-200' : 'text-white'}`}>{v(d.disponivel)}</div>
+              <div className={`text-3xl font-semibold tracking-tight tabular-nums ${d.disponivel < 0 ? 'text-rose-600' : 'text-slate-900'}`}>{v(d.disponivel)}</div>
               {d.disponivel > 0 && (
-                <div className="mt-1 text-sm text-white/75">
-                  cerca de <b className="font-semibold text-white">{v(d.porDia)}</b> por dia nos próximos {d.diasRestantes} dias
+                <div className="text-xs text-slate-500">
+                  cerca de <b>{v(d.porDia)}</b> por dia nos próximos {d.diasRestantes} dias
                 </div>
               )}
-              {d.disponivel < 0 && <div className="mt-1 text-sm font-medium text-rose-200">Passou do limite do mês: segure os gastos variáveis.</div>}
+              {d.disponivel < 0 && <div className="text-xs font-semibold text-rose-600">Passou do limite do mês: segure os gastos variáveis.</div>}
             </div>
-            <div className="grid grid-cols-3 gap-4 text-right text-xs sm:gap-6">
+            <div className="grid grid-cols-3 gap-3 text-right text-xs">
               <div>
-                <div className="text-white/60">Renda do mês</div>
-                <div className="mt-0.5 text-sm font-semibold text-white tabular-nums">{v(d.renda)}</div>
+                <div className="text-slate-400">Renda do mês</div>
+                <div className="font-bold text-emerald-700 tabular-nums">{v(d.renda)}</div>
               </div>
               <div>
-                <div className="text-white/60">(−) Separar</div>
-                <div className="mt-0.5 text-sm font-semibold text-white tabular-nums">{v(d.separar)}</div>
+                <div className="text-slate-400">(−) Separar</div>
+                <div className="font-bold text-azul-700 tabular-nums">{v(d.separar)}</div>
               </div>
               <div>
-                <div className="text-white/60">(−) Já gasto</div>
-                <div className="mt-0.5 text-sm font-semibold text-white tabular-nums">{v(d.gasto)}</div>
+                <div className="text-slate-400">(−) Já gasto</div>
+                <div className="font-bold text-slate-800 tabular-nums">{v(d.gasto)}</div>
               </div>
             </div>
           </div>
-          <div className="mt-5">
-            <Progresso fracao={fracao} sobreAzul cor={fracao > 0.9 ? 'bg-amber-300' : 'bg-white'} alerta={d.disponivel < 0} />
+          <div className="mt-3">
+            <Progresso fracao={fracao} cor={fracao > 0.9 ? 'bg-amber-500' : 'bg-azul-600'} alerta={d.disponivel < 0} />
           </div>
         </>
       )}

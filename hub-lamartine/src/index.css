@@ -19,7 +19,7 @@
 
   /* Cantos mais retos */
   --radius-xl: 0.625rem;
-  --radius-2xl: 0.875rem;
+  --radius-2xl: 0.75rem;
   --radius-3xl: 1rem;
 
   /* Azul celeste-royal do Cruzeiro Esporte Clube: a cor de identidade */
@@ -35,66 +35,53 @@
   --color-azul-100: #e2ebfe;
   --color-azul-50: #f1f5ff;
 
-  /* Neutros puxados para o azul (texto, bordas, fundos) */
-  --color-slate-50: #f5f7fc;
-  --color-slate-100: #edf1f9;
-  --color-slate-200: #e0e6f2;
-  --color-slate-300: #c9d2e5;
-  --color-slate-400: #66728f;
-  --color-slate-500: #525e7a;
-  --color-slate-600: #414b66;
-  --color-slate-700: #2f3852;
-  --color-slate-800: #1c2540;
-  --color-slate-900: #0d1631;
-  --color-slate-950: #060c22;
+  /* Neutros grafite (texto, bordas, fundos) */
+  --color-slate-50: #f6f6f5;
+  --color-slate-100: #efefed;
+  --color-slate-200: #e4e4e1;
+  --color-slate-300: #d0d0cc;
+  --color-slate-400: #74787f;
+  --color-slate-500: #5f636a;
+  --color-slate-600: #4b4e55;
+  --color-slate-700: #383a40;
+  --color-slate-800: #222428;
+  --color-slate-900: #111215;
+  --color-slate-950: #08090a;
 
   /* Tokens semânticos */
-  --color-fundo: #f3f6fc;
+  --color-fundo: #fafaf9;
   --color-superficie: #ffffff;
   --color-marca: #0a43b8;
   --color-marca-forte: #003399;
-  /* Azul royal do Cruzeiro: menu lateral, topo do celular e cartões de destaque */
-  --color-cruzeiro: #003399;
-  --color-cruzeiro-fundo: #002a80;
-  --color-destaque: #0a43b8;
-  --color-flutuante: #0d1631;
+  --color-flutuante: #111215;
   --color-alerta: #c8372d;
-
-  --shadow-cartao: 0 1px 2px rgb(13 22 49 / 0.04), 0 6px 20px -10px rgb(13 22 49 / 0.10);
-  --shadow-destaque: 0 1px 2px rgb(0 38 114 / 0.20), 0 14px 32px -14px rgb(0 51 153 / 0.45);
 }
 
 :root {
-  --sup-escuro: #0e1630;
-  --estrelas: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512' fill='white'%3E%3Cpolygon points='256,50 269,86 307,87 278,111 288,148 256,127 224,148 234,111 205,87 243,86'/%3E%3Cpolygon points='256,352 270,390 311,392 279,418 290,457 256,434 222,457 233,418 201,392 242,390'/%3E%3Cpolygon points='142,216 153,246 186,248 160,268 169,299 142,281 115,299 124,268 98,248 131,246'/%3E%3Cpolygon points='360,186 372,219 408,221 380,242 389,276 360,257 331,276 340,242 312,221 348,219'/%3E%3Cpolygon points='304,292 311,312 333,313 316,326 322,346 304,335 286,346 292,326 275,313 297,312'/%3E%3C/svg%3E");
+  --sup-escuro: #111215;
   color-scheme: light;
 }
 
 html.escuro {
   color-scheme: dark;
-  --color-fundo: #070d1f;
-  --color-superficie: #0e1630;
-  --color-marca: #2a62e0;
-  --color-marca-forte: #1f50c4;
-  --color-cruzeiro: #0f2f86;
-  --color-cruzeiro-fundo: #0a1638;
-  --color-destaque: #1a419f;
-  --color-flutuante: #1f2a48;
+  --color-fundo: #0b0c0e;
+  --color-superficie: #111215;
+  --color-marca: #2558d4;
+  --color-marca-forte: #1c47b3;
+  --color-flutuante: #2a2c31;
   --color-alerta: #d9493f;
-  --shadow-cartao: 0 1px 2px rgb(0 0 0 / 0.3);
-  --shadow-destaque: 0 14px 32px -16px rgb(0 0 0 / 0.6);
 
-  --color-slate-50: #121b36;
-  --color-slate-100: #17213f;
-  --color-slate-200: #222e50;
-  --color-slate-300: #313e63;
-  --color-slate-400: #8692b0;
-  --color-slate-500: #9ca7c3;
-  --color-slate-600: #b4bdd4;
-  --color-slate-700: #cbd2e3;
-  --color-slate-800: #e0e5f0;
-  --color-slate-900: #eef1f8;
-  --color-slate-950: #f7f9fc;
+  --color-slate-50: #16171a;
+  --color-slate-100: #1c1d21;
+  --color-slate-200: #2a2c31;
+  --color-slate-300: #3a3d43;
+  --color-slate-400: #8a8e96;
+  --color-slate-500: #a0a4ab;
+  --color-slate-600: #b7bac0;
+  --color-slate-700: #cfd1d5;
+  --color-slate-800: #e2e4e7;
+  --color-slate-900: #eef0f2;
+  --color-slate-950: #f8f9fa;
 
   --color-azul-50: color-mix(in oklab, #2160d9 12%, var(--sup-escuro));
   --color-azul-100: color-mix(in oklab, #2160d9 20%, var(--sup-escuro));
@@ -255,23 +242,11 @@ button {
   @apply inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900;
 }
 @utility cartao {
-  @apply rounded-2xl border border-slate-200/80 bg-superficie p-4 shadow-cartao sm:p-5;
+  @apply rounded-xl border border-slate-200 bg-superficie p-4 sm:p-5;
 }
-/* Destaque: o número mais importante da tela, no azul royal do Cruzeiro, com as estrelas ao fundo */
+/* Destaque: o número mais importante da tela, em azul sólido */
 @utility destaque {
-  @apply relative isolate overflow-hidden rounded-2xl bg-destaque p-4 text-white shadow-destaque ring-1 ring-white/10 sm:p-5;
-  &::after {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    right: -2.25rem;
-    top: -2.5rem;
-    width: 9rem;
-    height: 9rem;
-    background: var(--estrelas) center / contain no-repeat;
-    opacity: 0.09;
-    pointer-events: none;
-  }
+  @apply rounded-xl bg-marca p-4 text-white sm:p-5;
 }
 @utility rotulo {
   @apply text-xs font-medium text-slate-500;
