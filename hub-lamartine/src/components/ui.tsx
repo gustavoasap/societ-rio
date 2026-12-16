@@ -152,11 +152,11 @@ export function SeletorMes({ mes, onChange }: { mes: string; onChange: (m: strin
   )
 }
 
-export function Progresso({ fracao, cor = 'bg-azul-600', alerta = false }: { fracao: number; cor?: string; alerta?: boolean }) {
+export function Progresso({ fracao, cor = 'bg-azul-600', alerta = false, sobreAzul = false }: { fracao: number; cor?: string; alerta?: boolean; sobreAzul?: boolean }) {
   const pct = Math.max(0, Math.min(1, fracao)) * 100
   return (
-    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
-      <div className={`h-full rounded-full transition-all ${alerta ? 'bg-rose-500' : cor}`} style={{ width: `${pct}%` }} />
+    <div className={`h-1.5 w-full overflow-hidden rounded-full ${sobreAzul ? 'bg-white/20' : 'bg-slate-100'}`} role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+      <div className={`h-full rounded-full transition-all ${alerta ? (sobreAzul ? 'bg-rose-300' : 'bg-rose-500') : cor}`} style={{ width: `${pct}%` }} />
     </div>
   )
 }
