@@ -36,7 +36,7 @@ export function Login() {
           <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-azul-700 to-azul-900 shadow-lg shadow-azul-700/30">
             <Estrelas className="h-11 w-11 text-white" />
           </span>
-          <h1 className="mt-4 text-xl font-extrabold text-slate-900">Assistente Pessoal</h1>
+          <h1 className="mt-4 text-xl font-extrabold text-slate-900">Hub Lamartine</h1>
           <p className="mt-1 text-sm text-slate-500">Acesso restrito ao dono.</p>
         </div>
         <label className="block">
