@@ -53,6 +53,22 @@ npm run dev
 npm test      # testes dos cálculos (parcelas, metas, resumo do mês, datas)
 ```
 
+## Visual (design system)
+
+Proposta A, “corporativo sofisticado”: fonte Geist, neutros grafite, azul Cruzeiro como cor de identidade,
+modo claro, escuro ou automático (Ajustes → Aparência), menu lateral recolhível e busca `⌘K` / `Ctrl+K` / `/`.
+
+- Cores e tokens: `src/index.css` (`@theme` + `html.escuro`, que troca as escalas no modo escuro).
+- Estrutura comum das telas (menu, topo, barra inferior, busca): `src/components/Casca.tsx`.
+- Tema: `src/lib/tema.ts`.
+
+### Versão antes do redesign
+
+Para voltar ao visual anterior (gradientes azuis, sem modo escuro):
+
+- **Código:** commit `4dd0283` do branch `claude/cnpj-process-manager-t4zpph`.
+- **Publicação na Vercel:** `dpl_6bk1LaPPPm3wYMP8qBAaGeFRnUNP` (Instant Rollback ou Promote to Production).
+
 ## Versão anterior (Assistente Pessoal)
 
 Antes de virar o Hub Lamartine (16/12/2026), o app se chamava **Assistente Pessoal** e ficava na pasta `assistente-pessoal`.

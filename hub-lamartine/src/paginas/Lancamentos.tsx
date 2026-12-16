@@ -126,8 +126,8 @@ export function Lancamentos() {
 function Mini({ rotulo, valor, cor }: { rotulo: string; valor: number; cor: string }) {
   return (
     <div className="cartao px-3 py-3 sm:px-4">
-      <div className="text-[0.6875rem] font-semibold text-slate-500 uppercase">{rotulo}</div>
-      <div className={`mt-0.5 text-xs font-extrabold tabular-nums min-[400px]:text-sm sm:text-lg ${cor}`}>{moeda(valor)}</div>
+      <div className="text-xs font-medium text-slate-500">{rotulo}</div>
+      <div className={`mt-0.5 text-xs font-semibold tabular-nums min-[400px]:text-sm sm:text-lg ${cor}`}>{moeda(valor)}</div>
     </div>
   )
 }

@@ -93,7 +93,7 @@ export function Recorrentes() {
       />
       {d.erro && <Erro>{d.erro}</Erro>}
 
-      <section className="rounded-2xl bg-gradient-to-br from-azul-800 to-azul-950 p-5 text-white">
+      <section className="destaque">
         <div className="text-xs font-semibold text-white/70">Meu mês planejado</div>
         <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Plano rotulo="Receitas fixas" valor={receitas} />
@@ -160,9 +160,9 @@ export function Recorrentes() {
 function Plano({ rotulo, valor, destaque, dica }: { rotulo: string; valor: number; destaque?: boolean; dica?: string }) {
   return (
     <div className={destaque ? 'rounded-xl bg-white/10 p-3 ring-1 ring-white/20' : 'p-3'}>
-      <div className="text-[0.6875rem] font-semibold text-white/60">{rotulo}</div>
-      <div className={`mt-0.5 text-base font-extrabold tabular-nums sm:text-xl ${destaque && valor < 0 ? 'text-rose-300' : ''}`}>{moeda(valor)}</div>
-      {dica && <div className="text-[0.6875rem] text-white/50">{dica}</div>}
+      <div className="text-xs font-semibold text-white/60">{rotulo}</div>
+      <div className={`mt-0.5 text-base font-semibold tabular-nums sm:text-xl ${destaque && valor < 0 ? 'text-rose-300' : ''}`}>{moeda(valor)}</div>
+      {dica && <div className="text-xs text-white/50">{dica}</div>}
     </div>
   )
 }
@@ -350,7 +350,7 @@ function RecorrenciaForm({ inicial, onClose }: { inicial: Recorrencia | NovaRec;
             <Selecao value={categoriaId} onChange={setCategoriaId} opcoes={cats.map((c) => ({ value: c.id, label: c.nome }))} vazio="Sem categoria" />
           </Campo>
           <Campo label={tipo === 'receita' ? 'Entra em' : 'Pago com'}>
-            <Selecao value={contaId} onChange={setContaId} opcoes={contas.filter((c) => c.ativa || c.id === contaId).map((c) => ({ value: c.id, label: c.tipo === 'cartao' ? `💳 ${c.nome}` : c.nome }))} />
+            <Selecao value={contaId} onChange={setContaId} opcoes={contas.filter((c) => c.ativa || c.id === contaId).map((c) => ({ value: c.id, label: c.tipo === 'cartao' ? `${c.nome} (cartão)` : c.nome }))} />
           </Campo>
           <Campo label="Classificação">
             <Selecao value={natureza} onChange={(v) => setNatureza(v as Natureza | '')} vazio={`${rotuloDe(NATUREZAS, cat?.natureza ?? 'variavel')} (padrão)`} opcoes={NATUREZAS} />

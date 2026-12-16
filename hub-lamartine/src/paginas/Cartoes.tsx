@@ -114,13 +114,13 @@ function CartaoBloco({
   return (
     <section className="cartao space-y-4">
       <div className="flex flex-wrap items-start gap-3">
-        <div className="flex h-16 w-24 shrink-0 flex-col justify-between rounded-xl bg-gradient-to-br from-violet-600 to-azul-800 p-2 text-white shadow-md">
+        <div className="flex h-16 w-24 shrink-0 flex-col justify-between rounded-lg bg-marca-forte p-2 text-white">
           <CreditCard className="h-4 w-4" />
-          <span className="truncate text-[0.625rem] font-bold">{c.nome}</span>
+          <span className="truncate text-[0.6875rem] font-bold">{c.nome}</span>
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <h2 className="text-lg font-extrabold text-slate-900">{c.nome}</h2>
+            <h2 className="text-lg font-semibold text-slate-900">{c.nome}</h2>
             <button className="icon-btn" onClick={onEditar} aria-label="Editar cartão">
               <Pencil className="h-4 w-4" />
             </button>
@@ -152,7 +152,7 @@ function CartaoBloco({
               <button
                 key={x.mes}
                 onClick={() => setSel(x.mes)}
-                className={`shrink-0 cursor-pointer rounded-xl px-3 py-2 text-left text-xs transition ${x.mes === f?.mes ? 'bg-azul-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                className={`shrink-0 cursor-pointer rounded-xl px-3 py-2 text-left text-xs transition ${x.mes === f?.mes ? 'bg-marca text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
               >
                 <div className="font-bold first-letter:uppercase">{mesAbreviado(x.mes)}</div>
                 <div className="tabular-nums">{moeda(x.total)}</div>
@@ -165,7 +165,7 @@ function CartaoBloco({
               <div className="min-w-0">
                 <div className="mb-1 flex flex-wrap items-center gap-2">
                   <h3 className="text-sm font-bold text-slate-800 first-letter:uppercase">Fatura de {mesPorExtenso(f.mes)}</h3>
-                  {status && <span className={`rounded-full px-2 py-0.5 text-[0.6875rem] font-bold ${status.cls}`}>{status.rotulo}</span>}
+                  {status && <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${status.cls}`}>{status.rotulo}</span>}
                 </div>
                 <div className="divide-y divide-slate-100">
                   {f.itens.map((l) => (
@@ -195,11 +195,11 @@ function CartaoBloco({
                       <Origem>Aqui a fatura leva o nome do mês do vencimento (quando o dinheiro sai). Na DRE, cada compra fica no mês em que foi feita.</Origem>
                     </Explicar>
                   </div>
-                  <div className="text-2xl font-extrabold text-slate-900 tabular-nums">{moeda(f.total)}</div>
+                  <div className="text-2xl font-semibold text-slate-900 tabular-nums">{moeda(f.total)}</div>
                   {f.vencimento && (
                     <div className="text-xs text-slate-500">
                       {f.fechamento && `Fecha ${dataBR(f.fechamento)} · `}vence {dataBR(f.vencimento)}
-                      {c.ajustes_fatura?.[f.mes] && <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-px text-[0.625rem] font-bold text-amber-800">datas alteradas</span>}
+                      {c.ajustes_fatura?.[f.mes] && <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-px text-[0.6875rem] font-bold text-amber-800">datas alteradas</span>}
                     </div>
                   )}
                   {c.dia_fechamento && c.dia_vencimento && (
@@ -436,7 +436,7 @@ function FaturasMesAMes({
   return (
     <section className="cartao">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+        <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
           <CalendarDays className="h-5 w-5 text-violet-600" /> Faturas mês a mês
         </h2>
         <span className="rounded-full bg-violet-50 px-3 py-1 text-xs font-semibold text-violet-800">
@@ -480,7 +480,7 @@ function FaturasMesAMes({
                 >
                   <td className="py-2 text-slate-800 first-letter:uppercase">
                     {mesPorExtenso(l.mes)}
-                    {l.mes === proxima?.mes && <span className="ml-1.5 rounded-full bg-azul-100 px-1.5 text-[0.625rem] font-bold text-azul-700">próxima a pagar</span>}
+                    {l.mes === proxima?.mes && <span className="ml-1.5 rounded-full bg-azul-100 px-1.5 text-[0.6875rem] font-bold text-azul-700">próxima a pagar</span>}
                   </td>
                   {!varios && <td className="py-2 text-xs text-slate-500">{anterior && d.fechamento ? `${dataBR(anterior)} a ${dataBR(somarDias(d.fechamento, -1))}` : '—'}</td>}
                   <td className="py-2 text-slate-600">{varios ? mesAbreviado(l.mes) : d.vencimento ? dataBR(d.vencimento) : '—'}</td>
@@ -500,7 +500,7 @@ function FaturasMesAMes({
       </div>
       {lancamentos.every((l) => !cartoes.some((c) => c.id === l.conta_id)) && (
         <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          Ainda não há compras nos cartões. Em <b>Novo lançamento</b>, escolha a despesa e em “Pago com” selecione o cartão (💳). Parcelada? Use “Parcelada” e informe a parcela atual (ex.: 4 de 10): cada parcela cai
+          Ainda não há compras nos cartões. Em <b>Novo lançamento</b>, escolha a despesa e em “Pago com” selecione o cartão. Parcelada? Use “Parcelada” e informe a parcela atual (ex.: 4 de 10): cada parcela cai
           na fatura certa dos próximos meses.
         </p>
       )}

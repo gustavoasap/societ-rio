@@ -6,7 +6,7 @@ export function AbasMetas() {
   const item = (para: string, label: string) => (
     <Link
       para={para}
-      className={`flex-1 rounded-lg px-3 py-2 text-center text-sm font-semibold transition ${rota === para ? 'bg-white text-azul-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+      className={`flex-1 rounded-lg px-3 py-2 text-center text-sm font-semibold transition ${rota === para ? 'bg-superficie text-azul-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
     >
       {label}
     </Link>
@@ -25,7 +25,7 @@ export function AbasAnalise() {
   const item = (para: string, label: string) => (
     <Link
       para={para}
-      className={`flex-1 rounded-lg px-3 py-2 text-center text-sm font-semibold transition ${rota === para ? 'bg-white text-azul-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+      className={`flex-1 rounded-lg px-3 py-2 text-center text-sm font-semibold transition ${rota === para ? 'bg-superficie text-azul-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
     >
       {label}
     </Link>

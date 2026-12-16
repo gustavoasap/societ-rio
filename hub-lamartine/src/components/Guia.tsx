@@ -435,12 +435,12 @@ export function BotaoGuia({ rota }: { rota: string }) {
   return (
     <>
       <button
-        className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-white/25 transition hover:bg-white/20"
+        className="icon-btn"
         onClick={() => setAberto(true)}
         aria-label={`Guia: ${guia.titulo}`}
         title="Guia desta página"
       >
-        <HelpCircle className="h-5 w-5" />
+        <HelpCircle className="h-[1.125rem] w-[1.125rem]" />
       </button>
       {aberto && (
         <Modal

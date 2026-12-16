@@ -46,8 +46,8 @@ export function Terceiros() {
               <section key={id} className="cartao">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <h2 className="text-lg font-extrabold text-slate-900">{nome}</h2>
-                    <div className="text-2xl font-extrabold text-amber-600 tabular-nums">{moeda(somar(vencidos.map((l) => l.valor)))}</div>
+                    <h2 className="text-lg font-semibold text-slate-900">{nome}</h2>
+                    <div className="text-2xl font-semibold text-amber-600 tabular-nums">{moeda(somar(vencidos.map((l) => l.valor)))}</div>
                     <div className="text-xs text-slate-500">
                       a receber até hoje
                       {futuros.length > 0 && ` · + ${moeda(somar(futuros.map((l) => l.valor)))} em parcelas/lançamentos futuros`}

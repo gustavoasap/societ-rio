@@ -74,7 +74,7 @@ export function Contas() {
                       {rotuloDe(TIPOS_CONTA, c.tipo)}
                       {c.instituicao ? ` · ${c.instituicao}` : ''}
                       {!c.ativa && ' · desativada'}
-                      {c.reserva && ' · 🛡️ reserva'}
+                      {c.reserva && ' · reserva de emergência'}
                     </div>
                   </div>
                   <button className="icon-btn" onClick={() => setEdit(c)} aria-label="Editar conta">
@@ -87,7 +87,7 @@ export function Contas() {
                   ) : (
                     <>
                       <div className="text-xs text-slate-500">Saldo</div>
-                      <div className={`text-xl font-extrabold tabular-nums ${c.saldo < 0 ? 'text-rose-600' : 'text-slate-900'}`}>{moeda(c.saldo)}</div>
+                      <div className={`text-xl font-semibold tabular-nums ${c.saldo < 0 ? 'text-rose-600' : 'text-slate-900'}`}>{moeda(c.saldo)}</div>
                     </>
                   )}
                 </div>
@@ -105,8 +105,8 @@ export function Contas() {
 function Resumo({ rotulo, valor, cor }: { rotulo: string; valor: number; cor: string }) {
   return (
     <div className="cartao px-3 py-3 sm:px-4">
-      <div className="text-[0.6875rem] font-semibold text-slate-500 uppercase">{rotulo}</div>
-      <div className={`mt-0.5 text-xs font-extrabold tabular-nums min-[400px]:text-sm sm:text-lg ${cor}`}>{moeda(valor)}</div>
+      <div className="text-xs font-medium text-slate-500">{rotulo}</div>
+      <div className={`mt-0.5 text-xs font-semibold tabular-nums min-[400px]:text-sm sm:text-lg ${cor}`}>{moeda(valor)}</div>
     </div>
   )
 }
@@ -309,7 +309,7 @@ function ResumoCartao({ cartao: c, lancamentos }: { cartao: ContaComSaldo; lanca
       <div className="flex items-end justify-between gap-2">
         <div>
           <div className="text-xs text-slate-500">Fatura de {mesPorExtenso(mes).split(' de ')[0]}{fAtual?.vencimento ? ` · vence ${dataBR(fAtual.vencimento)}` : ''}</div>
-          <div className="text-xl font-extrabold text-slate-900 tabular-nums">{moeda(atual.total)}</div>
+          <div className="text-xl font-semibold text-slate-900 tabular-nums">{moeda(atual.total)}</div>
         </div>
         {atual.total > 0 && <span className={`text-xs font-bold ${atual.aPagar <= 0.009 ? 'text-emerald-700' : 'text-amber-700'}`}>{atual.aPagar <= 0.009 ? 'Paga' : `A pagar ${moeda(atual.aPagar)}`}</span>}
       </div>

@@ -41,7 +41,7 @@ export function Orcamento() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <div className="text-xs font-semibold text-slate-500">Gasto nas categorias com limite</div>
-            <div className="text-2xl font-extrabold text-slate-900 tabular-nums">
+            <div className="text-2xl font-semibold text-slate-900 tabular-nums">
               {moeda(totalGastoOrcado)} <span className="text-base font-semibold text-slate-400">de {moeda(totalOrcado)}</span>
             </div>
           </div>

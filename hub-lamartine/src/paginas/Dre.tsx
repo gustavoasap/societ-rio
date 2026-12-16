@@ -89,7 +89,7 @@ export function DrePagina() {
             <button className="icon-btn" onClick={() => setAno(ano - 1)} aria-label="Ano anterior">
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <span className="px-2 text-lg font-extrabold text-slate-900">{ano}</span>
+            <span className="px-2 text-lg font-semibold text-slate-900">{ano}</span>
             <button className="icon-btn" onClick={() => setAno(ano + 1)} aria-label="Próximo ano">
               <ChevronRight className="h-4 w-4" />
             </button>
@@ -128,7 +128,7 @@ export function DrePagina() {
                   <Secao titulo="Fora do resultado · gastos de terceiros (a reembolsar)" />
                   {dre.terceiros.map((t) => (
                     <tr key={t.id} className="text-slate-500">
-                      <td className="sticky left-0 bg-white px-4 py-1.5 pl-6">{t.rotulo}</td>
+                      <td className="sticky left-0 bg-superficie px-4 py-1.5 pl-6">{t.rotulo}</td>
                       {t.valores.map((v, i) => (
                         <td key={i} className="px-2 py-1.5 text-right">
                           {fmt(v)}
@@ -170,7 +170,7 @@ function DetalheDre({ alvo, meses, lancamentos, onClose }: { alvo: AlvoDetalhe; 
   const total = somar(lista.map((l) => l.valor))
   const origem = (l: Lancamento) => {
     const c = contas.find((x) => x.id === l.conta_id)
-    const partes = [c ? (c.tipo === 'cartao' ? `💳 ${c.nome}` : c.nome) : '?']
+    const partes = [c ? (c.tipo === 'cartao' ? `${c.nome} (cartão)` : c.nome) : '?']
     if (l.parcelas) partes.push(`parcela ${l.parcela}/${l.parcelas}`)
     if (l.recorrencia_id) partes.push('recorrente (Fixos)')
     if (l.compartilhado_id) partes.push('sua parte de despesa compartilhada')
@@ -226,7 +226,7 @@ function DetalheDre({ alvo, meses, lancamentos, onClose }: { alvo: AlvoDetalhe; 
 function Secao({ titulo }: { titulo: string }) {
   return (
     <tr>
-      <td colSpan={16} className="sticky left-0 bg-white px-4 pt-4 pb-1 text-[0.6875rem] font-bold tracking-wider text-slate-400 uppercase">
+      <td colSpan={16} className="sticky left-0 bg-superficie px-4 pt-4 pb-1 text-xs font-medium text-slate-400">
         {titulo}
       </td>
     </tr>
@@ -238,7 +238,7 @@ function Grupo({ g, receita, n, negativo, abrir }: { g: GrupoDre; receita: numbe
   return (
     <>
       <tr className="cursor-pointer border-t border-slate-100 font-semibold text-slate-800 hover:bg-slate-50" onClick={() => setAberto(!aberto)}>
-        <td className="sticky left-0 bg-white px-4 py-2">
+        <td className="sticky left-0 bg-superficie px-4 py-2">
           <span className="flex items-center gap-2">
             <ChevronRight className={`h-3.5 w-3.5 text-slate-400 transition ${aberto ? 'rotate-90' : ''}`} />
             {negativo && <span className="h-2.5 w-2.5 rounded-sm" style={{ background: COR_NATUREZA[g.natureza] }} />}
@@ -258,7 +258,7 @@ function Grupo({ g, receita, n, negativo, abrir }: { g: GrupoDre; receita: numbe
       {aberto &&
         g.linhas.map((l) => (
           <tr key={l.id} className="text-slate-600">
-            <td className="sticky left-0 bg-white py-1.5 pr-4 pl-12">
+            <td className="sticky left-0 bg-superficie py-1.5 pr-4 pl-12">
               <button className="cursor-pointer text-left hover:text-azul-700 hover:underline" title="Ver os lançamentos do ano" onClick={() => abrir({ natureza: g.natureza, categoriaId: l.id, rotulo: l.rotulo, mes: null })}>
                 {l.rotulo}
               </button>
@@ -285,8 +285,8 @@ function Grupo({ g, receita, n, negativo, abrir }: { g: GrupoDre; receita: numbe
 
 function Total({ rotulo, valores, receita, n, tom }: { rotulo: string; valores: number[]; receita: number; n: number; tom: 'azul' | 'cinza' | 'resultado' }) {
   const total = somar(valores)
-  const cls = tom === 'resultado' ? 'bg-azul-800 text-white' : tom === 'azul' ? 'bg-azul-50 text-azul-900' : 'bg-slate-100 text-slate-800'
-  const sticky = tom === 'resultado' ? 'bg-azul-800' : tom === 'azul' ? 'bg-azul-50' : 'bg-slate-100'
+  const cls = tom === 'resultado' ? 'bg-marca-forte text-white' : tom === 'azul' ? 'bg-azul-50 text-azul-900' : 'bg-slate-100 text-slate-800'
+  const sticky = tom === 'resultado' ? 'bg-marca-forte' : tom === 'azul' ? 'bg-azul-50' : 'bg-slate-100'
   const neg = (v: number) => (tom === 'resultado' && v < 0 ? 'text-rose-300' : '')
   return (
     <tr className={`font-bold ${cls}`}>
@@ -314,7 +314,7 @@ function DreMes({ dre, lancAno, mes, setMes, abrir }: { dre: Dre; lancAno: numbe
       <span className="min-w-0 truncate">{rotulo}</span>
       <span className="flex shrink-0 items-baseline gap-2 tabular-nums">
         {anterior !== null && anterior !== 0 && v !== anterior && (
-          <span className="text-[0.6875rem] text-slate-400">
+          <span className="text-xs text-slate-400">
             {v > anterior ? '▲' : '▼'} {percentual(Math.abs(v - anterior) / anterior)}
           </span>
         )}
@@ -329,7 +329,7 @@ function DreMes({ dre, lancAno, mes, setMes, abrir }: { dre: Dre; lancAno: numbe
         <Carregando />
       ) : (
         <section className="cartao text-sm">
-          <div className="mb-2 text-xs font-bold tracking-wider text-slate-400 uppercase first-letter:uppercase">{mesPorExtenso(mes)}</div>
+          <div className="mb-2 text-xs font-medium text-slate-400 first-letter:uppercase">{mesPorExtenso(mes)}</div>
           {dre.receitas.map((g) => (
             <div key={g.natureza}>
               {linha(g.rotulo, g.valores[i], ant >= 0 ? g.valores[ant] : null)}
@@ -357,7 +357,7 @@ function DreMes({ dre, lancAno, mes, setMes, abrir }: { dre: Dre; lancAno: numbe
             '(=) Resultado',
             dre.resultado[i],
             null,
-            `mt-2 rounded-lg px-2 py-2.5 text-white ${dre.resultado[i] < 0 ? 'bg-rose-600' : 'bg-azul-800'}`,
+            `mt-2 rounded-lg px-2 py-2.5 text-white ${dre.resultado[i] < 0 ? 'bg-alerta' : 'bg-marca-forte'}`,
           )}
           {receita > 0 && (
             <p className="mt-2 text-xs text-slate-500">
@@ -366,7 +366,7 @@ function DreMes({ dre, lancAno, mes, setMes, abrir }: { dre: Dre; lancAno: numbe
           )}
           {dre.terceiros.some((t) => t.valores[i]) && (
             <div className="mt-3 border-t border-slate-100 pt-2">
-              <div className="text-xs font-bold text-slate-400 uppercase">Fora do resultado · gastos de terceiros</div>
+              <div className="text-xs font-medium text-slate-400">Fora do resultado · gastos de terceiros</div>
               {dre.terceiros.filter((t) => t.valores[i]).map((t) => linha(t.rotulo, t.valores[i], null, 'text-slate-500', true))}
             </div>
           )}

@@ -16,8 +16,8 @@ export class ProtecaoErro extends Component<{ children: ReactNode; onFechar?: ()
   render() {
     if (!this.state.erro) return this.props.children
     return (
-      <div className="fixed inset-0 z-[60] flex items-center justify-center bg-azul-950/60 p-4">
-        <div className="w-full max-w-sm space-y-3 rounded-3xl bg-white p-6 text-center shadow-2xl">
+      <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4">
+        <div className="w-full max-w-sm space-y-3 rounded-3xl bg-superficie p-6 text-center shadow-2xl">
           <TriangleAlert className="mx-auto h-10 w-10 text-amber-500" />
           <h2 className="text-lg font-bold text-slate-900">Algo deu errado nesta tela</h2>
           <p className="text-sm text-slate-500">Seus dados estão salvos. Recarregue para continuar.</p>
