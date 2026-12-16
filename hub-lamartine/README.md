@@ -1,6 +1,6 @@
-# Assistente Pessoal
+# Hub Lamartine
 
-Assistente pessoal do Gustavo para **finanças, metas e objetivos**. Segue os mesmos moldes do Portal ASAP: React + Vite + Tailwind, com deploy na Vercel e banco no Supabase. As cores são o azul e o branco do Cruzeiro. Funciona no computador e no celular, e pode ser instalado como app na tela inicial.
+Hub pessoal do Gustavo: um início com **módulos** para organizar a vida pessoal (como o Portal ASAP, só que pessoal). O primeiro módulo é o **Assistente financeiro** (finanças, metas e objetivos), que fica em `/financeiro`; os endereços antigos (`/plano`, `/cartoes`...) redirecionam para lá. Tarefas, agenda, saúde e notas aparecem no início como “em breve”. Segue os mesmos moldes do Portal ASAP: React + Vite + Tailwind, com deploy na Vercel e banco no Supabase. As cores são o azul e o branco do Cruzeiro. Funciona no computador e no celular, e pode ser instalado como app na tela inicial.
 
 É um projeto separado do Portal ASAP: tem seu próprio `package.json`, build e deploy. Por enquanto só está guardado na mesma pasta do repositório.
 
@@ -36,7 +36,7 @@ As migrations da pasta `supabase/migrations` são aplicadas no projeto em ordem 
 1. **Crie seu usuário:** Supabase → projeto *Gustavo - Pessoal* → Authentication → Users → *Add user* → *Create new user* (e-mail e senha; marque *Auto Confirm User*).
 2. **Feche o cadastro:** Authentication → Sign In / Providers → desative *Allow new users to sign up*.
 3. **Publique na Vercel:** *Add New → Project* → importe este repositório e:
-   - **Root Directory:** `assistente-pessoal`
+   - **Root Directory:** `hub-lamartine`
    - **Environment Variables:**
      - `VITE_SUPABASE_URL` = `https://noulvncyoifizmtcklhw.supabase.co`
      - `VITE_SUPABASE_ANON_KEY` = a chave *publishable* do projeto (está em `.env.example`)
@@ -46,9 +46,17 @@ As migrations da pasta `supabase/migrations` são aplicadas no projeto em ordem 
 ## Rodar localmente
 
 ```bash
-cd assistente-pessoal
+cd hub-lamartine
 cp .env.example .env
 npm install
 npm run dev
 npm test      # testes dos cálculos (parcelas, metas, resumo do mês, datas)
 ```
+
+## Versão anterior (Assistente Pessoal)
+
+Antes de virar o Hub Lamartine (16/12/2026), o app se chamava **Assistente Pessoal** e ficava na pasta `assistente-pessoal`.
+Para voltar a ele:
+
+- **Código:** commit `367a5b9` do branch `claude/cnpj-process-manager-t4zpph` (a pasta `assistente-pessoal` desse commit).
+- **Publicação na Vercel:** `dpl_7pcVjvnTzqMj2n6Hsj48cYQgapaA` — em Vercel → projeto → Deployments, abrir essa publicação e usar *Instant Rollback* (ou *Promote to Production*).

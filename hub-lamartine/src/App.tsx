@@ -8,7 +8,7 @@ import { Login } from './components/Login'
 import { ProtecaoErro } from './components/ProtecaoErro'
 import { Carregando } from './components/ui'
 import { buscarCategorias, buscarContas, buscarPessoas, gerarRecorrencias, useDados } from './lib/dados'
-import { Link, useRota } from './lib/rotas'
+import { BaseModulo, Link, useCaminho, useRota } from './lib/rotas'
 import { supabase, supabaseConfigurado } from './lib/supabase'
 import { Ajustes } from './paginas/Ajustes'
 import { Cartoes } from './paginas/Cartoes'
@@ -24,6 +24,7 @@ import { Metas } from './paginas/Metas'
 import { Objetivos } from './paginas/Objetivos'
 import { Orcamento } from './paginas/Orcamento'
 import { Plano } from './paginas/Plano'
+import { Hub } from './paginas/Hub'
 
 function NovaSenha({ onDone }: { onDone: () => void }) {
   const [senha, setSenha] = useState('')
@@ -71,12 +72,14 @@ function nomeCompletoDe(meta: { nome?: string; name?: string } | undefined, emai
     .join(' ')
 }
 
+/** Endereço do módulo financeiro dentro do hub. */
+const FINANCEIRO = '/financeiro'
+// telas do financeiro que antes ficavam na raiz: links antigos e favoritos continuam funcionando
+const ROTAS_ANTIGAS = ['/plano', '/dashboard', '/dre', '/lancamentos', '/fixos', '/cartoes', '/terceiros', '/contas', '/conciliacao', '/orcamento', '/metas', '/objetivos', '/ajustes']
+
+/** Depois do login: o hub (início) ou o módulo aberto. */
 function AreaDoDono({ session }: { session: Session }) {
-  const rota = useRota()
-  const contas = useDados(buscarContas, [])
-  const categorias = useDados(buscarCategorias, [])
-  const pessoas = useDados(buscarPessoas, [])
-  const [form, setForm] = useState<InicialLancamento | null>(null)
+  const caminho = useCaminho()
   // nome vem do cadastro (Ajustes → "Como quer ser chamado"); busca o mais recente no servidor
   const [meta, setMeta] = useState(session.user.user_metadata as { nome?: string; name?: string } | undefined)
   useEffect(() => {
@@ -84,6 +87,31 @@ function AreaDoDono({ session }: { session: Session }) {
     supabase.auth.getUser().then(({ data }) => data.user && setMeta(data.user.user_metadata))
   }, [session])
   const nomeCompleto = nomeCompletoDe(meta, session.user.email ?? '')
+
+  const antiga = ROTAS_ANTIGAS.find((r) => caminho === r || caminho.startsWith(`${r}/`))
+  useEffect(() => {
+    if (antiga) window.history.replaceState(null, '', `${FINANCEIRO}${caminho}`)
+  }, [antiga, caminho])
+
+  if (antiga || caminho === FINANCEIRO || caminho.startsWith(`${FINANCEIRO}/`)) {
+    return (
+      <BaseModulo.Provider value={FINANCEIRO}>
+        <AreaFinanceira session={session} nomeCompleto={nomeCompleto} rotaInicial={antiga ? caminho : undefined} />
+      </BaseModulo.Provider>
+    )
+  }
+  return <Hub nomeCompleto={nomeCompleto} />
+}
+
+/** Módulo Assistente financeiro (as telas de antes, agora em /financeiro). */
+function AreaFinanceira({ session, nomeCompleto, rotaInicial }: { session: Session; nomeCompleto: string; rotaInicial?: string }) {
+  const rotaAtual = useRota()
+  // enquanto o endereço antigo é trocado pelo novo, já mostra a tela certa
+  const rota = rotaInicial ?? rotaAtual
+  const contas = useDados(buscarContas, [])
+  const categorias = useDados(buscarCategorias, [])
+  const pessoas = useDados(buscarPessoas, [])
+  const [form, setForm] = useState<InicialLancamento | null>(null)
   const nome = nomeCompleto.split(' ')[0]
 
   // lança sozinho os meses das recorrências (salário, aluguel, assinaturas...)

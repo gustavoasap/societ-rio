@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowLeftRight, ChartColumn, Compass, ChartPie, CreditCard, Ellipsis, FileSpreadsheet, Flag, House, Landmark, LogOut, Plus, Repeat, Scale, Settings, Target, Users, X, type LucideIcon } from 'lucide-react'
+import { ArrowLeftRight, ChartColumn, Compass, ChartPie, CreditCard, Ellipsis, FileSpreadsheet, Flag, House, LayoutGrid, Landmark, LogOut, Plus, Repeat, Scale, Settings, Target, Users, X, type LucideIcon } from 'lucide-react'
 import { useApp } from '../contexto'
 import { BotaoGuia } from './Guia'
 import { Link, useRota } from '../lib/rotas'
@@ -72,13 +72,13 @@ export function Layout({ nome, primeiroNome, children }: { nome: string; primeir
       <div className="safe-top relative overflow-hidden bg-gradient-to-br from-azul-950 via-azul-800 to-azul-700 text-white">
         <Estrelas className="pointer-events-none absolute -top-6 right-2 h-40 w-40 text-white/10 sm:right-10 sm:h-52 sm:w-52" />
         <header className="relative mx-auto flex max-w-7xl items-center gap-3 px-4 py-3 sm:px-6 sm:py-4">
-          <Link para="/" className="flex items-center gap-2.5" aria-label="Início">
+          <Link para="~/" className="flex items-center gap-2.5" aria-label="Voltar ao início do hub" title="Voltar ao início do hub">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 ring-1 ring-white/20">
               <Estrelas className="h-6 w-6 text-white" />
             </span>
             <span className="leading-tight">
-              <span className="block text-sm font-extrabold tracking-tight">Assistente Pessoal</span>
-              <span className="block text-[0.6875rem] text-white/60">{nome}</span>
+              <span className="block text-sm font-extrabold tracking-tight">Hub Lamartine</span>
+              <span className="block text-[0.6875rem] text-white/60">Assistente financeiro · {nome}</span>
             </span>
           </Link>
           <span className="ml-auto" />
@@ -101,6 +101,9 @@ export function Layout({ nome, primeiroNome, children }: { nome: string; primeir
       <div className="mx-auto grid max-w-7xl grid-cols-1 gap-6 px-4 py-5 pb-menu sm:px-6 lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:pb-10">
         {/* Menu lateral (computador) */}
         <nav className="hidden flex-col gap-1 lg:sticky lg:top-6 lg:flex lg:self-start" aria-label="Menu">
+          <Link para="~/" className="mb-2 flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-slate-500 transition hover:bg-white hover:text-slate-900">
+            <LayoutGrid className="h-4.5 w-4.5" /> Início do hub
+          </Link>
           <button className="btn-primary mb-3 w-full" onClick={() => abrirLancamento()}>
             <Plus className="h-4 w-4" /> Novo lançamento
           </button>
@@ -151,7 +154,9 @@ export function Layout({ nome, primeiroNome, children }: { nome: string; primeir
         <div className="animar-fundo fixed inset-0 z-50 flex items-end bg-azul-950/60 backdrop-blur-sm lg:hidden" onClick={() => setMais(false)}>
           <div className="animar-modal safe-bottom w-full rounded-t-3xl bg-white p-4" onClick={(e) => e.stopPropagation()}>
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-sm font-bold text-slate-800">Menu</span>
+              <Link para="~/" onClick={() => setMais(false)} className="flex items-center gap-1.5 text-sm font-bold text-azul-700">
+                <LayoutGrid className="h-4 w-4" /> Início do hub
+              </Link>
               <button className="icon-btn" onClick={() => setMais(false)} aria-label="Fechar">
                 <X className="h-5 w-5" />
               </button>
