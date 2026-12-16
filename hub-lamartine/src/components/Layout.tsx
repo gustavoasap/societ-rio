@@ -78,10 +78,20 @@ export function Layout({ nome, primeiroNome, children }: { nome: string; primeir
             </span>
             <span className="leading-tight">
               <span className="block text-sm font-extrabold tracking-tight">Hub Lamartine</span>
-              <span className="block text-[0.6875rem] text-white/60">Assistente financeiro · {nome}</span>
+              <span className="block text-[0.6875rem] text-white/60">
+                Assistente financeiro<span className="hidden sm:inline"> · {nome}</span>
+              </span>
             </span>
           </Link>
           <span className="ml-auto" />
+          <Link
+            para="~/"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-white/25 transition hover:bg-white/20"
+            aria-label="Início do hub"
+            title="Início do hub"
+          >
+            <LayoutGrid className="h-4.5 w-4.5" />
+          </Link>
           <BotaoGuia rota={rota} />
           <button className="btn btn-sm bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20" onClick={() => supabase.auth.signOut()} title="Sair">
             <LogOut className="h-4 w-4" />
