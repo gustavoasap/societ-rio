@@ -75,6 +75,16 @@ describe('importação de condições por planilha', () => {
   })
 })
 
+describe('planos com os mesmos meses', () => {
+  it('pelo número de meses fica ambíguo; pelo nome acha o plano certo', () => {
+    const mais = [...planos, { id: 'w3p', parceiro_id: 'way', nome: 'Way Group - 3 meses Promoção', meses: 3, ativo: true }]
+    const r = analisarCondicoes([cab, ['01234567000189', 'Way', '3'], ['11222333000144', 'Way', 'Way Group - 3 meses Promoção']], clientes, parceiros, mais, [])
+    expect(r[0].nivel).toBe('erro')
+    expect(r[0].motivos.join()).toMatch(/2 planos de 3 meses/)
+    expect(r[1].plano?.id).toBe('w3p')
+  })
+})
+
 describe('modelo de planilha', () => {
   it('a planilha no formato do modelo é lida de volta (CNPJ como texto)', async () => {
     const { gerarXlsxAbas } = await import('../../lib/planilha')

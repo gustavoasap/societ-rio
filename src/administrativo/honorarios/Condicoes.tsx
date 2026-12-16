@@ -494,9 +494,12 @@ function Planos({
   async function incluir() {
     if (!parceiro) return setErro('Escolha o parceiro.')
     if (!Number.isInteger(n) || n < 1 || n > 120) return setErro('Informe o número de meses de isenção (1 a 120).')
-    if (planos.some((p) => p.parceiro_id === parceiro && p.meses === n && p.ativo)) return setErro(`A ${nomeP} já tem plano de ${n} meses.`)
+    const nomeFinal = nome.trim() || sugestao
+    // Pode haver mais de um plano com os mesmos meses; o que não pode é repetir o nome no mesmo parceiro
+    if (planos.some((p) => p.parceiro_id === parceiro && p.nome.trim().toLowerCase() === nomeFinal.toLowerCase()))
+      return setErro(`A ${nomeP} já tem um plano chamado "${nomeFinal}". Dê outro nome para diferenciar (ex.: "${nomeP} - ${n} meses - Promoção").`)
     setSalvando(true)
-    const { error } = await supabase.from('adm_hon_plano').insert({ parceiro_id: parceiro, nome: nome.trim() || sugestao, meses: n })
+    const { error } = await supabase.from('adm_hon_plano').insert({ parceiro_id: parceiro, nome: nomeFinal, meses: n })
     setSalvando(false)
     if (error) return setErro(error.message)
     setNome('')
@@ -808,6 +811,7 @@ function baixarModelo(parceiros: { id: string; nome: string }[], planos: PlanoPa
         ['CNPJ: com ou sem pontuação (se o Excel tirar o zero da frente, o sistema completa).'],
         ['Parceiro: nome do parceiro como cadastrado (pode ser parte do nome, ex.: "Way"). Em branco = parceiro da Base de Clientes.'],
         ['Plano: o nome do plano, ou só o número de meses (ex.: 3), ou "Sem cobertura" (o caução é a 1ª mensalidade; dispensa o parceiro).'],
+        ['Se o parceiro tiver mais de um plano com os mesmos meses, informe o nome do plano (veja a aba "Planos cadastrados").'],
         ['O plano precisa ser do parceiro do cliente na Base de Clientes. Cliente sem parceiro na Base recebe o parceiro da planilha.'],
         [`Regra do dia ${DIA_CORTE}: empresa aberta do dia ${DIA_CORTE} ao fim do mês começa a contar no mês seguinte (usa a data de abertura da Base).`],
       ],

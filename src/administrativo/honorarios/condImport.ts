@@ -120,11 +120,13 @@ export function analisarCondicoes(
       const doParceiro = planos.filter((p) => p.parceiro_id === parceiroId)
       const t = normalizar(planoTexto)
       const n = mesesDoTexto(planoTexto)
-      const plano =
-        doParceiro.find((p) => normalizar(p.nome) === t) ??
-        (n !== null ? (doParceiro.find((p) => p.meses === n && p.ativo) ?? doParceiro.find((p) => p.meses === n)) : undefined)
       const nomeP = parceiros.find((p) => p.id === parceiroId)?.nome
-      if (!plano) erro(`Plano "${planoTexto}" não cadastrado para ${nomeP}`)
+      // Pelo nome; senão pelo número de meses, desde que só um plano (ativo) do parceiro tenha esses meses
+      const porMeses = n === null ? [] : doParceiro.filter((p) => p.meses === n && p.ativo).length ? doParceiro.filter((p) => p.meses === n && p.ativo) : doParceiro.filter((p) => p.meses === n)
+      const plano = doParceiro.find((p) => normalizar(p.nome) === t) ?? (porMeses.length === 1 ? porMeses[0] : undefined)
+      if (!plano && porMeses.length > 1)
+        erro(`${nomeP} tem ${porMeses.length} planos de ${n} meses (${porMeses.map((p) => p.nome).join(', ')}): informe o nome do plano`)
+      else if (!plano) erro(`Plano "${planoTexto}" não cadastrado para ${nomeP}`)
       else {
         item.plano = plano
         if (!plano.ativo) adv('Plano desativado')
