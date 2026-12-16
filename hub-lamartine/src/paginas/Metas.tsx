@@ -43,7 +43,7 @@ export function Metas() {
         </div>
         <div>
           <div className="flex items-end justify-between gap-2">
-            <span className="text-lg font-extrabold text-slate-900 tabular-nums">{moeda(p.acumulado)}</span>
+            <span className="text-lg font-semibold text-slate-900 tabular-nums">{moeda(p.acumulado)}</span>
             <span className="text-xs font-bold text-slate-500 tabular-nums">{percentual(p.fracao)}</span>
           </div>
           <div className="my-1.5">
@@ -51,7 +51,7 @@ export function Metas() {
           </div>
           <div className="text-xs text-slate-500">
             de {moeda(m.valor_alvo)}
-            {p.falta > 0 ? ` · faltam ${moeda(p.falta)}` : ' · meta atingida! 🎉'}
+            {p.falta > 0 ? ` · faltam ${moeda(p.falta)}` : ' · meta atingida!'}
           </div>
         </div>
         {!m.concluida && m.prazo && p.falta > 0 && (
@@ -102,13 +102,13 @@ export function Metas() {
 
       {ativas.length > 0 && (
         <div className="grid grid-cols-2 gap-3">
-          <div className="rounded-2xl bg-gradient-to-br from-azul-700 to-azul-900 p-4 text-white">
+          <div className="destaque">
             <div className="text-xs font-semibold text-white/70">Guardado nas metas</div>
-            <div className="mt-1 text-lg font-extrabold tabular-nums sm:text-2xl">{moeda(totalGuardado)}</div>
+            <div className="mt-1 text-lg font-semibold tabular-nums sm:text-2xl">{moeda(totalGuardado)}</div>
           </div>
           <div className="cartao">
             <div className="text-xs font-semibold text-slate-500">Para cumprir os prazos</div>
-            <div className="mt-1 text-lg font-extrabold text-slate-900 tabular-nums sm:text-2xl">
+            <div className="mt-1 text-lg font-semibold text-slate-900 tabular-nums sm:text-2xl">
               {moeda(totalMensal)}
               <span className="text-sm font-semibold text-slate-400">/mês</span>
             </div>
@@ -229,7 +229,7 @@ export function MetaForm({
                   key={k}
                   type="button"
                   onClick={() => setIcone(k)}
-                  className={`flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl ${icone === k ? 'bg-azul-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                  className={`flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl ${icone === k ? 'bg-marca text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                 >
                   <I className="h-5 w-5" />
                 </button>

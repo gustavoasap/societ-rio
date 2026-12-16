@@ -102,7 +102,7 @@ export function CategoriaForm({
                 key={k}
                 type="button"
                 onClick={() => setIcone(k)}
-                className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg ${icone === k ? 'bg-azul-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg ${icone === k ? 'bg-marca text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
               >
                 <I className="h-4.5 w-4.5" />
               </button>

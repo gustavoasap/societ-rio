@@ -55,7 +55,7 @@ export function GraficoMensal({ meses }: { meses: { mes: string; receitas: numbe
       <svg width={largura} height={altura} role="img" aria-label="Receitas e despesas dos últimos meses">
         {passos.map((p) => (
           <g key={p}>
-            <line x1={m.l} x2={largura - m.r} y1={y(p)} y2={y(p)} stroke="#e2e8f0" strokeDasharray={p === 0 ? undefined : '3 3'} />
+            <line x1={m.l} x2={largura - m.r} y1={y(p)} y2={y(p)} className="stroke-slate-200" strokeDasharray={p === 0 ? undefined : '3 3'} />
             <text x={m.l - 8} y={y(p)} dy="0.32em" textAnchor="end" className="fill-slate-400 text-[10px] tabular-nums">
               {moedaCurta(p)}
             </text>
@@ -79,7 +79,7 @@ export function GraficoMensal({ meses }: { meses: { mes: string; receitas: numbe
       </svg>
       {dica && (
         <div
-          className="pointer-events-none absolute top-1 z-10 w-44 rounded-xl bg-azul-950/95 px-3 py-2 text-xs text-white shadow-xl"
+          className="pointer-events-none absolute top-1 z-10 w-44 rounded-xl bg-flutuante/95 px-3 py-2 text-xs text-white shadow-xl"
           style={{ left: Math.min(Math.max(0, xDica - 88), largura - 176) }}
         >
           <div className="mb-1 font-bold first-letter:uppercase">{mesAbreviado(dica.mes)}</div>

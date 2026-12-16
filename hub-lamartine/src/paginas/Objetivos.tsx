@@ -89,7 +89,7 @@ function CartaoObjetivo({ o, etapas, onEditar }: { o: Objetivo; etapas: Etapa[];
         <Bolinha icone={vis.icone} fundo={cor.fundo} texto={cor.texto} tamanho="h-11 w-11" />
         <div className="min-w-0 flex-1">
           <div className="font-bold text-slate-900">{o.titulo}</div>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[0.6875rem] font-semibold">
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs font-semibold">
             <span className={`rounded-full px-2 py-0.5 ${COR_STATUS[o.status]}`}>{rotuloDe(STATUS_OBJETIVO, o.status)}</span>
             <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">{rotuloDe(AREAS, o.area)}</span>
             {o.prioridade === 'alta' && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-rose-700">Prioridade alta</span>}

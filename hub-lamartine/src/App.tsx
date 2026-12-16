@@ -38,9 +38,9 @@ function NovaSenha({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-gradient-to-br from-azul-950 via-azul-800 to-azul-700 p-4">
-      <form onSubmit={salvar} className="w-full max-w-sm space-y-4 rounded-3xl bg-white p-7 shadow-2xl">
-        <h1 className="text-xl font-extrabold text-slate-900">Definir nova senha</h1>
+    <div className="flex min-h-dvh items-center justify-center bg-fundo p-4">
+      <form onSubmit={salvar} className="w-full max-w-sm space-y-4 rounded-xl border border-slate-200 bg-superficie p-7">
+        <h1 className="text-xl font-semibold text-slate-900">Definir nova senha</h1>
         <input className="input" type="password" minLength={8} value={senha} onChange={(e) => setSenha(e.target.value)} placeholder="Nova senha (mín. 8 caracteres)" required />
         {erro && <p className="text-sm text-red-600">{erro}</p>}
         <button className="btn-primary w-full">Salvar senha</button>
@@ -51,10 +51,10 @@ function NovaSenha({ onDone }: { onDone: () => void }) {
 
 function SemAcesso() {
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-gradient-to-br from-azul-950 via-azul-800 to-azul-700 p-4">
-      <div className="w-full max-w-sm space-y-4 rounded-3xl bg-white p-7 text-center shadow-2xl">
+    <div className="flex min-h-dvh items-center justify-center bg-fundo p-4">
+      <div className="w-full max-w-sm space-y-4 rounded-3xl bg-superficie p-7 text-center shadow-2xl">
         <ShieldX className="mx-auto h-12 w-12 text-rose-500" />
-        <h1 className="text-xl font-extrabold text-slate-900">Acesso restrito</h1>
+        <h1 className="text-xl font-semibold text-slate-900">Acesso restrito</h1>
         <p className="text-sm text-slate-500">Este assistente é pessoal e já tem dono. Seu usuário não tem acesso.</p>
         <button className="btn-secondary w-full" onClick={() => supabase.auth.signOut()}>
           Sair
@@ -165,7 +165,7 @@ function AreaFinanceira({ session, nomeCompleto, rotaInicial }: { session: Sessi
     <Contexto.Provider value={ctx}>
       <Layout nome={nomeCompleto} primeiroNome={nome}>
         {erro && (
-          <p className="mb-4 rounded-xl bg-rose-50 px-4 py-3 text-sm font-medium text-rose-600">
+          <p className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
             {erro.includes('schema cache')
               ? 'O banco de dados ainda não tem as tabelas desta versão do app. Rode o SQL da atualização (arquivo 20260929100000_cartao_recorrencias_dre.sql) no SQL Editor do Supabase, projeto “Gustavo - Pessoal”.'
               : `Não foi possível carregar os dados: ${erro}`}

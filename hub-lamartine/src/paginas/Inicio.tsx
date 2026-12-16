@@ -202,7 +202,7 @@ export function Inicio() {
           <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-500">
             <Users className="h-3.5 w-3.5 text-amber-600" /> A receber de terceiros
           </div>
-          <div className="text-xl font-extrabold text-slate-900 tabular-nums">{v(totalTerceiros)}</div>
+          <div className="text-xl font-semibold text-slate-900 tabular-nums">{v(totalTerceiros)}</div>
           <div className="text-xs text-slate-400">
             {terceiros.size ? [...terceiros.keys()].map((id) => pessoas.find((p) => p.id === id)?.nome ?? '?').join(', ') : 'Ninguém te deve nada.'}
           </div>
@@ -236,7 +236,7 @@ export function Inicio() {
             </span>
           </Titulo>
           {emAberto.length === 0 ? (
-            <p className="py-6 text-center text-sm text-slate-400">Nada vencido nem vencendo nos próximos 10 dias. 👏</p>
+            <p className="py-6 text-center text-sm text-slate-400">Nada vencido nem vencendo nos próximos 10 dias.</p>
           ) : (
             <div className="-my-1 divide-y divide-slate-100">
               {emAberto.slice(0, 6).map((l) => (
@@ -364,11 +364,11 @@ export function Inicio() {
 
 function Numero({ rotulo, valor, icone, sub, destaque, negativo, acao, explica }: { rotulo: string; valor: string; icone: ReactNode; sub?: string; destaque?: boolean; negativo?: boolean; acao?: ReactNode; explica?: ReactNode }) {
   return (
-    <div className={destaque ? 'rounded-2xl bg-gradient-to-br from-azul-700 to-azul-900 p-4 text-white shadow-lg shadow-azul-700/20 sm:p-5' : 'cartao'}>
-      <div className={`flex items-center justify-between gap-2 text-xs font-semibold ${destaque ? 'text-white/70' : 'text-slate-500'}`}>
-        <span className="flex items-center gap-1.5">
+    <div className={destaque ? 'destaque' : 'cartao'}>
+      <div className={`flex items-center justify-between gap-2 text-xs font-medium ${destaque ? 'text-white/75' : 'text-slate-500'}`}>
+        <span className="flex min-w-0 items-center gap-1.5">
           {icone}
-          {rotulo}
+          <span className="leading-snug">{rotulo}</span>
           {explica && (
             <Explicar titulo={rotulo} claro={destaque}>
               {explica}
@@ -377,8 +377,8 @@ function Numero({ rotulo, valor, icone, sub, destaque, negativo, acao, explica }
         </span>
         {acao}
       </div>
-      <div className={`mt-2 text-lg font-extrabold tracking-tight tabular-nums sm:text-2xl ${negativo ? 'text-rose-600' : destaque ? 'text-white' : 'text-slate-900'}`}>{valor}</div>
-      {sub && <div className={`mt-0.5 text-xs ${destaque ? 'text-white/60' : 'text-slate-400'}`}>{sub}</div>}
+      <div className={`mt-2 text-lg font-semibold tracking-tight tabular-nums sm:text-2xl ${negativo ? 'text-rose-600' : destaque ? 'text-white' : 'text-slate-900'}`}>{valor}</div>
+      {sub && <div className={`mt-0.5 text-xs ${destaque ? 'text-white/70' : 'text-slate-500'}`}>{sub}</div>}
     </div>
   )
 }
@@ -393,7 +393,7 @@ function DisponivelMes({ oculto }: { oculto: boolean }) {
   const fracao = limite > 0 ? d.gasto / limite : 1
   const semRenda = p.dados.plano.renda.total === 0 && d.renda === 0
   return (
-    <Link para="/plano" className="block rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70 transition hover:ring-azul-300 sm:p-5">
+    <Link para="/plano" className="block rounded-2xl bg-superficie p-4 shadow-sm ring-1 ring-slate-200/70 transition hover:ring-azul-300 sm:p-5">
       {semRenda ? (
         <div className="flex items-center gap-3 text-sm text-slate-600">
           <Wallet className="h-5 w-5 text-azul-600" />
@@ -419,7 +419,7 @@ function DisponivelMes({ oculto }: { oculto: boolean }) {
                   {d.disponivel > 0 && <Origem>Dividido pelos {d.diasRestantes} dias que faltam: cerca de {moeda(d.porDia)} por dia.</Origem>}
                 </Explicar>
               </div>
-              <div className={`text-3xl font-extrabold tracking-tight tabular-nums ${d.disponivel < 0 ? 'text-rose-600' : 'text-slate-900'}`}>{v(d.disponivel)}</div>
+              <div className={`text-3xl font-semibold tracking-tight tabular-nums ${d.disponivel < 0 ? 'text-rose-600' : 'text-slate-900'}`}>{v(d.disponivel)}</div>
               {d.disponivel > 0 && (
                 <div className="text-xs text-slate-500">
                   cerca de <b>{v(d.porDia)}</b> por dia nos próximos {d.diasRestantes} dias

@@ -31,7 +31,7 @@ export function LinhaLancamento({ l, mostrarData = false }: { l: Lancamento; mos
             {l.parcelas && <span className="shrink-0 text-xs font-medium text-slate-400">{`${l.parcela}/${l.parcelas}`}</span>}
             {l.recorrencia_id && <Repeat className="h-3 w-3 shrink-0 text-slate-400" aria-label="Recorrente" />}
             {pessoa && (
-              <span className={`shrink-0 rounded-full px-1.5 py-px text-[0.625rem] font-bold ${l.reembolsado ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}>
+              <span className={`shrink-0 rounded-full px-1.5 py-px text-[0.6875rem] font-bold ${l.reembolsado ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}>
                 {pessoa.nome.split(' ')[0]}
                 {l.reembolsado ? ' ✓' : ''}
               </span>
@@ -50,7 +50,7 @@ export function LinhaLancamento({ l, mostrarData = false }: { l: Lancamento; mos
           <span className={`block text-sm font-bold whitespace-nowrap tabular-nums ${corValor}`}>
             {sinal} {moeda(l.valor)}
           </span>
-          {!l.pago && <span className={`block text-[0.6875rem] font-semibold ${vencido ? 'text-rose-600' : 'text-amber-600'}`}>{vencido ? 'Vencido' : l.tipo === 'receita' ? 'A receber' : 'A pagar'}</span>}
+          {!l.pago && <span className={`block text-xs font-semibold ${vencido ? 'text-rose-600' : 'text-amber-600'}`}>{vencido ? 'Vencido' : l.tipo === 'receita' ? 'A receber' : 'A pagar'}</span>}
         </span>
       </button>
       {cartao ? (

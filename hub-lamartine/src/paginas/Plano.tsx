@@ -35,13 +35,13 @@ export function Plano() {
       {p.erro && <Erro>{p.erro}</Erro>}
 
       <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
-        <div className="rounded-xl bg-white px-3 py-2 ring-1 ring-slate-200/70">
+        <div className="rounded-xl bg-superficie px-3 py-2 ring-1 ring-slate-200/70">
           <b className="text-slate-800">Números de cima e “separe assim”:</b> <span className="text-slate-500">média de um mês típico (fixos + média do dia a dia).</span>
         </div>
-        <div className="rounded-xl bg-white px-3 py-2 ring-1 ring-slate-200/70">
+        <div className="rounded-xl bg-superficie px-3 py-2 ring-1 ring-slate-200/70">
           <b className="text-slate-800">Projeção:</b> <span className="text-slate-500">mês a mês, de {mesPorExtenso(somarMesesAoMes(hoje().slice(0, 7), 1))} em diante (no fim da página).</span>
         </div>
-        <Link para="/" className="rounded-xl bg-white px-3 py-2 ring-1 ring-slate-200/70 hover:ring-azul-300">
+        <Link para="/" className="rounded-xl bg-superficie px-3 py-2 ring-1 ring-slate-200/70 hover:ring-azul-300">
           <b className="text-slate-800">Mês atual (o que já aconteceu):</b> <span className="text-slate-500">no Resumo, em “Ainda posso gastar este mês”.</span>
         </Link>
       </div>
@@ -160,7 +160,7 @@ export function Plano() {
       {/* ------------------------------------------------ separar todo mês */}
       <section className="cartao">
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+          <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
             <Wallet className="h-5 w-5 text-azul-600" /> Todo mês, separe assim
           </h2>
           <span className="text-xs text-slate-500">assim que a renda cair na conta</span>
@@ -172,7 +172,7 @@ export function Plano() {
             cor="bg-emerald-100 text-emerald-700"
             titulo="Reserva de emergência"
             valor={r.aporte}
-            detalhe={r.falta > 0 ? `Até completar: faltam ${moeda(r.falta)} (${r.meses} ${r.meses === 1 ? 'mês' : 'meses'})` : 'Reserva completa: nada a separar aqui 🎉'}
+            detalhe={r.falta > 0 ? `Até completar: faltam ${moeda(r.falta)} (${r.meses} ${r.meses === 1 ? 'mês' : 'meses'})` : 'Reserva completa: nada a separar aqui'}
             explica={
               <>
                 <Conta
@@ -239,7 +239,7 @@ export function Plano() {
               }
             />
           ))}
-          <div className="flex items-center justify-between rounded-xl bg-azul-900 px-4 py-3 text-white">
+          <div className="flex items-center justify-between rounded-xl bg-marca-forte px-4 py-3 text-white">
             <span className="flex items-center gap-1 font-bold">
               Total para separar
               <Explicar titulo="Total para separar" claro>
@@ -254,7 +254,7 @@ export function Plano() {
                 <Origem>Separe assim que a renda cair. O que sobrar é o limite do dia a dia.</Origem>
               </Explicar>
             </span>
-            <span className="text-lg font-extrabold tabular-nums">{moeda(somar([plano.guardar, plano.provisaoAnuais, plano.metasTotal]))}</span>
+            <span className="text-lg font-semibold tabular-nums">{moeda(somar([plano.guardar, plano.provisaoAnuais, plano.metasTotal]))}</span>
           </div>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -304,7 +304,7 @@ export function Plano() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {/* ------------------------------------------------ reserva */}
         <section className="cartao">
-          <h2 className="mb-1 flex items-center gap-2 text-base font-extrabold text-slate-900">
+          <h2 className="mb-1 flex items-center gap-2 text-base font-semibold text-slate-900">
             <Shield className="h-5 w-5 text-emerald-600" /> Reserva de emergência
           </h2>
           <p className="mb-3 text-sm text-slate-500">Dinheiro para viver sem renda por um tempo, guardado em aplicação de liquidez diária (ex.: CDB com liquidez, Tesouro Selic).</p>
@@ -335,7 +335,7 @@ export function Plano() {
                   </Origem>
                 </Explicar>
               </div>
-              <div className="text-2xl font-extrabold text-slate-900 tabular-nums">{moeda(r.alvo)}</div>
+              <div className="text-2xl font-semibold text-slate-900 tabular-nums">{moeda(r.alvo)}</div>
             </div>
             <div className="text-right text-xs text-slate-500">
               Se cortar o não essencial
@@ -352,7 +352,7 @@ export function Plano() {
                 {' '}· faltam <b>{moeda(r.falta)}</b>. Separando {moeda(r.aporte)}/mês, completa em {r.meses} {r.meses === 1 ? 'mês' : 'meses'}.
               </>
             ) : (
-              ' · reserva completa. 🎉'
+              ' · reserva completa.'
             )}
           </div>
           {!temContaReserva && (
@@ -368,7 +368,7 @@ export function Plano() {
 
         {/* ------------------------------------------------ investimento */}
         <section className="cartao">
-          <h2 className="mb-1 flex items-center gap-2 text-base font-extrabold text-slate-900">
+          <h2 className="mb-1 flex items-center gap-2 text-base font-semibold text-slate-900">
             <TrendingUp className="h-5 w-5 text-azul-600" /> Quanto guardar da renda
           </h2>
           <p className="mb-3 text-sm text-slate-500">Percentual da renda que vai para o futuro (reserva + investimentos). Referência comum: 20% (regra 50/30/20). Escolha um atalho ou digite qualquer valor até 90%.</p>
@@ -385,7 +385,7 @@ export function Plano() {
 
       {/* ------------------------------------------------ custo de vida por categoria */}
       <section className="cartao">
-        <h2 className="mb-1 text-base font-extrabold text-slate-900">De onde vem o custo de vida</h2>
+        <h2 className="mb-1 text-base font-semibold text-slate-900">De onde vem o custo de vida</h2>
         <p className="mb-3 text-sm text-slate-500">
           Todas as despesas, essenciais ou não. Fixos e anuais vêm de “Fixos e salário” (anuais divididos por 12, inclusive os pagos no cartão). Os demais gastos usam a média{' '}
           {plano.historicoMeses ? `dos últimos ${plano.historicoMeses} ${plano.historicoMeses === 1 ? 'mês' : 'meses'}` : 'do mês atual (ainda não há mês fechado)'} ou o limite do Orçamento, o que for maior.
@@ -398,7 +398,7 @@ export function Plano() {
               <div key={x.categoriaId} className="flex items-center gap-2 py-2">
                 <span className="min-w-0 flex-1 truncate text-slate-700">
                   {x.nome}
-                  {x.essencial && <span className="ml-1.5 rounded-full bg-rose-50 px-1.5 py-px text-[0.625rem] font-bold text-rose-700">essencial</span>}
+                  {x.essencial && <span className="ml-1.5 rounded-full bg-rose-50 px-1.5 py-px text-[0.6875rem] font-bold text-rose-700">essencial</span>}
                 </span>
                 <span className="hidden text-xs text-slate-400 sm:inline">
                   {[x.recorrente ? `fixo ${moeda(x.recorrente)}` : '', x.media ? `média ${moeda(x.media)}` : '', x.orcamento ? `limite ${moeda(x.orcamento)}` : ''].filter(Boolean).join(' · ')}
@@ -422,7 +422,7 @@ export function Plano() {
 
       {/* ------------------------------------------------ projeção */}
       <section className="cartao">
-        <h2 className="mb-1 flex items-center gap-1.5 text-base font-extrabold text-slate-900">
+        <h2 className="mb-1 flex items-center gap-1.5 text-base font-semibold text-slate-900">
           Projeção dos próximos 12 meses
           <Explicar titulo="Projeção dos próximos 12 meses">
             <ul className="list-disc space-y-1 pl-5">
@@ -504,7 +504,7 @@ export function Plano() {
                   <tr key={m.mes} className={i === 0 ? 'bg-azul-50/60 font-semibold' : ''}>
                     <td className="py-1.5 text-slate-700 first-letter:uppercase">
                       {mesAbreviado(m.mes)}
-                      {i === 0 && <span className="ml-1 text-[0.625rem] font-bold text-azul-700">atual</span>}
+                      {i === 0 && <span className="ml-1 text-[0.6875rem] font-bold text-azul-700">atual</span>}
                     </td>
                     <td className="py-1.5 text-right">{moeda(m.recorrentes)}</td>
                     <td className="py-1.5 text-right">{moeda(m.parcelas)}</td>
@@ -528,7 +528,7 @@ export function Plano() {
 
 function Grande({ rotulo, valor, sub, destaque, icone, explica, acao }: { rotulo: string; valor: number; sub?: string; destaque?: boolean; icone?: ReactNode; explica?: ReactNode; acao?: ReactNode }) {
   return (
-    <div className={destaque ? 'rounded-2xl bg-gradient-to-br from-azul-700 to-azul-900 p-4 text-white shadow-lg shadow-azul-700/20 sm:p-5' : 'cartao'}>
+    <div className={destaque ? 'destaque' : 'cartao'}>
       <div className={`flex items-center gap-1.5 text-xs font-semibold ${destaque ? 'text-white/70' : 'text-slate-500'}`}>
         {icone}
         <span className="flex-1">{rotulo}</span>
@@ -538,8 +538,8 @@ function Grande({ rotulo, valor, sub, destaque, icone, explica, acao }: { rotulo
           </Explicar>
         )}
       </div>
-      <div className={`mt-1.5 text-lg font-extrabold tracking-tight tabular-nums sm:text-2xl ${destaque ? '' : 'text-slate-900'}`}>{moeda(valor)}</div>
-      {sub && <div className={`mt-0.5 text-xs ${destaque ? 'text-white/60' : 'text-slate-400'}`}>{sub}</div>}
+      <div className={`mt-1.5 text-lg font-semibold tracking-tight tabular-nums sm:text-2xl ${destaque ? '' : 'text-slate-900'}`}>{moeda(valor)}</div>
+      {sub && <div className={`mt-0.5 text-xs ${destaque ? 'text-white/70' : 'text-slate-500'}`}>{sub}</div>}
       {acao}
     </div>
   )
@@ -556,9 +556,9 @@ function Caixinha({ icone, cor, titulo, valor, detalhe, explica }: { icone: Reac
         </span>
         <span className="block text-xs text-slate-500">{detalhe}</span>
       </span>
-      <span className="text-right text-base font-extrabold text-slate-900 tabular-nums">
+      <span className="text-right text-base font-semibold text-slate-900 tabular-nums">
         {moeda(valor)}
-        <span className="block text-[0.6875rem] font-semibold text-slate-400">por mês</span>
+        <span className="block text-xs font-semibold text-slate-400">por mês</span>
       </span>
     </div>
   )
@@ -615,7 +615,7 @@ function RendaNecessaria({
   }
   return (
     <section className="cartao border-azul-200 ring-1 ring-azul-100">
-      <h2 className="mb-1 flex items-center gap-2 text-base font-extrabold text-slate-900">
+      <h2 className="mb-1 flex items-center gap-2 text-base font-semibold text-slate-900">
         <Target className="h-5 w-5 text-azul-600" /> Renda necessária
         <Explicar titulo="Renda necessária">
           <Conta
@@ -682,9 +682,9 @@ function RendaNecessaria({
         </div>
 
         <div className="space-y-3">
-          <div className="rounded-2xl bg-gradient-to-br from-azul-700 to-azul-900 p-4 text-white">
+          <div className="destaque">
             <div className="text-xs font-semibold text-white/70">Você precisa ganhar por mês</div>
-            <div className="text-3xl font-extrabold tracking-tight tabular-nums">{moeda(necessaria)}</div>
+            <div className="text-3xl font-semibold tracking-tight tabular-nums">{moeda(necessaria)}</div>
             <div className="mt-1 text-xs text-white/70">
               para pagar tudo e sobrar {margem}% de folga · contando também o que quer guardar ({moeda(guardar)}/mês): <b className="text-white">{moeda(comGuardar)}</b>
             </div>

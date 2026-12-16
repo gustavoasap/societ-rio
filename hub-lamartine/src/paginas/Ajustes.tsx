@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import { KeyRound, Pencil, Plus, ShieldCheck, Smartphone, Tags, Trash2, UserRound, Users } from 'lucide-react'
+import { KeyRound, Pencil, Plus, ShieldCheck, Smartphone, SunMoon, Tags, Trash2, UserRound, Users } from 'lucide-react'
+import { SeletorTema } from '../components/Casca'
 import { CategoriaForm } from '../components/CategoriaForm'
 import { Bolinha, Cabecalho, Erro, Segmentado } from '../components/ui'
 import { COR_NATUREZA, corDe, iconeDe } from '../components/visual'
@@ -66,6 +67,13 @@ export function Ajustes({ email }: { email: string }) {
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
         <MeuNome />
+        <section className="cartao space-y-3">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+            <SunMoon className="h-4 w-4 text-azul-600" /> Aparência
+          </h2>
+          <p className="text-sm text-slate-500">Modo claro, escuro ou automático (segue o celular ou o computador).</p>
+          <SeletorTema />
+        </section>
         <TrocarSenha />
         <section className="cartao space-y-2 text-sm text-slate-600">
           <h2 className="flex items-center gap-2 text-sm font-bold text-slate-800">

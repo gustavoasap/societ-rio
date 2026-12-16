@@ -253,7 +253,7 @@ export function Conciliacao() {
         <div>
           <div className="text-xs text-slate-500">Saldo no banco {saldoBanco.dados ? `em ${dataBR(saldoBanco.dados.data)}` : ''}</div>
           {saldoBanco.dados ? (
-            <div className="text-xl font-extrabold text-slate-900 tabular-nums">{moeda(saldoBanco.dados.saldo)}</div>
+            <div className="text-xl font-semibold text-slate-900 tabular-nums">{moeda(saldoBanco.dados.saldo)}</div>
           ) : (
             <div className="text-sm text-slate-400">Não informado</div>
           )}
@@ -263,7 +263,7 @@ export function Conciliacao() {
         </div>
         <div>
           <div className="text-xs text-slate-500">Saldo no app em {dataBR(dataSaldo)}</div>
-          <div className="text-xl font-extrabold text-slate-900 tabular-nums">{saldoApp.dados === undefined ? '…' : moeda(saldoApp.dados)}</div>
+          <div className="text-xl font-semibold text-slate-900 tabular-nums">{saldoApp.dados === undefined ? '…' : moeda(saldoApp.dados)}</div>
           <div className="text-xs text-slate-400">Só o que está marcado como pago</div>
         </div>
         <div>
@@ -271,12 +271,12 @@ export function Conciliacao() {
           {diferenca === null ? (
             <div className="text-sm text-slate-400">Informe o saldo do banco para comparar</div>
           ) : Math.abs(diferenca) < 0.01 ? (
-            <div className="flex items-center gap-1.5 text-xl font-extrabold text-emerald-600">
+            <div className="flex items-center gap-1.5 text-xl font-semibold text-emerald-600">
               <Check className="h-5 w-5" /> Bateu!
             </div>
           ) : (
             <>
-              <div className="text-xl font-extrabold text-rose-600 tabular-nums">{comSinal(diferenca)}</div>
+              <div className="text-xl font-semibold text-rose-600 tabular-nums">{comSinal(diferenca)}</div>
               <div className="text-xs text-slate-500">{diferenca > 0 ? 'O banco tem mais do que o app' : 'O app tem mais do que o banco'}</div>
             </>
           )}
@@ -310,7 +310,7 @@ export function Conciliacao() {
               <button
                 key={k}
                 onClick={() => setAba(k)}
-                className={`flex shrink-0 grow cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold whitespace-nowrap transition ${abaAtual === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                className={`flex shrink-0 grow cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold whitespace-nowrap transition ${abaAtual === k ? 'bg-superficie text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
               >
                 {rotulo} <span className={`tabular-nums ${n ? cor : 'text-slate-400'}`}>{n}</span>
               </button>
@@ -349,7 +349,7 @@ export function Conciliacao() {
                       <span className="min-w-0 flex-1 break-words sm:truncate">{l.descricao}</span>
                       <span className={`font-semibold tabular-nums ${corValor(l.valor)}`}>{comSinal(l.valor)}</span>
                       <span className="flex w-full items-center gap-1.5 pl-7 text-xs text-slate-500 sm:w-auto sm:pl-0">
-                        <span className="rounded-full bg-amber-100 px-1.5 py-px text-[0.625rem] font-bold text-amber-800">{l.estorno_modo ? 'estorno' : 'estornado'}</span>
+                        <span className="rounded-full bg-amber-100 px-1.5 py-px text-[0.6875rem] font-bold text-amber-800">{l.estorno_modo ? 'estorno' : 'estornado'}</span>
                         {l.estorno_modo && (
                           <>
                             <span className="truncate">
@@ -393,11 +393,11 @@ export function Conciliacao() {
                       <span className="truncate">
                         {p.lanc.descricao} ({dataBR(p.lanc.data)}){p.lanc.observacao ? ` · ${p.lanc.observacao}` : ''}
                       </span>
-                      {p.sugerido && <span className="rounded-full bg-amber-100 px-1.5 py-px text-[0.625rem] font-bold text-amber-800">sugerido</span>}
+                      {p.sugerido && <span className="rounded-full bg-amber-100 px-1.5 py-px text-[0.6875rem] font-bold text-amber-800">sugerido</span>}
                       <button className="icon-btn h-6 w-6 text-azul-600" aria-label="Editar histórico, observação e categoria" title="Editar (sem desconciliar)" onClick={() => setEditLanc({ lanc: p.lanc, banco: p.linha.descricao })}>
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
-                      {p.linha.compartilhado_id && <span className="rounded-full bg-violet-100 px-1.5 py-px text-[0.625rem] font-bold text-violet-800">compartilhada</span>}
+                      {p.linha.compartilhado_id && <span className="rounded-full bg-violet-100 px-1.5 py-px text-[0.6875rem] font-bold text-violet-800">compartilhada</span>}
                       {p.linha.compartilhado_id && p.linha.valor < 0 && (
                         <button className="icon-btn h-6 w-6" aria-label="Desfazer despesa compartilhada" title="Desfazer a despesa compartilhada" onClick={() => desfazerCompartilhada(p.linha.compartilhado_id!)}>
                           <Undo2 className="h-3.5 w-3.5" />
@@ -606,8 +606,10 @@ function Classificar({
           )}
         </div>
       </div>
-      <div className="hidden grid-cols-[minmax(0,1fr)_7.5rem_minmax(0,14rem)_13.75rem] gap-3 border-b border-slate-200 pb-1 text-[0.6875rem] font-bold tracking-wide text-slate-400 uppercase sm:grid">
-        <span>Seu histórico (Histórico – Conciliação) · ★ padrão · 💬 observação</span>
+      <div className="hidden grid-cols-[minmax(0,1fr)_7.5rem_minmax(0,14rem)_13.75rem] gap-3 border-b border-slate-200 pb-1 text-xs font-medium text-slate-400 sm:grid">
+        <span>
+          Seu histórico (Histórico – Conciliação) · ★ padrão · <MessageSquareText className="inline h-3 w-3 align-[-2px]" /> observação
+        </span>
         <span className="text-right">Valor</span>
         <span>Categoria</span>
         <span className="text-right">Ações</span>
@@ -677,7 +679,7 @@ function Classificar({
                     <optgroup label={l.valor < 0 ? 'Transferência para (ex.: pagar fatura, aplicar)' : 'Transferência vinda de'}>
                       {outras.map((k) => (
                         <option key={k.id} value={`t:${k.id}`}>
-                          {k.tipo === 'cartao' ? `💳 ${k.nome}` : k.nome}
+                          {k.tipo === 'cartao' ? `${k.nome} (cartão)` : k.nome}
                         </option>
                       ))}
                     </optgroup>
@@ -1113,7 +1115,7 @@ function EstornoForm({
                   <input type="radio" name="original" className="h-4 w-4 accent-amber-600" checked={escolha === o.chave} onChange={() => setEscolha(o.chave)} />
                   <span className="w-20 shrink-0 text-xs text-slate-500 tabular-nums">{dataBR(o.data)}</span>
                   <span className="min-w-0 flex-1 truncate">{o.descricao}</span>
-                  <span className="shrink-0 text-[0.625rem] font-bold text-slate-400 uppercase">{o.compart ? 'compartilhada' : o.jaLancado ? 'lançado' : 'no extrato'}</span>
+                  <span className="shrink-0 text-[0.6875rem] font-medium text-slate-400">{o.compart ? 'compartilhada' : o.jaLancado ? 'lançado' : 'no extrato'}</span>
                   <span className="shrink-0 font-semibold tabular-nums">{moeda(o.valor)}</span>
                 </label>
               ))}
@@ -1377,7 +1379,7 @@ function ExtratoAba({ conta, mesInicial, onEditar }: { conta: ContaComSaldo; mes
         </div>
         {periodo === 'mes' && <SeletorMes mes={mes} onChange={setMes} />}
         {periodo === 'ano' && (
-          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1">
+          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-superficie p-1">
             <button className="icon-btn" onClick={() => setAno(ano - 1)} aria-label="Ano anterior">
               ‹
             </button>
@@ -1415,7 +1417,7 @@ function ExtratoAba({ conta, mesInicial, onEditar }: { conta: ContaComSaldo; mes
           <div className="text-xs text-azul-700">Líquido</div>
           <b className="text-azul-800 tabular-nums">{comSinal(Math.round((entradas - saidas) * 100) / 100)}</b>
         </div>
-        <div className="col-span-2 rounded-xl bg-azul-900 p-2 text-white sm:col-span-1">
+        <div className="col-span-2 rounded-xl bg-marca-forte p-2 text-white sm:col-span-1">
           <div className="text-xs text-white/70">(=) Saldo final</div>
           <b className="tabular-nums">{saldoFinal === null ? '…' : moeda(saldoFinal)}</b>
         </div>
@@ -1435,7 +1437,7 @@ function ExtratoAba({ conta, mesInicial, onEditar }: { conta: ContaComSaldo; mes
         <div className="overflow-x-auto">
           <table className="w-full min-w-[44rem] text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-left text-[0.6875rem] font-bold tracking-wide text-slate-400 uppercase">
+              <tr className="border-b border-slate-200 text-left text-xs font-medium text-slate-400">
                 <th className="py-1.5 pr-2">Data</th>
                 {todas && <th className="py-1.5 pr-2">Conta</th>}
                 <th className="py-1.5 pr-2">Histórico do banco</th>
@@ -1471,7 +1473,7 @@ function ExtratoAba({ conta, mesInicial, onEditar }: { conta: ContaComSaldo; mes
                           {lanc.observacao && <span className="block text-xs text-slate-500">{lanc.observacao}</span>}
                         </button>
                       ) : (
-                        <span className={`rounded-full px-1.5 py-px text-[0.625rem] font-bold ${estado === 'estorno' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500'}`}>{estado}</span>
+                        <span className={`rounded-full px-1.5 py-px text-[0.6875rem] font-bold ${estado === 'estorno' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500'}`}>{estado}</span>
                       )}
                     </td>
                     <td className="py-2 pr-2 text-xs text-slate-600">

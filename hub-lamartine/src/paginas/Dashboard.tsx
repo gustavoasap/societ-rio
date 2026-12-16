@@ -94,7 +94,7 @@ export function Dashboard() {
               key={v}
               type="button"
               onClick={() => setPeriodo(v)}
-              className={`cursor-pointer rounded-lg px-3 py-1.5 text-sm font-semibold whitespace-nowrap transition ${periodo === v ? 'bg-white text-azul-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+              className={`cursor-pointer rounded-lg px-3 py-1.5 text-sm font-semibold whitespace-nowrap transition ${periodo === v ? 'bg-superficie text-azul-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
             >
               {rotulo}
             </button>
@@ -107,7 +107,7 @@ export function Dashboard() {
           </div>
         )}
         {periodo === 'ano' && (
-          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1">
+          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-superficie p-1">
             <button className="icon-btn" onClick={() => setAno(ano - 1)} aria-label="Ano anterior">
               ‹
             </button>
@@ -294,7 +294,7 @@ export function Dashboard() {
             A receber de terceiros
           </Titulo>
           {terceiros.size === 0 ? (
-            <p className="py-6 text-center text-sm text-slate-400">Ninguém te deve nada. 👍</p>
+            <p className="py-6 text-center text-sm text-slate-400">Ninguém te deve nada.</p>
           ) : (
             <div className="space-y-2">
               {[...terceiros.entries()].map(([id, t]) => (
@@ -338,7 +338,7 @@ function Titulo({ children, icone, para }: { children: ReactNode; icone: ReactNo
 
 function Kpi({ rotulo, valor, sub, alerta, destaque, explica }: { rotulo: string; valor: string; sub?: string; alerta?: boolean; destaque?: boolean; explica?: ReactNode }) {
   return (
-    <div className={destaque ? 'rounded-2xl bg-gradient-to-br from-azul-700 to-azul-900 p-4 text-white shadow-lg shadow-azul-700/20 sm:p-5' : 'cartao'}>
+    <div className={destaque ? 'destaque' : 'cartao'}>
       <div className={`flex items-center gap-1 text-xs font-semibold ${destaque ? 'text-white/70' : 'text-slate-500'}`}>
         <span className="flex-1">{rotulo}</span>
         {explica && (
@@ -347,8 +347,8 @@ function Kpi({ rotulo, valor, sub, alerta, destaque, explica }: { rotulo: string
           </Explicar>
         )}
       </div>
-      <div className={`mt-1.5 text-lg font-extrabold tracking-tight tabular-nums sm:text-2xl ${alerta ? (destaque ? 'text-rose-300' : 'text-rose-600') : destaque ? 'text-white' : 'text-slate-900'}`}>{valor}</div>
-      {sub && <div className={`mt-0.5 text-xs ${destaque ? 'text-white/60' : 'text-slate-400'}`}>{sub}</div>}
+      <div className={`mt-1.5 text-lg font-semibold tracking-tight tabular-nums sm:text-2xl ${alerta ? (destaque ? 'text-rose-300' : 'text-rose-600') : destaque ? 'text-white' : 'text-slate-900'}`}>{valor}</div>
+      {sub && <div className={`mt-0.5 text-xs ${destaque ? 'text-white/70' : 'text-slate-500'}`}>{sub}</div>}
     </div>
   )
 }

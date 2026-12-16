@@ -202,7 +202,7 @@ export function LancamentoForm({ inicial, onClose }: { inicial: InicialLancament
     }
   }
 
-  const opcoesContas = ativas.map((c) => ({ value: c.id, label: c.tipo === 'cartao' ? `💳 ${c.nome}` : c.nome }))
+  const opcoesContas = ativas.map((c) => ({ value: c.id, label: c.tipo === 'cartao' ? `${c.nome} (cartão)` : c.nome }))
   const rotuloPago = tipo === 'receita' ? 'Já recebi' : tipo === 'despesa' ? 'Já paguei' : 'Já transferi'
   const okData = dataValida(data)
   const fatura = ehCartao && conta && okData ? faturaDe(data, conta.dia_fechamento, conta.dia_vencimento, conta.ajustes_fatura) : null
