@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
-import { AlertTriangle, FileSpreadsheet, Handshake, ListChecks, Plus, Save, Trash2, Undo2 } from 'lucide-react'
+import { AlertTriangle, Check, Download, FileSpreadsheet, FileUp, Handshake, ListChecks, Plus, Save, Trash2, Undo2 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { formatarData } from '../../lib/format'
 import { baixarArquivo, gerarXlsxAbas, TIPO_XLSX, type AbaPlanilha } from '../../lib/planilha'
+import { lerPlanilhaArquivo } from '../../lib/planilhaSimples'
 import { CampoData, CampoMes } from '../../components/CampoData'
 import { Field, Modal } from '../../components/ui'
 import {
@@ -18,6 +19,7 @@ import {
   type PlanoParceiro,
 } from './calculo'
 import { mesCurto, nomeMes, valorTexto } from './util'
+import { analisarCondicoes, type LinhaCond, type NivelCond } from './condImport'
 
 const cod = (n: number) => String(n).padStart(3, '0')
 const formatarCnpj = (c: string | null) => (c && c.length === 14 ? c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : (c ?? ''))
@@ -142,6 +144,7 @@ function CondicoesClientes({
   const [lote, setLote] = useState('')
   const [aviso, setAviso] = useState<string | null>(null)
   const [salvando, setSalvando] = useState(false)
+  const [importando, setImportando] = useState(false)
 
   const condDe = (id: string) => (novaCond.has(id) ? novaCond.get(id)! : valorCond(condPorCliente.get(id)))
   const aberturaDe = (c: ClienteHon) => (novaAbertura.has(c.id) ? novaAbertura.get(c.id)! : (c.data_abertura ?? ''))
@@ -287,7 +290,25 @@ function CondicoesClientes({
           <option value="plano">Plano do parceiro</option>
           <option value="caucao">Sem cobertura (caução)</option>
         </select>
+        <button className="btn-secondary" onClick={() => baixarModelo(parceiros, planos)}>
+          <Download className="h-4 w-4" />
+          Baixar modelo
+        </button>
+        <button className="btn-primary from-emerald-500 to-emerald-600" onClick={() => setImportando(true)}>
+          <FileUp className="h-4 w-4" />
+          Importar Excel
+        </button>
       </div>
+      {importando && (
+        <ImportarCondicoes
+          clientes={clientes}
+          parceiros={parceiros}
+          planos={planos}
+          condicoes={condicoes}
+          onClose={() => setImportando(false)}
+          onSalvo={onSalvo}
+        />
+      )}
 
       <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200/70">
         <span className="text-sm font-semibold text-slate-700">{selecao.size} marcado(s)</span>
@@ -748,5 +769,232 @@ function ReceberParceiro({
         </div>
       )}
     </>
+  )
+}
+
+/** Modelo da planilha de importação: CNPJ, Parceiro e Plano, com os planos cadastrados numa aba de consulta. */
+function baixarModelo(parceiros: { id: string; nome: string }[], planos: PlanoParceiro[]) {
+  const nome = new Map(parceiros.map((p) => [p.id, p.nome]))
+  const arq = gerarXlsxAbas([
+    {
+      aba: 'Condições',
+      colunas: [
+        { titulo: 'CNPJ', largura: 20 },
+        { titulo: 'Parceiro', largura: 28 },
+        { titulo: 'Plano', largura: 28 },
+      ],
+      linhas: [],
+    },
+    {
+      aba: 'Planos cadastrados',
+      colunas: [
+        { titulo: 'Parceiro', largura: 28 },
+        { titulo: 'Plano (nome)', largura: 32 },
+        { titulo: 'Meses', tipo: 'numero', largura: 8 },
+      ],
+      linhas: [
+        ...[...planos]
+          .filter((p) => p.ativo)
+          .sort((a, b) => (nome.get(a.parceiro_id) ?? '').localeCompare(nome.get(b.parceiro_id) ?? '') || a.meses - b.meses)
+          .map((p) => [nome.get(p.parceiro_id) ?? '', p.nome, p.meses]),
+        ['(qualquer)', 'Sem cobertura', 0],
+      ],
+    },
+    {
+      aba: 'Instruções',
+      colunas: [{ titulo: 'Como preencher', largura: 110 }],
+      linhas: [
+        ['Preencha a aba "Condições": uma linha por empresa. Só a primeira aba é lida.'],
+        ['CNPJ: com ou sem pontuação (se o Excel tirar o zero da frente, o sistema completa).'],
+        ['Parceiro: nome do parceiro como cadastrado (pode ser parte do nome, ex.: "Way"). Em branco = parceiro da Base de Clientes.'],
+        ['Plano: o nome do plano, ou só o número de meses (ex.: 3), ou "Sem cobertura" (o caução é a 1ª mensalidade; dispensa o parceiro).'],
+        ['O plano precisa ser do parceiro do cliente na Base de Clientes. Cliente sem parceiro na Base recebe o parceiro da planilha.'],
+        [`Regra do dia ${DIA_CORTE}: empresa aberta do dia ${DIA_CORTE} ao fim do mês começa a contar no mês seguinte (usa a data de abertura da Base).`],
+      ],
+    },
+  ])
+  baixarArquivo('modelo-condicoes-honorarios.xlsx', arq as Uint8Array<ArrayBuffer>, TIPO_XLSX)
+}
+
+function ImportarCondicoes({
+  clientes,
+  parceiros,
+  planos,
+  condicoes,
+  onClose,
+  onSalvo,
+}: {
+  clientes: ClienteHon[]
+  parceiros: { id: string; nome: string }[]
+  planos: PlanoParceiro[]
+  condicoes: CondicaoCliente[]
+  onClose: () => void
+  onSalvo: () => void
+}) {
+  const [arquivo, setArquivo] = useState('')
+  const [itens, setItens] = useState<LinhaCond[]>([])
+  const [erro, setErro] = useState<string | null>(null)
+  const [salvando, setSalvando] = useState(false)
+  const [feito, setFeito] = useState<number | null>(null)
+  const nomeParceiro = new Map(parceiros.map((p) => [p.id, p.nome]))
+  const importaveis = itens.filter((i) => i.nivel !== 'erro' && !i.semMudanca && i.cliente)
+  const conta = (n: string) => itens.filter((i) => i.nivel === n).length
+
+  async function ler(f: File) {
+    setErro(null)
+    setFeito(null)
+    setArquivo(f.name)
+    try {
+      const linhas = await lerPlanilhaArquivo(f)
+      const r = analisarCondicoes(linhas, clientes, parceiros, planos, condicoes)
+      if (!r.length) setErro('Nenhuma linha encontrada na primeira aba da planilha.')
+      setItens(r)
+    } catch (e) {
+      setErro(`Não foi possível ler a planilha: ${(e as Error).message}`)
+    }
+  }
+
+  async function importar() {
+    setSalvando(true)
+    setErro(null)
+    for (const i of importaveis.filter((x) => x.gravarParceiro && x.parceiroId)) {
+      const { error } = await supabase
+        .from('adm_clientes')
+        .update({ parceiro_id: i.parceiroId, sem_parceiro: false })
+        .eq('id', i.cliente!.id)
+      if (error) {
+        setSalvando(false)
+        return setErro(`Parceiro de ${i.cliente!.razao_social}: ${error.message}`)
+      }
+    }
+    const atual = new Map(condicoes.map((c) => [c.cliente_id, c]))
+    const regs = importaveis.map((i) => ({
+      cliente_id: i.cliente!.id,
+      plano_id: i.semCobertura ? null : i.plano!.id,
+      observacao: atual.get(i.cliente!.id)?.observacao ?? null,
+      atualizado_em: new Date().toISOString(),
+    }))
+    for (let k = 0; k < regs.length; k += 200) {
+      const { error } = await supabase.from('adm_hon_condicao').upsert(regs.slice(k, k + 200), { onConflict: 'cliente_id' })
+      if (error) {
+        setSalvando(false)
+        return setErro(error.message)
+      }
+    }
+    setSalvando(false)
+    setFeito(regs.length)
+    setItens([])
+    onSalvo()
+  }
+
+  const cor: Record<NivelCond, string> = { ok: 'text-emerald-700', advertencia: 'text-amber-700', erro: 'text-rose-600' }
+  return (
+    <Modal
+      title="Importar condições por Excel"
+      subtitulo="Planilha com CNPJ, Parceiro e Plano"
+      onClose={onClose}
+      largura="max-w-6xl"
+      footer={
+        <>
+          <button className="btn-secondary mr-auto" onClick={() => baixarModelo(parceiros, planos)}>
+            <Download className="h-4 w-4" />
+            Baixar modelo de planilha
+          </button>
+          <button className="btn-secondary" onClick={onClose}>
+            Fechar
+          </button>
+          {itens.length > 0 && (
+            <button className="btn-primary" onClick={importar} disabled={salvando || !importaveis.length}>
+              <Check className="h-4 w-4" />
+              {salvando ? 'Importando...' : `Importar ${importaveis.length} cliente(s)`}
+            </button>
+          )}
+        </>
+      }
+    >
+      {erro && <p className="rounded-xl bg-rose-50 px-4 py-3 text-sm font-medium text-rose-600">{erro}</p>}
+      {feito !== null && (
+        <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-700">
+          {feito} condição(ões) importada(s). Elas já aparecem na aba Condição dos clientes e no Controle de Honorários.
+        </p>
+      )}
+      <label className="flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 bg-white p-5 text-center hover:border-brand-400">
+        <FileUp className="h-8 w-8 text-brand-500" />
+        <span className="text-sm font-semibold text-slate-700">{arquivo || 'Escolha a planilha (.xlsx ou .csv)'}</span>
+        <span className="text-xs text-slate-500">Colunas: CNPJ, Parceiro e Plano (nome do plano, número de meses ou "Sem cobertura")</span>
+        <input
+          type="file"
+          accept=".xlsx,.csv,.txt"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            if (f) ler(f)
+            e.target.value = ''
+          }}
+        />
+      </label>
+      {itens.length > 0 && (
+        <>
+          <div className="flex flex-wrap gap-4 text-sm font-semibold">
+            <span className="text-emerald-700">{conta('ok')} OK</span>
+            <span className="text-amber-700">{conta('advertencia')} com advertência (importadas)</span>
+            <span className="text-rose-600">{conta('erro')} com erro (não importadas)</span>
+            <span className="text-slate-500">{itens.filter((i) => i.semMudanca).length} já iguais (sem mudança)</span>
+          </div>
+          <div className="max-h-[50vh] overflow-auto rounded-2xl bg-white ring-1 ring-slate-200/70">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-white text-left text-[0.6875rem] font-bold tracking-wide text-slate-400 uppercase">
+                <tr className="border-b border-slate-100">
+                  <th className="py-2 pr-2 pl-4">Linha</th>
+                  <th className="px-2 py-2">CNPJ</th>
+                  <th className="px-2 py-2">Cliente</th>
+                  <th className="px-2 py-2">Data de abertura</th>
+                  <th className="px-2 py-2">Condição</th>
+                  <th className="py-2 pr-4 pl-2">Situação</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {itens.map((i) => (
+                  <tr key={i.linha}>
+                    <td className="py-1.5 pr-2 pl-4 text-xs text-slate-400">{i.linha}</td>
+                    <td className="px-2 py-1.5 font-mono text-xs text-slate-500">{formatarCnpj(i.cnpj)}</td>
+                    <td className="px-2 py-1.5">
+                      {i.cliente ? (
+                        <>
+                          <span className="font-mono text-xs text-slate-400">{cod(i.cliente.codigo)}</span>{' '}
+                          <span className="font-semibold text-slate-800">{i.cliente.razao_social}</span>
+                        </>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
+                    <td className="px-2 py-1.5 font-bold whitespace-nowrap text-slate-800">
+                      {i.cliente?.data_abertura ? formatarData(i.cliente.data_abertura) : <span className="text-xs text-amber-700">não informada</span>}
+                    </td>
+                    <td className="px-2 py-1.5 text-xs">
+                      {i.semCobertura ? (
+                        <span className="font-semibold text-sky-700">Sem cobertura (caução)</span>
+                      ) : i.plano ? (
+                        <span className="font-semibold text-violet-700">
+                          {nomeParceiro.get(i.plano.parceiro_id)}: {i.plano.nome}
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">
+                          {i.parceiroTexto || '—'} / {i.planoTexto || '—'}
+                        </span>
+                      )}
+                    </td>
+                    <td className={`py-1.5 pr-4 pl-2 text-xs ${cor[i.nivel]}`}>
+                      <b>{i.semMudanca ? 'Sem mudança' : i.nivel === 'ok' ? 'OK' : i.nivel === 'erro' ? 'Erro' : 'Advertência'}</b>
+                      {i.motivos.length > 0 && <div>{i.motivos.join(' · ')}</div>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </Modal>
   )
 }
