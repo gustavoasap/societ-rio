@@ -28,6 +28,7 @@ import {
 import { supabase } from '../../lib/supabase'
 import { Link } from '../../lib/rotas'
 import { comRetentativa } from '../../lib/retentar'
+import { gravarTela, parametrosDaTela } from '../../lib/lembrarTela'
 import { baixarArquivo, gerarXlsx, TIPO_XLSX } from '../../lib/planilha'
 import { BuscaCliente } from '../../components/BuscaCliente'
 import { Modal } from '../../components/ui'
@@ -100,7 +101,7 @@ const TIPOS: TipoPeriodo[] = ['dia', 'semana', 'mes', 'bimestre', 'trimestre', '
 const hoje = () => new Date().toISOString().slice(0, 10)
 
 function lerEndereco() {
-  const q = new URLSearchParams(window.location.search)
+  const q = parametrosDaTela('conciliacao-bancaria')
   const tipo = q.get('tipo') as TipoPeriodo | null
   const ini = q.get('ini')
   const fim = q.get('fim')
@@ -194,8 +195,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     if (busca.trim()) q.set('busca', busca)
     if (filtroCp.trim()) q.set('cp', filtroCp)
     if (filtroConta) q.set('conta', filtroConta)
-    const novo = `${window.location.pathname}?${q.toString()}`
-    if (novo !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(window.history.state, '', novo)
+    gravarTela('conciliacao-bancaria', q)
   }, [clienteId, per, filtroStatus, filtroNat, busca, filtroCp, filtroConta])
 
   const recarregarEmpresa = useCallback(async () => {

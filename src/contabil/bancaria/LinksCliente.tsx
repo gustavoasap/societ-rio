@@ -6,6 +6,7 @@ import { Ban, CalendarPlus, Check, Copy, House, Link2, Loader2, LogOut, MessageC
 import { supabase } from '../../lib/supabase'
 import { Link } from '../../lib/rotas'
 import { comRetentativa } from '../../lib/retentar'
+import { gravarTela, parametrosDaTela } from '../../lib/lembrarTela'
 import { BuscaCliente, type ItemBusca } from '../../components/BuscaCliente'
 import { cancelarLink, carregarLinks, carregarAnexos, carregarNotasAbertas, carregarPendentes, criarLink, prorrogarLink, situacaoLink, textoPeriodo, urlDoLink, type LinkCliente, type AnexoLink, type MovPendente, type NotaAberta } from './links'
 import { RevisaoLink } from './RevisaoLink'
@@ -38,7 +39,7 @@ type Aba = 'movs' | 'notas' | 'anexos'
 
 /** Empresa, período, aba e opção de extrato vêm do endereço (F5 volta para a mesma tela). */
 function lerEndereco() {
-  const q = new URLSearchParams(window.location.search)
+  const q = parametrosDaTela('movimentacao-cliente')
   const padrao = mesAnterior()
   const todos = q.get('periodo') === 'todos'
   const ini = q.get('ini')
@@ -103,8 +104,7 @@ export function LinksCliente({ session }: { session: Session }) {
     }
     if (aba !== 'movs') q.set('aba', aba)
     if (permiteExtrato) q.set('extrato', '1')
-    const novo = `${window.location.pathname}?${q.toString()}`
-    if (novo !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(window.history.state, '', novo)
+    gravarTela('movimentacao-cliente', q)
   }, [clienteId, ini, fim, aba, permiteExtrato])
 
   // movimentos que vão para o link (revisão antes de gerar)
