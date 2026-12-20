@@ -48,6 +48,9 @@ const normalizarMov = (m: Movimento): Movimento => ({
   ...m,
   valor: Number(m.valor),
   desconsiderado: m.desconsiderado ?? false,
+  obs_cliente: m.obs_cliente ?? '',
+  obs_cliente_em: m.obs_cliente_em ?? null,
+  link_id: m.link_id ?? null,
   descricao: m.descricao ?? '',
   documento: m.documento ?? '',
   contrapartida: m.contrapartida ?? '',
@@ -59,7 +62,7 @@ const normalizarMov = (m: Movimento): Movimento => ({
   vinculos: Array.isArray(m.vinculos) ? m.vinculos : [],
 })
 
-const COLS_MOV = 'id, cliente_id, conta_bancaria_id, data, descricao, documento, valor, natureza, chave, contrapartida, historico, complemento, tem_nf, nf_numero, regra_id, arquivo, exportado_em, vinculos, desconsiderado'
+const COLS_MOV = 'id, cliente_id, conta_bancaria_id, data, descricao, documento, valor, natureza, chave, contrapartida, historico, complemento, tem_nf, nf_numero, regra_id, arquivo, exportado_em, vinculos, desconsiderado, obs_cliente, obs_cliente_em, link_id'
 
 export async function carregarMovimentos(clienteId: string, ini: string, fim: string) {
   const r = await todas<Movimento>((de, ate) =>

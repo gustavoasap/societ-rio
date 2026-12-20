@@ -1,8 +1,12 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase, supabaseConfigurado } from './lib/supabase'
 import { Login } from './components/Login'
 import { Portal } from './portal/Portal'
+
+// Página do cliente (link da Movimentação Bancária): abre sem login e não carrega o portal
+const PaginaCliente = lazy(() => import('./contabil/bancaria/PaginaCliente'))
+const TOKEN_CLIENTE = window.location.pathname.match(/^\/movimentacao\/([A-Za-z0-9_-]{20,})\/?$/)?.[1] ?? null
 
 function NovaSenha({ onDone }: { onDone: () => void }) {
   const [senha, setSenha] = useState('')
@@ -56,6 +60,12 @@ export default function App() {
     )
   }
 
+  if (TOKEN_CLIENTE)
+    return (
+      <Suspense fallback={null}>
+        <PaginaCliente token={TOKEN_CLIENTE} />
+      </Suspense>
+    )
   if (!pronto) return null
   if (recuperando && session) return <NovaSenha onDone={() => setRecuperando(false)} />
   if (!session) return <Login />
