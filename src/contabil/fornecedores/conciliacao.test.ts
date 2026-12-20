@@ -9,6 +9,9 @@ import {
   periodo,
   periodoDaData,
   ratear,
+  planoGrupo,
+  conciliarEmGrupo,
+  livre,
   restante,
   adicionarPagamentoManual,
   definirParte,
@@ -272,5 +275,38 @@ describe('pagamento manual, valor da parte e reimportação', () => {
     const ausente = d.lancs.find((l) => l.id === res.ausentes[0])!
     expect(ausente.hist).toContain('PAGAMENTO FORNECEDOR')
     expect(removerLancamentos(res.dados, res.ausentes).lancs).toHaveLength(6)
+  })
+})
+
+describe('vários pagamentos para várias notas (conciliação em grupo)', () => {
+  it('distribui dois pagamentos entre duas notas, notas mais antigas primeiro', () => {
+    let d = carregar()
+    // pagamentos de 500 (Alfa) e 300 (Beta 1ª) juntos para as notas Alfa (500) e Beta (900)
+    const p1 = d.lancs.find((l) => l.hist.startsWith('PAGTO NF 1234'))!
+    const p2 = d.lancs.find((l) => l.hist.startsWith('PAGTO DUPL 777/1'))!
+    const alfa = d.titulos.find((t) => t.nf === '1234')!
+    const beta = d.titulos.find((t) => t.nf === '777')!
+    const g = planoGrupo(d, [p2.id, p1.id], [beta.id, alfa.id])
+    expect(g).toMatchObject({ totalPagamentos: 800, totalNotas: 1400, usado: 800, sobraPagamentos: 0, faltaNotas: 600 })
+    expect(g.partes).toEqual([
+      { lanc: p1.id, tit: alfa.id, valor: 500 },
+      { lanc: p2.id, tit: beta.id, valor: 300 },
+    ])
+    d = conciliarEmGrupo(d, g.partes)
+    expect(situacoes(d).find((s) => s.t.id === alfa.id)!.status).toBe('quitado')
+    expect(situacoes(d).find((s) => s.t.id === beta.id)!.aberto).toBe(600)
+  })
+
+  it('usa primeiro o pagamento mais antigo; o que sobra continua sem nota', () => {
+    let d = carregar()
+    const generico = d.lancs.find((l) => l.hist.startsWith('PAGAMENTO FORNECEDOR'))! // 200
+    const p1 = d.lancs.find((l) => l.hist.startsWith('PAGTO NF 1234'))! // 500
+    const alfa = d.titulos.find((t) => t.nf === '1234')!
+    const g = planoGrupo(d, [generico.id, p1.id], [alfa.id])
+    expect(g).toMatchObject({ totalPagamentos: 700, totalNotas: 500, sobraPagamentos: 200, faltaNotas: 0 })
+    d = conciliarEmGrupo(d, g.partes)
+    expect(situacoes(d).find((s) => s.t.id === alfa.id)!.status).toBe('quitado')
+    expect(d.lancs.filter((l) => livre(l)).map((l) => l.id)).toContain(generico.id)
+    expect(livre(d.lancs.find((l) => l.id === p1.id)!)).toBe(false)
   })
 })
