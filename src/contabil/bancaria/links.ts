@@ -1,5 +1,6 @@
 // Movimentação Bancária pelo cliente: links por empresa (escritório) e chamadas da página pública do cliente.
 import { supabase } from '../../lib/supabase'
+import { normalizarDados, situacoes, SALDO_ANTERIOR, type Dados } from '../fornecedores/conciliacao'
 
 // ---------- escritório ----------
 
@@ -88,21 +89,170 @@ export async function criarLink(clienteId: string, dias: number, descricao: stri
   return (data as { token: string }).token
 }
 
-/** Quantos movimentos o cliente veria num link desta empresa/período (mesma regra da função cbl_visivel: sem conta ou na conta de pendência). */
-export async function contarPendentes(clienteId: string, ini: string, fim: string) {
-  const { data: pc } = await supabase.from('cb_plano_contas').select('reduzido').ilike('descricao', 'pend_ncia%')
+/** Movimento pendente da empresa, como o escritório vê antes de gerar o link. */
+export interface MovPendente {
+  id: string
+  conta_bancaria_id: string
+  data: string
+  descricao: string
+  valor: number
+  natureza: 'C' | 'D'
+  contrapartida: string
+  pergunta: string
+  ocultar_cliente: boolean
+  obs_cliente: string
+}
+
+/**
+ * Movimentos que entram num link desta empresa/período (mesma regra da função cbl_visivel: sem conta e não exportado,
+ * ou na conta de pendência), inclusive os que o escritório tirou do link (ocultar_cliente), para poder voltar atrás.
+ */
+export async function carregarPendentes(clienteId: string, ini: string, fim: string): Promise<{ movs: MovPendente[]; contasPendencia: string[] }> {
+  const { data: pc, error: e1 } = await supabase.from('cb_plano_contas').select('reduzido').ilike('descricao', 'pend_ncia%')
+  if (e1) throw new Error(e1.message)
   const contasPendencia = ((pc as { reduzido: string }[]) ?? []).map((c) => c.reduzido).filter((r) => /^[\w.-]+$/.test(r))
-  let q = supabase
-    .from('cb_movimentos')
-    .select('id', { count: 'exact', head: true })
-    .eq('cliente_id', clienteId)
-    .eq('desconsiderado', false)
-    .or(`and(contrapartida.eq."",exportado_em.is.null)${contasPendencia.length ? `,contrapartida.in.(${contasPendencia.join(',')})` : ''}`)
-  if (ini) q = q.gte('data', ini)
-  if (fim) q = q.lte('data', fim)
-  const { count, error } = await q
-  if (error) throw new Error(error.message)
-  return count ?? 0
+  const movs: MovPendente[] = []
+  for (let de = 0; de < 5000; de += 1000) {
+    let q = supabase
+      .from('cb_movimentos')
+      .select('id, conta_bancaria_id, data, descricao, valor, natureza, contrapartida, pergunta, ocultar_cliente, obs_cliente')
+      .eq('cliente_id', clienteId)
+      .eq('desconsiderado', false)
+      .or(`and(contrapartida.eq."",exportado_em.is.null)${contasPendencia.length ? `,contrapartida.in.(${contasPendencia.join(',')})` : ''}`)
+    if (ini) q = q.gte('data', ini)
+    if (fim) q = q.lte('data', fim)
+    const { data, error } = await q.order('data').order('id').range(de, de + 999)
+    if (error) throw new Error(error.message)
+    const lote = (data as MovPendente[]) ?? []
+    movs.push(...lote.map((m) => ({ ...m, valor: Number(m.valor), pergunta: m.pergunta ?? '', obs_cliente: m.obs_cliente ?? '', ocultar_cliente: !!m.ocultar_cliente })))
+    if (lote.length < 1000) break
+  }
+  return { movs, contasPendencia }
+}
+
+/** Pergunta do escritório e/ou tirar do link do cliente. */
+export async function salvarMovLink(ids: string[], patch: Partial<Pick<MovPendente, 'pergunta' | 'ocultar_cliente'>>) {
+  for (let i = 0; i < ids.length; i += 200) {
+    const { error } = await supabase.from('cb_movimentos').update(patch).in('id', ids.slice(i, i + 200))
+    if (error) throw new Error(error.message)
+  }
+}
+
+// ---------- notas da Conciliação de Fornecedores ----------
+
+/** Nota em aberto (Conciliação de Fornecedores) que pode ir para o cliente, com o que já foi escolhido/respondido. */
+export interface NotaAberta {
+  conc_id: string
+  titulo_id: string
+  conta: string
+  fornecedor: string
+  nf: string
+  data: string | null
+  valor: number
+  aberto: number
+  pago: number
+  /** Registro em cb_link_notas (se já foi escolhida alguma vez). */
+  id: string | null
+  enviar: boolean
+  pergunta: string
+  resposta: string
+  resposta_em: string | null
+  /** Já foi paga depois de escolhida (sai do link). */
+  quitada?: boolean
+}
+
+interface LinhaLinkNota {
+  id: string
+  conc_id: string
+  titulo_id: string
+  enviar: boolean
+  pergunta: string
+  resposta: string
+  resposta_em: string | null
+  conta: string
+  fornecedor: string
+  nf: string
+  data: string | null
+  valor: number
+  aberto: number
+}
+
+/**
+ * Notas sem pagamento (ou pagas em parte) de todas as contas da Conciliação de Fornecedores da empresa, junto com as
+ * já escolhidas para o link. Atualiza a cópia das escolhidas (valor/aberto) e tira do link as que foram quitadas.
+ */
+export async function carregarNotasAbertas(clienteId: string): Promise<NotaAberta[]> {
+  const [{ data: regs, error: e1 }, { data: ln, error: e2 }] = await Promise.all([
+    supabase.from('conc_fornecedores').select('id, conta, dados').eq('cliente_id', clienteId),
+    supabase.from('cb_link_notas').select('id, conc_id, titulo_id, enviar, pergunta, resposta, resposta_em, conta, fornecedor, nf, data, valor, aberto').eq('cliente_id', clienteId),
+  ])
+  if (e1) throw new Error(e1.message)
+  if (e2) throw new Error(e2.message)
+  const salvas = new Map(((ln as LinhaLinkNota[]) ?? []).map((n) => [`${n.conc_id}|${n.titulo_id}`, n]))
+  const out: NotaAberta[] = []
+  const vistos = new Set<string>()
+  const atualizar: { id: string; aberto: number; valor: number; enviar: boolean }[] = []
+  for (const r of (regs as { id: string; conta: string; dados: Partial<Dados> }[]) ?? []) {
+    for (const s of situacoes(normalizarDados(r.dados))) {
+      if (s.t.id === SALDO_ANTERIOR || !s.existe) continue
+      const k = `${r.id}|${s.t.id}`
+      const sv = salvas.get(k)
+      const emAberto = s.aberto > 0.005
+      if (!emAberto && !sv) continue
+      vistos.add(k)
+      const quitada = !emAberto
+      if (sv && (Number(sv.aberto) !== s.aberto || Number(sv.valor) !== s.valor || (quitada && sv.enviar)))
+        atualizar.push({ id: sv.id, aberto: s.aberto, valor: s.valor, enviar: quitada ? false : sv.enviar })
+      out.push({
+        conc_id: r.id,
+        titulo_id: s.t.id,
+        conta: r.conta ?? '',
+        fornecedor: s.t.forn,
+        nf: s.t.nf,
+        data: s.t.data || null,
+        valor: s.valor,
+        aberto: s.aberto,
+        pago: s.pago,
+        id: sv?.id ?? null,
+        enviar: sv ? sv.enviar && !quitada : false,
+        pergunta: sv?.pergunta ?? '',
+        resposta: sv?.resposta ?? '',
+        resposta_em: sv?.resposta_em ?? null,
+        quitada,
+      })
+    }
+  }
+  // nota escolhida que sumiu da conciliação (razão reimportado/apagado): sai do link
+  for (const [k, sv] of salvas) if (!vistos.has(k) && sv.enviar) atualizar.push({ id: sv.id, aberto: Number(sv.aberto), valor: Number(sv.valor), enviar: false })
+  for (const a of atualizar) await supabase.from('cb_link_notas').update({ aberto: a.aberto, valor: a.valor, enviar: a.enviar, updated_at: new Date().toISOString() }).eq('id', a.id)
+  return out
+    .filter((n) => !n.quitada || n.resposta)
+    .sort((a, b) => Number(b.enviar) - Number(a.enviar) || (a.data ?? '').localeCompare(b.data ?? '') || a.fornecedor.localeCompare(b.fornecedor))
+}
+
+/** Escolhe (ou tira) notas do link e/ou grava a observação do escritório. Devolve o id de cada nota. */
+export async function salvarNotasLink(clienteId: string, notas: NotaAberta[], patch: { enviar?: boolean; pergunta?: string }) {
+  const linhas = notas.map((n) => ({
+    cliente_id: clienteId,
+    conc_id: n.conc_id,
+    titulo_id: n.titulo_id,
+    conta: n.conta,
+    fornecedor: n.fornecedor,
+    nf: n.nf,
+    data: n.data,
+    valor: n.valor,
+    aberto: n.aberto,
+    enviar: patch.enviar ?? n.enviar,
+    pergunta: (patch.pergunta ?? n.pergunta).slice(0, 1000),
+    updated_at: new Date().toISOString(),
+  }))
+  const ids = new Map<string, string>()
+  for (let i = 0; i < linhas.length; i += 200) {
+    const { data, error } = await supabase.from('cb_link_notas').upsert(linhas.slice(i, i + 200), { onConflict: 'conc_id,titulo_id' }).select('id, conc_id, titulo_id')
+    if (error) throw new Error(error.message)
+    for (const r of (data as { id: string; conc_id: string; titulo_id: string }[]) ?? []) ids.set(`${r.conc_id}|${r.titulo_id}`, r.id)
+  }
+  return ids
 }
 
 export async function cancelarLink(id: string) {
@@ -136,6 +286,28 @@ export interface MovDoCliente {
   valor: number
   natureza: 'C' | 'D'
   obs_cliente: string
+  /** Pergunta do escritório sobre o movimento. */
+  pergunta: string
+}
+
+export interface NotaDoCliente {
+  id: string
+  fornecedor: string
+  nf: string
+  data: string | null
+  valor: number
+  aberto: number
+  pergunta: string
+  resposta: string
+}
+
+export interface AnexoDoCliente {
+  id: string
+  nome: string
+  tamanho: number
+  movimento_id: string | null
+  nota_id: string | null
+  created_at: string
 }
 
 export interface PaginaCliente {
@@ -146,6 +318,9 @@ export interface PaginaCliente {
   permite_extrato: boolean
   contas: ContaDoCliente[]
   movimentos: MovDoCliente[]
+  notas: NotaDoCliente[]
+  link_id: string
+  anexos: AnexoDoCliente[]
 }
 
 const msg = (e: { message: string }) => e.message
@@ -154,7 +329,7 @@ export async function abrirPagina(token: string): Promise<PaginaCliente> {
   const { data, error } = await supabase.rpc('cbl_abrir', { p_token: token })
   if (error) throw new Error(msg(error))
   const r = data as PaginaCliente
-  return { ...r, permite_extrato: r.permite_extrato ?? true, ini: r.ini ?? null, fim: r.fim ?? null, movimentos: (r.movimentos ?? []).map((m) => ({ ...m, valor: Number(m.valor), obs_cliente: m.obs_cliente ?? '' })), contas: r.contas ?? [] }
+  return { ...r, permite_extrato: r.permite_extrato ?? true, ini: r.ini ?? null, fim: r.fim ?? null, movimentos: (r.movimentos ?? []).map((m) => ({ ...m, valor: Number(m.valor), obs_cliente: m.obs_cliente ?? '', pergunta: m.pergunta ?? '' })), contas: r.contas ?? [], anexos: r.anexos ?? [], notas: (r.notas ?? []).map((n) => ({ ...n, valor: Number(n.valor), aberto: Number(n.aberto), pergunta: n.pergunta ?? '', resposta: n.resposta ?? '' })) }
 }
 
 export async function enviarExtrato(
@@ -173,4 +348,75 @@ export async function enviarExtrato(
 export async function informar(token: string, id: string, texto: string) {
   const { error } = await supabase.rpc('cbl_informar', { p_token: token, p_id: id, p_texto: texto })
   if (error) throw new Error(msg(error))
+}
+
+export async function responderNota(token: string, id: string, texto: string) {
+  const { error } = await supabase.rpc('cbl_responder_nota', { p_token: token, p_id: id, p_texto: texto })
+  if (error) throw new Error(msg(error))
+}
+
+// ---------- anexos (planilha, PDF, foto…) ----------
+
+export const BUCKET_ANEXOS = 'movimentacao-cliente'
+export const LIMITE_ANEXO = 25 * 1024 * 1024
+
+export const tamanhoArquivo = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`)
+
+function nomeSeguro(nome: string) {
+  const base = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '_').slice(-120)
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${base || 'arquivo'}`
+}
+
+/** O cliente envia um arquivo pelo link (pasta = id do link) e registra a que ele se refere. */
+export async function enviarAnexo(token: string, linkId: string, arquivo: File, ref: { movimento?: string; nota?: string } = {}) {
+  if (arquivo.size > LIMITE_ANEXO) throw new Error(`${arquivo.name}: maior que 25 MB.`)
+  const caminho = `${linkId}/${nomeSeguro(arquivo.name)}`
+  const { error } = await supabase.storage.from(BUCKET_ANEXOS).upload(caminho, arquivo, { contentType: arquivo.type || undefined, upsert: false })
+  if (error) throw new Error(`${arquivo.name}: ${error.message}`)
+  const { data, error: e2 } = await supabase.rpc('cbl_anexar', {
+    p_token: token,
+    p_caminho: caminho,
+    p_nome: arquivo.name,
+    p_tamanho: arquivo.size,
+    p_tipo: arquivo.type,
+    p_movimento: ref.movimento ?? null,
+    p_nota: ref.nota ?? null,
+  })
+  if (e2) throw new Error(msg(e2))
+  return data as AnexoDoCliente
+}
+
+export async function removerAnexoCliente(token: string, id: string) {
+  const { error } = await supabase.rpc('cbl_remover_anexo', { p_token: token, p_id: id })
+  if (error) throw new Error(msg(error))
+}
+
+/** Escritório: anexos enviados pelos clientes. */
+export interface AnexoLink extends AnexoDoCliente {
+  caminho: string
+  link_id: string | null
+}
+
+export async function carregarAnexos(clienteId: string): Promise<AnexoLink[]> {
+  const { data, error } = await supabase
+    .from('cb_link_anexos')
+    .select('id, nome, tamanho, movimento_id, nota_id, created_at, caminho, link_id')
+    .eq('cliente_id', clienteId)
+    .order('created_at')
+    .limit(1000)
+  if (error) throw new Error(error.message)
+  return (data as AnexoLink[]) ?? []
+}
+
+export async function baixarAnexo(a: Pick<AnexoLink, 'caminho' | 'nome'>) {
+  const { data, error } = await supabase.storage.from(BUCKET_ANEXOS).createSignedUrl(a.caminho, 120, { download: a.nome })
+  if (error || !data) throw new Error(error?.message ?? 'Não foi possível baixar o arquivo.')
+  window.open(data.signedUrl, '_blank', 'noopener')
+}
+
+export async function excluirAnexo(a: Pick<AnexoLink, 'id' | 'caminho'>) {
+  const { error } = await supabase.storage.from(BUCKET_ANEXOS).remove([a.caminho])
+  if (error) throw new Error(error.message)
+  const { error: e2 } = await supabase.from('cb_link_anexos').delete().eq('id', a.id)
+  if (e2) throw new Error(e2.message)
 }

@@ -1,5 +1,6 @@
 // Página pública da Movimentação Bancária, aberta pelo link que o escritório envia (sem login no portal).
-// O cliente importa o extrato e escreve o que é cada movimento. Ela só usa as funções cbl_* com o token do link:
+// O cliente importa o extrato (se o link permitir), escreve o que é cada movimento, responde as notas de fornecedor
+// escolhidas e anexa documentos. Ela só usa as funções cbl_* com o token do link:
 // não lê tabelas e não vê nada além da própria empresa.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Check, CheckCircle2, FileUp, Loader2, Upload } from 'lucide-react'
@@ -8,6 +9,8 @@ import { contaCombina, lerArquivoExtrato } from './extrato'
 import { dataBr } from './lancamentos'
 import { abrirPagina, enviarExtrato, informar, textoPeriodo, type ContaDoCliente, type MovDoCliente, type PaginaCliente as Dados } from './links'
 import type { ExtratoLido } from './tipos'
+import { AnexoItem, AnexosGerais, NotasCliente, type CtxAnexos } from './ClienteExtras'
+import type { AnexoDoCliente } from './links'
 
 const SUGESTOES = [
   'Venda / recebimento de cliente',
@@ -29,10 +32,13 @@ export default function PaginaCliente({ token }: { token: string }) {
   const [dados, setDados] = useState<Dados | null>(null)
   const [erro, setErro] = useState('')
   const [falhaLink, setFalhaLink] = useState('')
+  const [anexos, setAnexosEstado] = useState<AnexoDoCliente[]>([])
 
   const carregar = useCallback(async () => {
     try {
-      setDados(await abrirPagina(token))
+      const d = await abrirPagina(token)
+      setDados(d)
+      setAnexosEstado(d.anexos)
     } catch (e) {
       setFalhaLink(e instanceof Error ? e.message : String(e))
     }
@@ -40,6 +46,8 @@ export default function PaginaCliente({ token }: { token: string }) {
   useEffect(() => {
     carregar()
   }, [carregar])
+
+  const ctx: CtxAnexos | null = dados ? { token, linkId: dados.link_id, anexos, setAnexos: setAnexosEstado, onErro: setErro } : null
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -69,7 +77,9 @@ export default function PaginaCliente({ token }: { token: string }) {
           <>
             {erro && <div className="rounded-xl bg-rose-50 px-4 py-3 text-sm font-medium text-rose-600">{erro}</div>}
             {dados.permite_extrato && <EnviarExtrato token={token} contas={dados.contas} onEnviado={carregar} onErro={setErro} />}
-            <Movimentos token={token} dados={dados} onErro={setErro} />
+            {(dados.movimentos.length > 0 || dados.permite_extrato || !dados.notas.length) && ctx && <Movimentos token={token} dados={dados} ctx={ctx} onErro={setErro} />}
+            {dados.notas.length > 0 && ctx && <NotasCliente ctx={ctx} notas={dados.notas} />}
+            {ctx && <AnexosGerais ctx={ctx} />}
           </>
         )}
         <p className="pt-4 text-center text-xs text-slate-400">ASAP Assessoria Contábil · as informações vão direto para a contabilidade da sua empresa.</p>
@@ -185,7 +195,7 @@ function EnviarExtrato({ token, contas, onEnviado, onErro }: { token: string; co
   )
 }
 
-function Movimentos({ token, dados, onErro }: { token: string; dados: Dados; onErro: (m: string) => void }) {
+function Movimentos({ token, dados, ctx, onErro }: { token: string; dados: Dados; ctx: CtxAnexos; onErro: (m: string) => void }) {
   const [soPendentes, setSoPendentes] = useState(true)
   const [textos, setTextos] = useState<Record<string, string>>({})
   const [salvos, setSalvos] = useState<Record<string, string>>({})
@@ -270,11 +280,16 @@ function Movimentos({ token, dados, onErro }: { token: string; dados: Dados; onE
                   <div className="text-[0.6875rem] font-medium">{entrada ? 'Entrada' : 'Saída'}</div>
                 </div>
                 <div>
+                  {m.pergunta && (
+                    <div className="mb-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900 ring-1 ring-amber-100">
+                      <b>Pergunta do escritório:</b> {m.pergunta}
+                    </div>
+                  )}
                   <div className="relative">
                     <input
                       className="input py-1.5 pr-8 text-sm"
                       list="sugestoes-mov"
-                      placeholder="O que é este movimento?"
+                      placeholder={m.pergunta ? 'Sua resposta' : 'O que é este movimento?'}
                       value={t}
                       maxLength={1000}
                       onChange={(e) => setTextos((s) => ({ ...s, [m.id]: e.target.value }))}
@@ -289,6 +304,7 @@ function Movimentos({ token, dados, onErro }: { token: string; dados: Dados; onE
                       ) : null}
                     </span>
                   </div>
+                  <AnexoItem ctx={ctx} movimento={m.id} />
                 </div>
               </li>
             )
