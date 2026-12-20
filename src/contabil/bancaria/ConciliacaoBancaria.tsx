@@ -94,6 +94,7 @@ interface Empresa {
 }
 
 type FiltroStatus = 'todos' | 'pendentes' | 'classificados' | 'exportar' | 'exportados' | 'desconsiderados' | 'cliente'
+const STATUS: FiltroStatus[] = ['todos', 'pendentes', 'classificados', 'exportar', 'exportados', 'desconsiderados', 'cliente']
 const POR_PAGINA = 100
 const TIPOS: TipoPeriodo[] = ['dia', 'semana', 'mes', 'bimestre', 'trimestre', 'semestre', 'ano', 'livre']
 const hoje = () => new Date().toISOString().slice(0, 10)
@@ -104,7 +105,17 @@ function lerEndereco() {
   const ini = q.get('ini')
   const fim = q.get('fim')
   const per = tipo && TIPOS.includes(tipo) && ini && /^\d{4}-\d{2}-\d{2}$/.test(ini) ? (tipo === 'livre' ? { tipo, ini, fim: fim ?? ini } : periodoDe(tipo, ini)) : null
-  return { empresa: q.get('empresa') ?? '', per }
+  const st = q.get('status') as FiltroStatus | null
+  const nat = q.get('nat')
+  return {
+    empresa: q.get('empresa') ?? '',
+    per,
+    status: st && STATUS.includes(st) ? st : 'todos',
+    nat: nat === 'C' || nat === 'D' ? nat : '',
+    busca: q.get('busca') ?? '',
+    cp: q.get('cp') ?? '',
+    conta: q.get('conta') ?? '',
+  }
 }
 
 type EstadoSalvar = { s: 'ok'; quando: string } | { s: 'pendente' } | { s: 'erro'; msg: string }
@@ -119,11 +130,11 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
   const [regras, setRegras] = useState<Regra[]>([])
   const [movs, setMovs] = useState<Movimento[]>([])
   const [per, setPer] = useState<Periodo>(inicial.current.per ?? periodoDe('mes', hoje()))
-  const [filtroConta, setFiltroConta] = useState('')
-  const [filtroStatus, setFiltroStatus] = useState<FiltroStatus>('todos')
-  const [filtroNat, setFiltroNat] = useState<'' | 'C' | 'D'>('')
-  const [busca, setBusca] = useState('')
-  const [filtroCp, setFiltroCp] = useState('')
+  const [filtroConta, setFiltroConta] = useState(inicial.current.conta)
+  const [filtroStatus, setFiltroStatus] = useState<FiltroStatus>(inicial.current.status)
+  const [filtroNat, setFiltroNat] = useState<'' | 'C' | 'D'>(inicial.current.nat as '' | 'C' | 'D')
+  const [busca, setBusca] = useState(inicial.current.busca)
+  const [filtroCp, setFiltroCp] = useState(inicial.current.cp)
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [carregando, setCarregando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
@@ -178,9 +189,14 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     q.set('tipo', per.tipo)
     q.set('ini', per.ini)
     if (per.tipo === 'livre') q.set('fim', per.fim)
+    if (filtroStatus !== 'todos') q.set('status', filtroStatus)
+    if (filtroNat) q.set('nat', filtroNat)
+    if (busca.trim()) q.set('busca', busca)
+    if (filtroCp.trim()) q.set('cp', filtroCp)
+    if (filtroConta) q.set('conta', filtroConta)
     const novo = `${window.location.pathname}?${q.toString()}`
     if (novo !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(window.history.state, '', novo)
-  }, [clienteId, per])
+  }, [clienteId, per, filtroStatus, filtroNat, busca, filtroCp, filtroConta])
 
   const recarregarEmpresa = useCallback(async () => {
     if (!clienteId) return
