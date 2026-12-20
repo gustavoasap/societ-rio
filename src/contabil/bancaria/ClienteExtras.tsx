@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react'
 import { Check, FileText, Loader2, Paperclip, Upload, X } from 'lucide-react'
 import { fmtMoeda } from '../cmv/util'
+import { Composicao } from './RevisaoNotas'
 import { enviarAnexo, LIMITE_ANEXO, removerAnexoCliente, responderNota, tamanhoArquivo, type AnexoDoCliente, type NotaDoCliente } from './links'
 
 export interface CtxAnexos {
@@ -160,7 +161,7 @@ export function NotasCliente({ ctx, notas }: { ctx: CtxAnexos; notas: NotaDoClie
       <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-5">
         <div className="flex-1">
           <h2 className="text-lg font-bold text-slate-800">Notas de fornecedores em aberto</h2>
-          <p className="mt-1 text-sm text-slate-500">Na contabilidade estas notas ainda não têm pagamento. Conte se já foram pagas (quando, por qual banco ou em dinheiro) ou se ainda estão em aberto.</p>
+          <p className="mt-1 text-sm text-slate-500">Na contabilidade estas notas ainda estão em aberto (sem pagamento ou pagas só em parte). Conte se já foram pagas (quando, por qual banco ou em dinheiro) ou se ainda estão em aberto.</p>
         </div>
         <div className="text-right">
           <div className="text-2xl font-bold text-slate-800 tabular-nums">
@@ -178,11 +179,18 @@ export function NotasCliente({ ctx, notas }: { ctx: CtxAnexos; notas: NotaDoClie
               <div className="text-sm text-slate-800">
                 {n.fornecedor || <i className="text-slate-400">fornecedor não informado</i>}
                 <div className="text-xs text-slate-400">NF {n.nf || '—'}</div>
+                {n.composicao.length > 0 && (
+                  <div className="mt-2 rounded-lg bg-slate-50 px-3 py-2">
+                    <div className="text-xs font-semibold text-slate-600">Pagamentos já registrados na contabilidade</div>
+                    <Composicao nota={n} />
+                  </div>
+                )}
               </div>
               <div className="text-sm font-semibold text-slate-800 tabular-nums md:text-right">
                 {fmtMoeda(n.aberto)}
-                {Math.abs(n.aberto - n.valor) > 0.005 && <div className="text-[0.6875rem] font-medium text-slate-400">de {fmtMoeda(n.valor)}</div>}
+                {Math.abs(n.aberto - n.valor) > 0.005 && <div className="text-[0.6875rem] font-medium text-slate-400">em aberto, de {fmtMoeda(n.valor)}</div>}
               </div>
+
               <div>
                 {n.pergunta && (
                   <div className="mb-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900 ring-1 ring-amber-100">

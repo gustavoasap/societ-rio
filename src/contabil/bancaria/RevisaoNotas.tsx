@@ -1,7 +1,7 @@
 // Movimentação Bancária (cliente): notas em aberto da Conciliação de Fornecedores. O escritório escolhe quais vão para
 // o link, escreve uma observação em cada uma e o cliente responde (pagou? quando? como?).
 import { useMemo, useState } from 'react'
-import { Check, Loader2, MessageSquareText, Send, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, ListChecks, Loader2, MessageSquareText, Send, X } from 'lucide-react'
 import { salvarNotasLink, type AnexoLink, type NotaAberta } from './links'
 import { AnexosDoItem } from './AnexosEscritorio'
 
@@ -11,6 +11,7 @@ const chave = (n: NotaAberta) => `${n.conc_id}|${n.titulo_id}`
 const PAGINA = 300
 
 type Filtro = 'todas' | 'enviar' | 'resposta'
+type Patch = { enviar?: boolean; pergunta?: string; mostrar_composicao?: boolean }
 
 export function RevisaoNotas({
   clienteId,
@@ -34,6 +35,7 @@ export function RevisaoNotas({
   const [salvando, setSalvando] = useState<Record<string, boolean>>({})
   const [obsLote, setObsLote] = useState('')
   const [limite, setLimite] = useState(PAGINA)
+  const [abertas, setAbertas] = useState<Set<string>>(new Set())
 
   const variasContas = new Set(notas.map((n) => n.conta)).size > 1
   const escolhidas = notas.filter((n) => n.enviar).length
@@ -48,17 +50,17 @@ export function RevisaoNotas({
   }, [notas, filtro, busca])
   const selecionadas = lista.filter((n) => sel.has(chave(n)))
 
-  async function gravar(alvo: NotaAberta[], patch: { enviar?: boolean; pergunta?: string }) {
+  async function gravar(alvo: NotaAberta[], patch: Patch) {
     if (!alvo.length) return
     const ks = alvo.map(chave)
-    const antes = alvo.map((n) => ({ k: chave(n), enviar: n.enviar, pergunta: n.pergunta }))
+    const antes = alvo.map((n) => ({ k: chave(n), enviar: n.enviar, pergunta: n.pergunta, mostrar_composicao: n.mostrar_composicao }))
     onMudar(ks, patch)
     setSalvando((s) => ({ ...s, ...Object.fromEntries(ks.map((k) => [k, true])) }))
     try {
       const ids = await salvarNotasLink(clienteId, alvo, patch)
       for (const [k, id] of ids) onMudar([k], { id })
     } catch (e) {
-      for (const a of antes) onMudar([a.k], { enviar: a.enviar, pergunta: a.pergunta })
+      for (const a of antes) onMudar([a.k], { enviar: a.enviar, pergunta: a.pergunta, mostrar_composicao: a.mostrar_composicao })
       onErro(e instanceof Error ? e.message : String(e))
     }
     setSalvando((s) => ({ ...s, ...Object.fromEntries(ks.map((k) => [k, false])) }))
@@ -70,7 +72,7 @@ export function RevisaoNotas({
     if (t !== n.pergunta) gravar([n], t ? { pergunta: t, enviar: true } : { pergunta: t })
   }
 
-  function emLote(patch: { enviar?: boolean; pergunta?: string }) {
+  function emLote(patch: Patch) {
     if (patch.pergunta !== undefined) setTextos((s) => ({ ...s, ...Object.fromEntries(selecionadas.map((n) => [chave(n), patch.pergunta ?? ''])) }))
     gravar(selecionadas, patch)
     setSel(new Set())
@@ -127,6 +129,12 @@ export function RevisaoNotas({
             }}
           >
             <MessageSquareText className="h-4 w-4" /> Aplicar observação
+          </button>
+          <button className="btn-secondary btn-sm" onClick={() => emLote({ mostrar_composicao: true, enviar: true })} title="O cliente vê os pagamentos e ajustes já registrados de cada nota">
+            <ListChecks className="h-4 w-4" /> Mostrar baixas
+          </button>
+          <button className="btn-secondary btn-sm" onClick={() => emLote({ mostrar_composicao: false })}>
+            Ocultar baixas
           </button>
           <button className="ml-auto text-xs font-semibold text-slate-500 hover:underline" onClick={() => setSel(new Set())}>
             Limpar seleção
@@ -199,6 +207,34 @@ export function RevisaoNotas({
                         {variasContas && n.conta && <> · {n.conta}</>}
                         {n.pago > 0 && <> · pago {fmtMoeda(n.pago)}</>}
                       </div>
+                      {n.composicao.length > 0 && (
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                          <button
+                            className="inline-flex cursor-pointer items-center gap-0.5 font-semibold text-slate-500 hover:text-slate-800"
+                            onClick={() =>
+                              setAbertas((a) => {
+                                const x = new Set(a)
+                                if (x.has(k)) x.delete(k)
+                                else x.add(k)
+                                return x
+                              })
+                            }
+                          >
+                            {abertas.has(k) ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />} {n.composicao.length} baixa(s)
+                          </button>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-slate-700" title="O cliente vê o valor da nota, cada pagamento/ajuste e o saldo em aberto">
+                            <input
+                              type="checkbox"
+                              className="h-3.5 w-3.5 cursor-pointer"
+                              checked={n.mostrar_composicao}
+                              disabled={n.quitada}
+                              onChange={(e) => gravar([n], e.target.checked ? { mostrar_composicao: true, enviar: true } : { mostrar_composicao: false })}
+                            />
+                            Mostrar baixas ao cliente
+                          </label>
+                        </div>
+                      )}
+                      {abertas.has(k) && <Composicao nota={n} />}
                       {n.resposta && (
                         <div className="mt-1 rounded-lg bg-sky-50 px-2 py-1 text-xs text-sky-900 ring-1 ring-sky-100" title={n.resposta_em ? `Respondido em ${new Date(n.resposta_em).toLocaleString('pt-BR')}` : ''}>
                           <b>Cliente:</b> {n.resposta}
@@ -240,5 +276,36 @@ export function RevisaoNotas({
         </div>
       )}
     </div>
+  )
+}
+
+/** Valor da nota, baixas registradas e saldo em aberto (o mesmo que o cliente vê quando "Mostrar baixas" está ligado). */
+export function Composicao({ nota }: { nota: Pick<NotaAberta, 'valor' | 'aberto' | 'composicao'> }) {
+  return (
+    <table className="mt-1.5 w-full max-w-xl text-xs">
+      <tbody>
+        <tr className="text-slate-700">
+          <td className="py-0.5 pr-2" colSpan={2}>
+            Valor da nota
+          </td>
+          <td className="py-0.5 text-right tabular-nums">{fmtMoeda(nota.valor)}</td>
+        </tr>
+        {nota.composicao.map((c, i) => (
+          <tr key={i} className="text-slate-500">
+            <td className="py-0.5 pr-2 whitespace-nowrap tabular-nums">{dataBr(c.data)}</td>
+            <td className="max-w-[18rem] truncate py-0.5 pr-2" title={c.descricao}>
+              {c.descricao}
+            </td>
+            <td className={`py-0.5 text-right whitespace-nowrap tabular-nums ${c.valor < 0 ? 'text-emerald-700' : 'text-rose-700'}`}>{fmtMoeda(c.valor)}</td>
+          </tr>
+        ))}
+        <tr className="border-t border-slate-200 font-semibold text-slate-800">
+          <td className="pt-1 pr-2" colSpan={2}>
+            Em aberto
+          </td>
+          <td className="pt-1 text-right tabular-nums">{fmtMoeda(nota.aberto)}</td>
+        </tr>
+      </tbody>
+    </table>
   )
 }
