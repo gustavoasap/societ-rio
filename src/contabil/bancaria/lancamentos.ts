@@ -303,7 +303,7 @@ export const normalizarBusca = (s: string) =>
  * todas precisam aparecer (em qualquer campo).
  */
 export function combinaBusca(
-  m: Pick<Movimento, 'descricao' | 'documento' | 'complemento' | 'nf_numero' | 'contrapartida' | 'historico' | 'valor'>,
+  m: Pick<Movimento, 'descricao' | 'documento' | 'complemento' | 'nf_numero' | 'contrapartida' | 'historico' | 'valor'> & { obs_cliente?: string },
   termo: string,
   cat: { conta: (r: string) => { classificacao: string; descricao: string } | undefined; historico: (c: string) => { descricao: string } | undefined },
 ) {
@@ -312,7 +312,7 @@ export function combinaBusca(
   const c = m.contrapartida ? cat.conta(m.contrapartida) : undefined
   const h = m.historico ? cat.historico(m.historico) : undefined
   const texto = normalizarBusca(
-    [m.descricao, m.documento, m.complemento, m.nf_numero, m.contrapartida, c?.classificacao, c?.descricao, m.historico, h?.descricao, m.valor.toFixed(2).replace('.', ',')].join(' | '),
+    [m.descricao, m.obs_cliente ?? '', m.documento, m.complemento, m.nf_numero, m.contrapartida, c?.classificacao, c?.descricao, m.historico, h?.descricao, m.valor.toFixed(2).replace('.', ',')].join(' | '),
   )
   return palavras.every((p) => texto.includes(p))
 }

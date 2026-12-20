@@ -93,7 +93,7 @@ interface Empresa {
   cnpj: string | null
 }
 
-type FiltroStatus = 'todos' | 'pendentes' | 'classificados' | 'exportar' | 'exportados' | 'desconsiderados'
+type FiltroStatus = 'todos' | 'pendentes' | 'classificados' | 'exportar' | 'exportados' | 'desconsiderados' | 'cliente'
 const POR_PAGINA = 100
 const TIPOS: TipoPeriodo[] = ['dia', 'semana', 'mes', 'bimestre', 'trimestre', 'semestre', 'ano', 'livre']
 const hoje = () => new Date().toISOString().slice(0, 10)
@@ -329,6 +329,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
       if (filtroStatus === 'classificados' && (!m.contrapartida || m.desconsiderado)) return false
       if (filtroStatus === 'exportar' && (pend.length || m.exportado_em || m.desconsiderado)) return false
       if (filtroStatus === 'desconsiderados' && !m.desconsiderado) return false
+      if (filtroStatus === 'cliente' && !m.obs_cliente) return false
       if (filtroStatus === 'exportados' && !m.exportado_em) return false
       if (busca.trim() && !combinaBusca(m, busca, catalogo)) return false
       return true
@@ -343,10 +344,12 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     let export_ = 0
     let prontos = 0
     let descons = 0
+    let cliente = 0
     for (const m of base) {
       // desconsiderados contam nas entradas/saídas (e no saldo), mas não na classificação nem na exportação
       if (m.natureza === 'C') ent += m.valor
       else sai += m.valor
+      if (m.obs_cliente) cliente++
       if (m.desconsiderado) {
         descons++
         continue
@@ -355,7 +358,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
       if (m.exportado_em) export_++
       else if (!pendencias(m, contasMap.get(m.conta_bancaria_id)).length) prontos++
     }
-    return { ent, sai, total: base.length, classif, export_, prontos, descons, semConta: base.length - descons - classif }
+    return { ent, sai, total: base.length, classif, export_, prontos, descons, cliente, semConta: base.length - descons - classif }
   }, [movs, filtroConta, contasMap])
 
   // saldo final do período (conta escolhida ou soma das contas): inicial + entradas − saídas
@@ -551,7 +554,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
           catalogo.historico(m.historico)?.descricao ?? '',
           m.complemento,
           m.tem_nf ? m.nf_numero : '',
-          '',
+          m.obs_cliente,
         ]
       }),
       total: ['', `${visiveis.length} movimento(s)`, visiveis.reduce((t, m) => t + (m.natureza === 'C' ? m.valor : 0), 0), visiveis.reduce((t, m) => t + (m.natureza === 'D' ? m.valor : 0), 0)],
@@ -762,6 +765,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
                       ['exportar', 'Prontos p/ exportar', resumo.prontos],
                       ['exportados', 'Exportados', resumo.export_],
                       ...(resumo.descons || filtroStatus === 'desconsiderados' ? [['desconsiderados', 'Desconsiderados', resumo.descons]] : []),
+                      ...(resumo.cliente || filtroStatus === 'cliente' ? [['cliente', 'Resposta do cliente', resumo.cliente]] : []),
                     ] as [FiltroStatus, string, number][]
                   ).map(([st, nome, qtd]) => (
                     <button
@@ -1141,6 +1145,14 @@ const LinhaMovimento = memo(function LinhaMovimento({
       <td className="px-2 py-2 whitespace-nowrap tabular-nums text-slate-600">{dataBr(m.data)}</td>
       <td className="max-w-[26rem] min-w-[15rem] px-2 py-2">
         <div className="text-slate-800">{m.descricao || <i className="text-slate-400">sem descrição</i>}</div>
+        {m.obs_cliente && (
+          <div
+            className="mt-1 rounded-lg bg-sky-50 px-2 py-1 text-xs text-sky-900 ring-1 ring-sky-100"
+            title={m.obs_cliente_em ? `Respondido pelo cliente em ${new Date(m.obs_cliente_em).toLocaleString('pt-BR')}` : 'Resposta do cliente'}
+          >
+            <b>Cliente:</b> {m.obs_cliente}
+          </div>
+        )}
         <div className="text-xs text-slate-400">
           {m.documento && <>Doc. {m.documento} · </>}
           {variasContas && conta && <>{nomeContaBancaria(conta)} · </>}
