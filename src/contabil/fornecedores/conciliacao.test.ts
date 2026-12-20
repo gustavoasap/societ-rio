@@ -310,3 +310,20 @@ describe('vários pagamentos para várias notas (conciliação em grupo)', () =>
     expect(livre(d.lancs.find((l) => l.id === p1.id)!)).toBe(false)
   })
 })
+
+describe('conciliação em grupo com valor a abater por nota (parcela)', () => {
+  it('abate só a parcela informada e deixa o resto do pagamento para a próxima nota', () => {
+    const d = carregar()
+    const p1 = d.lancs.find((l) => l.hist.startsWith('PAGTO NF 1234'))! // 500
+    const p2 = d.lancs.find((l) => l.hist.startsWith('PAGTO DUPL 777/1'))! // 300
+    const alfa = d.titulos.find((t) => t.nf === '1234')! // 500 em aberto
+    const beta = d.titulos.find((t) => t.nf === '777')! // 900 em aberto
+    const g = planoGrupo(d, [p1.id, p2.id], [alfa.id, beta.id], { [alfa.id]: 200, [beta.id]: 5000 })
+    expect(g).toMatchObject({ totalNotas: 1100, usado: 800, sobraPagamentos: 0, faltaNotas: 300 })
+    expect(g.partes).toEqual([
+      { lanc: p1.id, tit: alfa.id, valor: 200 },
+      { lanc: p1.id, tit: beta.id, valor: 300 },
+      { lanc: p2.id, tit: beta.id, valor: 300 },
+    ])
+  })
+})

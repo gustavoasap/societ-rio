@@ -754,9 +754,9 @@ export interface ParteGrupo {
 /**
  * Vários pagamentos para várias notas: distribui o que está livre em cada pagamento (do mais antigo para o mais novo)
  * sobre o saldo em aberto das notas (da mais antiga para a mais nova). O que sobrar dos pagamentos continua sem nota;
- * o que faltar nas notas continua em aberto.
+ * o que faltar nas notas continua em aberto. `alvos` limita quanto abater de cada nota (ex.: só a parcela do mês).
  */
-export function planoGrupo(dados: Dados, lancIds: string[], titIds: string[]) {
+export function planoGrupo(dados: Dados, lancIds: string[], titIds: string[], alvos: Record<string, number> = {}) {
   const pags = dados.lancs
     .filter((l) => lancIds.includes(l.id) && livre(l))
     .sort((a, b) => a.data.localeCompare(b.data))
@@ -764,7 +764,9 @@ export function planoGrupo(dados: Dados, lancIds: string[], titIds: string[]) {
   const notas = situacoes(dados)
     .filter((s) => titIds.includes(s.t.id) && s.aberto > 0.005)
     .sort((a, b) => a.t.data.localeCompare(b.t.data) || titIds.indexOf(a.t.id) - titIds.indexOf(b.t.id))
-    .map((s) => ({ id: s.t.id, aberto: s.aberto }))
+    // quanto abater de cada nota: o valor informado (ex.: a parcela), limitado ao saldo; sem valor, o saldo todo
+    .map((s) => ({ id: s.t.id, aberto: r2(Math.max(0, Math.min(alvos[s.t.id] ?? s.aberto, s.aberto))) }))
+    .filter((n) => n.aberto > 0.005)
   const totalPagamentos = r2(pags.reduce((t, p) => t + p.livre, 0))
   const totalNotas = r2(notas.reduce((t, n) => t + n.aberto, 0))
   const partes: ParteGrupo[] = []
