@@ -12,6 +12,9 @@ import {
   desvincular,
   diasEntre,
   juntarTitulos,
+  planoGrupo,
+  conciliarEmGrupo,
+  type ParteGrupo,
   partesDe,
   CONTRA_MANUAL,
   adicionarPagamentoManual,
@@ -286,6 +289,7 @@ export function AbaNotas({
   const [busca, setBusca] = useState('')
   const [aberto, setAberto] = useState<string | null>(null)
   const [todasConc, setTodasConc] = useState(false)
+  const [grupo, setGrupo] = useState(false)
   const lista = useMemo(() => {
     let f: SituacaoTitulo[]
     if (modo === 'conciliadas') f = todasConc ? sits.filter((s) => (s.existe || s.pago) && s.status === 'quitado') : rc.conciliadas
@@ -343,7 +347,23 @@ export function AbaNotas({
         <span className="text-xs text-slate-400">
           {lista.length} nota(s) · {modo === 'abertas' ? 'clique na nota para adicionar pagamento(s), parcelas, ajustes ou anotações' : 'clique para ver como foi paga ou desfazer'}
         </span>
+        {modo === 'abertas' && (
+          <button className="btn-secondary btn-sm ml-auto" onClick={() => setGrupo(true)} title="Vários pagamentos para várias notas">
+            <Link2 className="h-3.5 w-3.5" /> Conciliar em grupo
+          </button>
+        )}
       </div>
+      {grupo && (
+        <ModalGrupo
+          dados={dados}
+          iniciais={[]}
+          onClose={() => setGrupo(false)}
+          onConfirmar={(partes) => {
+            mudar((d) => conciliarEmGrupo(d, partes))
+            setGrupo(false)
+          }}
+        />
+      )}
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="border-b border-slate-200">
@@ -1231,6 +1251,8 @@ export function AbaPagamentos({
   const [manualNovo, setManualNovo] = useState(false)
   const [manualEdit, setManualEdit] = useState<Lanc | null>(null)
   const [obsAberta, setObsAberta] = useState<string | null>(null)
+  const [selecionados, setSelecionados] = useState<string[]>([])
+  const [grupo, setGrupo] = useState(false)
   const sits = useMemo(() => situacoes(dados), [dados])
   const titPorId = useMemo(() => new Map(sits.map((s) => [s.t.id, s])), [sits])
   const sugPorLanc = useMemo(() => new Map(sugestoes.map((s) => [s.lanc, s])), [sugestoes])
@@ -1271,14 +1293,19 @@ export function AbaPagamentos({
             Aceitar as {comSug.length} sugestões da lista
           </button>
         )}
-        <button className="btn-secondary btn-sm ml-auto" onClick={() => setManualNovo(true)}>
+        <button className={`${selecionados.length ? 'btn-primary' : 'btn-secondary'} btn-sm ml-auto`} onClick={() => setGrupo(true)} title="Vários pagamentos para várias notas">
+          <Link2 className="h-3.5 w-3.5" /> {selecionados.length ? `Conciliar ${selecionados.length} pagamento(s) em grupo` : 'Conciliar em grupo'}
+        </button>
+        <button className="btn-secondary btn-sm" onClick={() => setManualNovo(true)}>
           <Plus className="h-3.5 w-3.5" /> Pagamento manual
         </button>
       </div>
+      {selecionados.length === 0 && <p className="mb-2 text-xs text-slate-500">Dica: marque dois ou mais pagamentos e clique em “Conciliar em grupo” para abater várias notas de uma vez.</p>}
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="border-b border-slate-200">
             <tr>
+              <th className="w-7" />
               <th className={th}>Data</th>
               <th className={th}>Histórico</th>
               <th className={`${th} text-right`}>Valor</th>
@@ -1293,7 +1320,18 @@ export function AbaPagamentos({
               const ts = sug ? titPorId.get(sug.tit) : undefined
               return (
                 <Fragment key={l.id}>
-                  <tr className="border-b border-slate-100 hover:bg-slate-50">
+                  <tr className={`border-b border-slate-100 hover:bg-slate-50 ${selecionados.includes(l.id) ? 'bg-brand-50/60' : ''}`}>
+                    <td className="pl-1 align-top">
+                      {livre(l) && (
+                        <input
+                          type="checkbox"
+                          className="mt-1.5"
+                          checked={selecionados.includes(l.id)}
+                          onChange={(e) => setSelecionados((m) => (e.target.checked ? [...m, l.id] : m.filter((x) => x !== l.id)))}
+                          aria-label="Selecionar pagamento"
+                        />
+                      )}
+                    </td>
                     <td className={`${td} whitespace-nowrap`}>{br(l.data)}</td>
                     <td className={td}>
                       {l.hist}
@@ -1377,7 +1415,7 @@ export function AbaPagamentos({
                   </tr>
                   {obsAberta === l.id && (
                     <tr className="border-b border-slate-100 bg-slate-50">
-                      <td />
+                      <td colSpan={2} />
                       <td colSpan={4} className="py-2 pr-2">
                         <input
                           autoFocus
@@ -1398,7 +1436,7 @@ export function AbaPagamentos({
             })}
             {!lista.length && (
               <tr>
-                <td colSpan={5} className="py-8 text-center text-sm text-slate-400">
+                <td colSpan={6} className="py-8 text-center text-sm text-slate-400">
                   {filtro === 'pendentes' ? 'Todos os pagamentos até o fim do período estão vinculados ou classificados.' : 'Nenhum pagamento neste filtro.'}
                 </td>
               </tr>
@@ -1414,6 +1452,18 @@ export function AbaPagamentos({
           onVincular={(partes) => {
             mudar((d) => partes.reduce((acc, p) => vincular(acc, vincular_.id, p.tit, p.valor), d))
             setVincular(null)
+          }}
+        />
+      )}
+      {grupo && (
+        <ModalGrupo
+          dados={dados}
+          iniciais={selecionados}
+          onClose={() => setGrupo(false)}
+          onConfirmar={(partes) => {
+            mudar((d) => conciliarEmGrupo(d, partes))
+            setSelecionados([])
+            setGrupo(false)
           }}
         />
       )}
@@ -1459,6 +1509,136 @@ export function AbaPagamentos({
         />
       )}
     </div>
+  )
+}
+
+/** Vários pagamentos para várias notas: marca os dois lados e o sistema distribui (mais antigos primeiro). */
+export function ModalGrupo({ dados, iniciais, onClose, onConfirmar }: { dados: Dados; iniciais: string[]; onClose: () => void; onConfirmar: (partes: ParteGrupo[]) => void }) {
+  const [pags, setPags] = useState<string[]>(iniciais)
+  const [notas, setNotas] = useState<string[]>([])
+  const [buscaP, setBuscaP] = useState('')
+  const [buscaN, setBuscaN] = useState('')
+  const sits = useMemo(() => situacoes(dados), [dados])
+  const porTit = useMemo(() => new Map(sits.map((x) => [x.t.id, x])), [sits])
+  const porLanc = useMemo(() => new Map(dados.lancs.map((l) => [l.id, l])), [dados])
+  const selP = pags.map((id) => porLanc.get(id)).filter((l): l is Lanc => !!l)
+  const listaP = dados.lancs
+    .filter((l) => livre(l))
+    .filter((l) => pags.includes(l.id) || casa(buscaP, l.hist, l.forn, l.nf, l.d.toFixed(2), restante(l).toFixed(2), br(l.data)))
+    // ordem fixa (por data): a lista não pula enquanto o usuário marca
+    .sort((a, b) => a.data.localeCompare(b.data))
+    .slice(0, 300)
+  // notas sugeridas: mesmo fornecedor ou mesma NF dos pagamentos marcados
+  const afinidade = (x: SituacaoTitulo) => (selP.some((l) => (nfNum(l.nf) && nfNum(l.nf) === nfNum(x.t.nf)) || (l.forn && x.t.forn && mesmoFornecedor(l.forn, x.t.forn))) ? 1 : 0)
+  const listaN = sits
+    .filter((x) => x.existe && x.aberto > 0.005)
+    .filter((x) => notas.includes(x.t.id) || casa(buscaN, x.t.forn, x.t.nf, x.valor.toFixed(2), x.aberto.toFixed(2), br(x.t.data)))
+    // sugeridas (pelos pagamentos marcados) primeiro; marcar uma nota não muda a ordem
+    .sort((a, b) => afinidade(b) - afinidade(a) || a.t.data.localeCompare(b.t.data))
+    .slice(0, 300)
+  const g = planoGrupo(dados, pags, notas)
+  const alternar = (set: (f: (m: string[]) => string[]) => void, id: string) => set((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]))
+  return (
+    <Modal
+      title="Conciliar em grupo: vários pagamentos para várias notas"
+      subtitulo="Marque os pagamentos e as notas. O sistema distribui o valor dos pagamentos (do mais antigo para o mais novo) sobre o saldo das notas (da mais antiga para a mais nova)."
+      onClose={onClose}
+      largura="max-w-6xl"
+      footer={
+        <>
+          <span className="mr-auto self-center text-sm text-slate-600">
+            Pagamentos <b>{fmtMoeda(g.totalPagamentos)}</b> · notas em aberto <b>{fmtMoeda(g.totalNotas)}</b>
+            {g.partes.length > 0 && (
+              <span className={zero(g.sobraPagamentos) && zero(g.faltaNotas) ? 'text-emerald-700' : 'text-amber-700'}>
+                {' '}
+                · {zero(g.sobraPagamentos) && zero(g.faltaNotas) ? 'fecha certinho' : g.sobraPagamentos > 0 ? `sobram ${fmtMoeda(g.sobraPagamentos)} sem nota` : `notas ficam com ${fmtMoeda(g.faltaNotas)} em aberto`}
+              </span>
+            )}
+          </span>
+          <button className="btn-secondary" onClick={onClose}>
+            Cancelar
+          </button>
+          <button className="btn-primary" disabled={!g.partes.length} onClick={() => onConfirmar(g.partes)}>
+            <Link2 className="h-4 w-4" /> Conciliar {g.partes.length ? `(${g.partes.length} vínculo(s))` : ''}
+          </button>
+        </>
+      }
+    >
+      <div className="grid gap-3 lg:grid-cols-2">
+        <div className="rounded-xl bg-white p-3 ring-1 ring-slate-200">
+          <div className="mb-2 flex items-center gap-2">
+            <b className="text-sm text-slate-800">1. Pagamentos ({pags.length})</b>
+            <span className="ml-auto text-xs text-slate-500">{fmtMoeda(g.totalPagamentos)}</span>
+          </div>
+          <CampoBusca value={buscaP} onChange={setBuscaP} placeholder="Buscar pagamento (histórico, valor, data)" />
+          <div className="mt-2 max-h-[38vh] overflow-y-auto">
+            {listaP.map((l) => (
+              <label key={l.id} className={`flex cursor-pointer items-center gap-2 border-b border-slate-100 px-1 py-1 text-sm ${pags.includes(l.id) ? 'bg-brand-50' : 'hover:bg-slate-50'}`}>
+                <input type="checkbox" checked={pags.includes(l.id)} onChange={() => alternar(setPags, l.id)} />
+                <span className="w-20 shrink-0 text-xs text-slate-500">{br(l.data)}</span>
+                <span className="flex-1 truncate" title={l.hist}>
+                  {l.hist}
+                </span>
+                <span className="tabular-nums">{fmtMoeda(restante(l))}</span>
+              </label>
+            ))}
+            {!listaP.length && <p className="py-4 text-center text-xs text-slate-400">Nenhum pagamento sem nota.</p>}
+          </div>
+        </div>
+        <div className="rounded-xl bg-white p-3 ring-1 ring-slate-200">
+          <div className="mb-2 flex items-center gap-2">
+            <b className="text-sm text-slate-800">2. Notas a abater ({notas.length})</b>
+            <span className="ml-auto text-xs text-slate-500">{fmtMoeda(g.totalNotas)}</span>
+          </div>
+          <CampoBusca value={buscaN} onChange={setBuscaN} placeholder="Buscar nota (fornecedor, NF, valor)" />
+          <div className="mt-2 max-h-[38vh] overflow-y-auto">
+            {listaN.map((x) => (
+              <label key={x.t.id} className={`flex cursor-pointer items-center gap-2 border-b border-slate-100 px-1 py-1 text-sm ${notas.includes(x.t.id) ? 'bg-brand-50' : 'hover:bg-slate-50'}`}>
+                <input type="checkbox" checked={notas.includes(x.t.id)} onChange={() => alternar(setNotas, x.t.id)} />
+                <span className="w-20 shrink-0 text-xs text-slate-500">{br(x.t.data)}</span>
+                <span className="flex-1 truncate" title={refNota(x)}>
+                  {refNota(x)}
+                  {afinidade(x) > 0 && !notas.includes(x.t.id) && <span className="ml-1 rounded bg-emerald-50 px-1 text-[0.625rem] font-semibold text-emerald-700">sugerida</span>}
+                </span>
+                <span className="tabular-nums">{fmtMoeda(x.aberto)}</span>
+              </label>
+            ))}
+            {!listaN.length && <p className="py-4 text-center text-xs text-slate-400">Nenhuma nota em aberto.</p>}
+          </div>
+        </div>
+      </div>
+      {g.partes.length > 0 && (
+        <div className="rounded-xl bg-white p-3 ring-1 ring-brand-200">
+          <div className="mb-1 text-xs font-bold text-slate-600 uppercase">3. Como vai ficar</div>
+          <table className="w-full text-sm">
+            <thead>
+              <tr>
+                <th className={th}>Pagamento</th>
+                <th className={th}>Nota</th>
+                <th className={`${th} text-right`}>Valor abatido</th>
+              </tr>
+            </thead>
+            <tbody>
+              {g.partes.map((p, i) => {
+                const l = porLanc.get(p.lanc)!
+                const x = porTit.get(p.tit)
+                return (
+                  <tr key={i} className="border-b border-slate-100">
+                    <td className={td}>
+                      {br(l.data)} · {l.hist}
+                    </td>
+                    <td className={td}>{x ? refNota(x) : ''}</td>
+                    <td className={num}>{fmtMoeda(p.valor)}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+          {!zero(g.faltaNotas) && g.faltaNotas > 0 && <p className="mt-1 text-xs text-amber-700">As notas mais novas ficam com {fmtMoeda(g.faltaNotas)} em aberto (pago em parte).</p>}
+          {!zero(g.sobraPagamentos) && g.sobraPagamentos > 0 && <p className="mt-1 text-xs text-amber-700">{fmtMoeda(g.sobraPagamentos)} dos pagamentos continuam sem nota, para usar depois.</p>}
+        </div>
+      )}
+    </Modal>
   )
 }
 

@@ -745,6 +745,49 @@ export function vincular(dados: Dados, lancId: string, titId: string, valor?: nu
   return marcarParcelado({ ...dados, lancs: dados.lancs.map((x) => (x.id === lancId ? novo : x)) }, titId)
 }
 
+export interface ParteGrupo {
+  lanc: string
+  tit: string
+  valor: number
+}
+
+/**
+ * Vários pagamentos para várias notas: distribui o que está livre em cada pagamento (do mais antigo para o mais novo)
+ * sobre o saldo em aberto das notas (da mais antiga para a mais nova). O que sobrar dos pagamentos continua sem nota;
+ * o que faltar nas notas continua em aberto.
+ */
+export function planoGrupo(dados: Dados, lancIds: string[], titIds: string[]) {
+  const pags = dados.lancs
+    .filter((l) => lancIds.includes(l.id) && livre(l))
+    .sort((a, b) => a.data.localeCompare(b.data))
+    .map((l) => ({ id: l.id, livre: restante(l) }))
+  const notas = situacoes(dados)
+    .filter((s) => titIds.includes(s.t.id) && s.aberto > 0.005)
+    .sort((a, b) => a.t.data.localeCompare(b.t.data) || titIds.indexOf(a.t.id) - titIds.indexOf(b.t.id))
+    .map((s) => ({ id: s.t.id, aberto: s.aberto }))
+  const totalPagamentos = r2(pags.reduce((t, p) => t + p.livre, 0))
+  const totalNotas = r2(notas.reduce((t, n) => t + n.aberto, 0))
+  const partes: ParteGrupo[] = []
+  let i = 0
+  for (const n of notas) {
+    let falta = n.aberto
+    while (falta > 0.005 && i < pags.length) {
+      const p = pags[i]
+      const v = r2(Math.min(falta, p.livre))
+      if (v > 0) partes.push({ lanc: p.id, tit: n.id, valor: v })
+      falta = r2(falta - v)
+      p.livre = r2(p.livre - v)
+      if (p.livre <= 0.005) i++
+    }
+  }
+  const usado = r2(partes.reduce((t, p) => t + p.valor, 0))
+  return { partes, totalPagamentos, totalNotas, usado, sobraPagamentos: r2(totalPagamentos - usado), faltaNotas: r2(totalNotas - usado) }
+}
+
+export function conciliarEmGrupo(dados: Dados, partes: ParteGrupo[]): Dados {
+  return partes.reduce((acc, p) => vincular(acc, p.lanc, p.tit, p.valor), dados)
+}
+
 /** Altera quanto de um pagamento vai para uma nota (0 tira a nota). Não passa do valor do pagamento. */
 export function definirParte(dados: Dados, lancId: string, titId: string, valor: number): Dados {
   const l = dados.lancs.find((x) => x.id === lancId)
