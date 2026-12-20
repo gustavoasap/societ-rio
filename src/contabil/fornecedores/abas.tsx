@@ -1536,22 +1536,30 @@ export function ModalGrupo({ dados, iniciais, onClose, onConfirmar }: { dados: D
     // sugeridas (pelos pagamentos marcados) primeiro; marcar uma nota não muda a ordem
     .sort((a, b) => afinidade(b) - afinidade(a) || a.t.data.localeCompare(b.t.data))
     .slice(0, 300)
-  const g = planoGrupo(dados, pags, notas)
+  // quanto abater de cada nota marcada: a parcela prevista (nota parcelada) ou o saldo; o usuário pode mudar
+  const [alvos, setAlvos] = useState<Record<string, string>>({})
+  const fmtV = (v: number) => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const alvosNum = Object.fromEntries(notas.map((id) => [id, lerNumeroBR(alvos[id]) ?? porTit.get(id)?.aberto ?? 0]))
+  const g = planoGrupo(dados, pags, notas, alvosNum)
   const alternar = (set: (f: (m: string[]) => string[]) => void, id: string) => set((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]))
+  function alternarNota(x: SituacaoTitulo) {
+    if (!notas.includes(x.t.id) && alvos[x.t.id] === undefined) setAlvos((a) => ({ ...a, [x.t.id]: fmtV(x.parcelaPrevista ?? x.aberto) }))
+    alternar(setNotas, x.t.id)
+  }
   return (
     <Modal
       title="Conciliar em grupo: vários pagamentos para várias notas"
-      subtitulo="Marque os pagamentos e as notas. O sistema distribui o valor dos pagamentos (do mais antigo para o mais novo) sobre o saldo das notas (da mais antiga para a mais nova)."
+      subtitulo="Marque os pagamentos e as notas e, em cada nota, quanto abater (ex.: só a parcela). O sistema distribui os pagamentos (do mais antigo para o mais novo) entre as notas (da mais antiga para a mais nova)."
       onClose={onClose}
       largura="max-w-6xl"
       footer={
         <>
           <span className="mr-auto self-center text-sm text-slate-600">
-            Pagamentos <b>{fmtMoeda(g.totalPagamentos)}</b> · notas em aberto <b>{fmtMoeda(g.totalNotas)}</b>
+            Pagamentos <b>{fmtMoeda(g.totalPagamentos)}</b> · a abater nas notas <b>{fmtMoeda(g.totalNotas)}</b>
             {g.partes.length > 0 && (
               <span className={zero(g.sobraPagamentos) && zero(g.faltaNotas) ? 'text-emerald-700' : 'text-amber-700'}>
                 {' '}
-                · {zero(g.sobraPagamentos) && zero(g.faltaNotas) ? 'fecha certinho' : g.sobraPagamentos > 0 ? `sobram ${fmtMoeda(g.sobraPagamentos)} sem nota` : `notas ficam com ${fmtMoeda(g.faltaNotas)} em aberto`}
+                · {zero(g.sobraPagamentos) && zero(g.faltaNotas) ? 'fecha certinho' : g.sobraPagamentos > 0 ? `sobram ${fmtMoeda(g.sobraPagamentos)} sem nota` : `faltam ${fmtMoeda(g.faltaNotas)} para o valor a abater`}
               </span>
             )}
           </span>
@@ -1588,21 +1596,60 @@ export function ModalGrupo({ dados, iniciais, onClose, onConfirmar }: { dados: D
         <div className="rounded-xl bg-white p-3 ring-1 ring-slate-200">
           <div className="mb-2 flex items-center gap-2">
             <b className="text-sm text-slate-800">2. Notas a abater ({notas.length})</b>
+            <span className="text-xs text-slate-400">em cada nota marcada, ajuste o valor a abater</span>
             <span className="ml-auto text-xs text-slate-500">{fmtMoeda(g.totalNotas)}</span>
           </div>
           <CampoBusca value={buscaN} onChange={setBuscaN} placeholder="Buscar nota (fornecedor, NF, valor)" />
           <div className="mt-2 max-h-[38vh] overflow-y-auto">
-            {listaN.map((x) => (
-              <label key={x.t.id} className={`flex cursor-pointer items-center gap-2 border-b border-slate-100 px-1 py-1 text-sm ${notas.includes(x.t.id) ? 'bg-brand-50' : 'hover:bg-slate-50'}`}>
-                <input type="checkbox" checked={notas.includes(x.t.id)} onChange={() => alternar(setNotas, x.t.id)} />
-                <span className="w-20 shrink-0 text-xs text-slate-500">{br(x.t.data)}</span>
-                <span className="flex-1 truncate" title={refNota(x)}>
-                  {refNota(x)}
-                  {afinidade(x) > 0 && !notas.includes(x.t.id) && <span className="ml-1 rounded bg-emerald-50 px-1 text-[0.625rem] font-semibold text-emerald-700">sugerida</span>}
-                </span>
-                <span className="tabular-nums">{fmtMoeda(x.aberto)}</span>
-              </label>
-            ))}
+            {listaN.map((x) => {
+              const marcada = notas.includes(x.t.id)
+              const v = lerNumeroBR(alvos[x.t.id])
+              const passou = v !== null && v > x.aberto + 0.005
+              const pagas = x.pagamentos.length
+              return (
+                <div key={x.t.id} className={`border-b border-slate-100 px-1 py-1 text-sm ${marcada ? 'bg-brand-50' : 'hover:bg-slate-50'}`}>
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input type="checkbox" checked={marcada} onChange={() => alternarNota(x)} />
+                    <span className="w-20 shrink-0 text-xs text-slate-500">{br(x.t.data)}</span>
+                    <span className="flex-1 truncate" title={refNota(x)}>
+                      {refNota(x)}
+                      {afinidade(x) > 0 && !marcada && <span className="ml-1 rounded bg-emerald-50 px-1 text-[0.625rem] font-semibold text-emerald-700">sugerida</span>}
+                    </span>
+                    <span className="tabular-nums" title="Saldo em aberto">
+                      {fmtMoeda(x.aberto)}
+                    </span>
+                  </label>
+                  {marcada && (
+                    <div className="mt-1 flex flex-wrap items-center gap-2 pl-6 text-xs">
+                      <span className="text-slate-500">
+                        {x.t.forma === 'parcelado'
+                          ? x.t.qtdParcelas
+                            ? `Parcelada: ${pagas} de ${x.t.qtdParcelas} paga(s)${x.parcelaPrevista ? ` · parcela prevista ${fmtMoeda(x.parcelaPrevista)}` : ''}`
+                            : `Parcelada (${pagas} paga(s)) — informe o nº de parcelas na nota para sugerir o valor`
+                          : 'À vista'}
+                      </span>
+                      <label className="ml-auto flex items-center gap-1.5 font-semibold text-slate-700">
+                        Abater
+                        <input
+                          className={`input w-32 py-1 text-right text-xs ${passou ? 'border-rose-400' : ''}`}
+                          value={alvos[x.t.id] ?? ''}
+                          onChange={(e) => setAlvos((a) => ({ ...a, [x.t.id]: e.target.value }))}
+                        />
+                      </label>
+                      {x.parcelaPrevista !== null && (
+                        <button className="text-brand-700 hover:underline" onClick={() => setAlvos((a) => ({ ...a, [x.t.id]: fmtV(x.parcelaPrevista!) }))}>
+                          parcela
+                        </button>
+                      )}
+                      <button className="text-brand-700 hover:underline" onClick={() => setAlvos((a) => ({ ...a, [x.t.id]: fmtV(x.aberto) }))}>
+                        saldo todo
+                      </button>
+                      {passou && <span className="w-full text-right text-rose-600">Maior que o saldo: será abatido no máximo {fmtMoeda(x.aberto)}.</span>}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
             {!listaN.length && <p className="py-4 text-center text-xs text-slate-400">Nenhuma nota em aberto.</p>}
           </div>
         </div>
@@ -1634,7 +1681,7 @@ export function ModalGrupo({ dados, iniciais, onClose, onConfirmar }: { dados: D
               })}
             </tbody>
           </table>
-          {!zero(g.faltaNotas) && g.faltaNotas > 0 && <p className="mt-1 text-xs text-amber-700">As notas mais novas ficam com {fmtMoeda(g.faltaNotas)} em aberto (pago em parte).</p>}
+          {!zero(g.faltaNotas) && g.faltaNotas > 0 && <p className="mt-1 text-xs text-amber-700">Os pagamentos não cobrem tudo o que foi pedido para abater: faltam {fmtMoeda(g.faltaNotas)} (as notas mais novas ficam pagas em parte).</p>}
           {!zero(g.sobraPagamentos) && g.sobraPagamentos > 0 && <p className="mt-1 text-xs text-amber-700">{fmtMoeda(g.sobraPagamentos)} dos pagamentos continuam sem nota, para usar depois.</p>}
         </div>
       )}
