@@ -7,17 +7,27 @@ import { supabase } from '../../lib/supabase'
 import { Link } from '../../lib/rotas'
 import { comRetentativa } from '../../lib/retentar'
 import { BuscaCliente, type ItemBusca } from '../../components/BuscaCliente'
-import { cancelarLink, carregarLinks, criarLink, prorrogarLink, situacaoLink, urlDoLink, type LinkCliente } from './links'
+import { cancelarLink, carregarLinks, contarPendentes, criarLink, prorrogarLink, situacaoLink, textoPeriodo, urlDoLink, type LinkCliente } from './links'
 
 const PRAZOS = [7, 15, 30, 60, 90]
 const dataHora = (s: string | null) => (s ? new Date(s).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—')
 const dia = (s: string) => new Date(s).toLocaleDateString('pt-BR')
 
-function textoMensagem(empresa: string, url: string, expira: string) {
-  return (
-    `Olá! Para a contabilidade da ${empresa}, envie o extrato bancário e nos conte o que é cada movimento por este link (não precisa de senha):\n${url}\n\n` +
-    `O link vale até ${dia(expira)}. Qualquer dúvida, estamos à disposição. ASAP Assessoria Contábil`
-  )
+function textoMensagem(l: Pick<LinkCliente, 'expira_em' | 'ini' | 'fim' | 'permite_extrato' | 'adm_clientes'>, url: string) {
+  const empresa = l.adm_clientes?.razao_social ?? ''
+  const per = textoPeriodo(l.ini, l.fim)
+  const pedido = l.permite_extrato
+    ? 'envie o extrato bancário e nos conte o que é cada movimento'
+    : `nos conte o que são os movimentos bancários que ficaram em aberto${per ? ` (${per})` : ''}`
+  return `Olá! Para a contabilidade da ${empresa}, ${pedido} por este link (não precisa de senha):\n${url}\n\nO link vale até ${dia(l.expira_em)}. Qualquer dúvida, estamos à disposição. ASAP Assessoria Contábil`
+}
+
+/** Primeiro e último dia do mês anterior (sugestão de período). */
+function mesAnterior(hoje = new Date()) {
+  const ini = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1)
+  const fim = new Date(hoje.getFullYear(), hoje.getMonth(), 0)
+  const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return { ini: iso(ini), fim: iso(fim) }
 }
 
 export function LinksCliente({ session }: { session: Session }) {
@@ -25,6 +35,10 @@ export function LinksCliente({ session }: { session: Session }) {
   const [clienteId, setClienteId] = useState('')
   const [dias, setDias] = useState(30)
   const [descricao, setDescricao] = useState('')
+  const [ini, setIni] = useState(() => mesAnterior().ini)
+  const [fim, setFim] = useState(() => mesAnterior().fim)
+  const [permiteExtrato, setPermiteExtrato] = useState(false)
+  const [pendentes, setPendentes] = useState<number | null>(null)
   const [links, setLinks] = useState<LinkCliente[] | null>(null)
   const [gerando, setGerando] = useState(false)
   const [erro, setErro] = useState('')
@@ -48,12 +62,28 @@ export function LinksCliente({ session }: { session: Session }) {
     recarregar()
   }, [recarregar])
 
+  useEffect(() => {
+    setPendentes(null)
+    if (!clienteId) return
+    let vivo = true
+    const t = setTimeout(() => {
+      contarPendentes(clienteId, ini, fim)
+        .then((n) => vivo && setPendentes(n))
+        .catch(() => vivo && setPendentes(null))
+    }, 250)
+    return () => {
+      vivo = false
+      clearTimeout(t)
+    }
+  }, [clienteId, ini, fim])
+
   async function gerar() {
     if (!clienteId) return setErro('Escolha a empresa.')
+    if (ini && fim && ini > fim) return setErro('O período está invertido (início depois do fim).')
     setGerando(true)
     setErro('')
     try {
-      const token = await criarLink(clienteId, dias, descricao)
+      const token = await criarLink(clienteId, dias, descricao, { ini, fim, permiteExtrato })
       const lista = await carregarLinks()
       setLinks(lista)
       setNovo(lista.find((l) => l.token === token) ?? null)
@@ -119,8 +149,8 @@ export function LinksCliente({ session }: { session: Session }) {
           </p>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Movimentação Bancária (cliente)</h1>
           <p className="mt-1 max-w-4xl text-sm text-white/60">
-            Gere um link exclusivo da empresa e envie ao cliente. Sem entrar no portal, ele importa o extrato e escreve o que é cada movimento; ele só vê a própria empresa. As respostas aparecem
-            na Conciliação Bancária (filtro "Resposta do cliente").
+            Gere um link exclusivo da empresa e envie ao cliente. Sem entrar no portal, ele vê só o que está pendente na sua conciliação (sem conta, ou lançado na conta Pendências a Regularizar) e
+            escreve o que é cada movimento; se você permitir, também envia o extrato. Ele só vê a própria empresa. As respostas aparecem na Conciliação Bancária (filtro "Resposta do cliente").
           </p>
         </div>
       </div>
@@ -157,23 +187,60 @@ export function LinksCliente({ session }: { session: Session }) {
               </button>
             </div>
           </div>
+          <div className="mt-3 flex flex-wrap items-end gap-3">
+            <label className="text-xs font-semibold text-slate-600">
+              Movimentos de
+              <input type="date" className="input mt-1.5 py-2" value={ini} onChange={(e) => setIni(e.target.value)} />
+            </label>
+            <label className="text-xs font-semibold text-slate-600">
+              até
+              <input type="date" className="input mt-1.5 py-2" value={fim} onChange={(e) => setFim(e.target.value)} />
+            </label>
+            <button
+              className="mb-2 text-xs font-semibold text-slate-500 hover:underline"
+              onClick={() => {
+                setIni('')
+                setFim('')
+              }}
+              title="Sem período: o cliente vê todos os pendentes"
+            >
+              Todos os períodos
+            </button>
+            <label className="mb-2 flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+              <input type="checkbox" className="h-4 w-4 cursor-pointer" checked={permiteExtrato} onChange={(e) => setPermiteExtrato(e.target.checked)} />
+              Cliente também pode enviar extrato
+            </label>
+            {clienteId && (
+              <span className={`mb-2 text-sm ${pendentes === 0 && !permiteExtrato ? 'font-semibold text-amber-700' : 'text-slate-500'}`}>
+                {pendentes === null
+                  ? 'Contando pendentes…'
+                  : pendentes === 0
+                    ? permiteExtrato
+                      ? 'Nada pendente nesse período: o cliente verá só o que enviar.'
+                      : 'Nada pendente nesse período: o cliente não terá o que responder.'
+                    : `O cliente verá ${pendentes} movimento(s) pendente(s).`}
+              </span>
+            )}
+          </div>
 
           {novo && (
             <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
               <div className="text-sm font-semibold text-emerald-800">
                 Link de {nomeEmp(novo)} — vale até {dia(novo.expira_em)}
+                {textoPeriodo(novo.ini, novo.fim) && <> · movimentos {textoPeriodo(novo.ini, novo.fim)}</>}
+                {novo.permite_extrato ? ' · pode enviar extrato' : ' · só responder'}
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <code className="min-w-0 flex-1 truncate rounded-lg bg-white px-3 py-2 text-sm text-slate-700 ring-1 ring-emerald-200">{urlDoLink(novo.token)}</code>
                 <button className="btn-secondary btn-sm" onClick={() => copiar(urlDoLink(novo.token), 'novo')}>
                   {copiado === 'novo' ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />} Copiar link
                 </button>
-                <button className="btn-secondary btn-sm" onClick={() => copiar(textoMensagem(nomeEmp(novo), urlDoLink(novo.token), novo.expira_em), 'msg')}>
+                <button className="btn-secondary btn-sm" onClick={() => copiar(textoMensagem(novo, urlDoLink(novo.token)), 'msg')}>
                   {copiado === 'msg' ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />} Copiar mensagem
                 </button>
                 <a
                   className="btn-secondary btn-sm"
-                  href={`https://wa.me/?text=${encodeURIComponent(textoMensagem(nomeEmp(novo), urlDoLink(novo.token), novo.expira_em))}`}
+                  href={`https://wa.me/?text=${encodeURIComponent(textoMensagem(novo, urlDoLink(novo.token)))}`}
                   target="_blank"
                   rel="noreferrer"
                 >
@@ -206,11 +273,12 @@ export function LinksCliente({ session }: { session: Session }) {
                   <tr>
                     <th className="px-4 py-2">Empresa</th>
                     <th className="px-3 py-2">Gerado em</th>
+                    <th className="px-3 py-2">Movimentos</th>
                     <th className="px-3 py-2">Vale até</th>
                     <th className="px-3 py-2">Situação</th>
                     <th className="px-3 py-2 text-right">Acessos</th>
                     <th className="px-3 py-2">Último acesso</th>
-                    <th className="px-3 py-2 text-right">Movimentos enviados</th>
+                    <th className="px-3 py-2 text-right">Extrato enviado</th>
                     <th className="px-3 py-2" />
                   </tr>
                 </thead>
@@ -226,6 +294,10 @@ export function LinksCliente({ session }: { session: Session }) {
                           {l.descricao && <div className="text-xs text-slate-400">{l.descricao}</div>}
                         </td>
                         <td className="px-3 py-2 whitespace-nowrap">{dataHora(l.created_at)}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          {textoPeriodo(l.ini, l.fim) || 'Todos os períodos'}
+                          <div className="text-xs text-slate-400">{l.permite_extrato ? 'responde e envia extrato' : 'só responde'}</div>
+                        </td>
                         <td className="px-3 py-2 whitespace-nowrap">{dia(l.expira_em)}</td>
                         <td className="px-3 py-2">
                           <span
@@ -254,7 +326,7 @@ export function LinksCliente({ session }: { session: Session }) {
                               <a
                                 className="icon-btn"
                                 title="Enviar pelo WhatsApp"
-                                href={`https://wa.me/?text=${encodeURIComponent(textoMensagem(nomeEmp(l), urlDoLink(l.token), l.expira_em))}`}
+                                href={`https://wa.me/?text=${encodeURIComponent(textoMensagem(l, urlDoLink(l.token)))}`}
                                 target="_blank"
                                 rel="noreferrer"
                               >

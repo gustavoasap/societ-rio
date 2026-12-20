@@ -6,7 +6,7 @@ import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Check, CheckCircle2, FileUp
 import { fmtMoeda } from '../cmv/util'
 import { contaCombina, lerArquivoExtrato } from './extrato'
 import { dataBr } from './lancamentos'
-import { abrirPagina, enviarExtrato, informar, type ContaDoCliente, type MovDoCliente, type PaginaCliente as Dados } from './links'
+import { abrirPagina, enviarExtrato, informar, textoPeriodo, type ContaDoCliente, type MovDoCliente, type PaginaCliente as Dados } from './links'
 import type { ExtratoLido } from './tipos'
 
 const SUGESTOES = [
@@ -49,7 +49,8 @@ export default function PaginaCliente({ token }: { token: string }) {
           <h1 className="mt-4 text-2xl font-extrabold tracking-tight">Movimentação bancária</h1>
           {dados && (
             <p className="mt-1 text-sm text-white/70">
-              {dados.empresa} · link válido até {new Date(dados.expira_em).toLocaleDateString('pt-BR')}
+              {dados.empresa}
+              {textoPeriodo(dados.ini, dados.fim) && <> · movimentos {textoPeriodo(dados.ini, dados.fim)}</>} · link válido até {new Date(dados.expira_em).toLocaleDateString('pt-BR')}
             </p>
           )}
         </div>
@@ -67,7 +68,7 @@ export default function PaginaCliente({ token }: { token: string }) {
         ) : (
           <>
             {erro && <div className="rounded-xl bg-rose-50 px-4 py-3 text-sm font-medium text-rose-600">{erro}</div>}
-            <EnviarExtrato token={token} contas={dados.contas} onEnviado={carregar} onErro={setErro} />
+            {dados.permite_extrato && <EnviarExtrato token={token} contas={dados.contas} onEnviado={carregar} onErro={setErro} />}
             <Movimentos token={token} dados={dados} onErro={setErro} />
           </>
         )}
@@ -217,7 +218,7 @@ function Movimentos({ token, dados, onErro }: { token: string; dados: Dados; onE
     <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-5">
         <div className="flex-1">
-          <h2 className="text-lg font-bold text-slate-800">2. Conte o que é cada movimento</h2>
+          <h2 className="text-lg font-bold text-slate-800">{dados.permite_extrato ? '2. Conte o que é cada movimento' : 'Conte o que é cada movimento'}</h2>
           <p className="mt-1 text-sm text-slate-500">Escreva com suas palavras (ex.: "venda para Fulano", "aluguel da loja", "empréstimo do Banco X"). Salva sozinho ao sair do campo.</p>
         </div>
         <div className="text-right">
@@ -248,7 +249,7 @@ function Movimentos({ token, dados, onErro }: { token: string; dados: Dados; onE
               <CheckCircle2 className="h-5 w-5" /> Tudo respondido. Obrigado!
             </span>
           ) : (
-            'Nenhum movimento para responder. Envie o extrato acima.'
+            dados.permite_extrato ? 'Nenhum movimento para responder. Envie o extrato acima.' : 'Nenhum movimento pendente. Obrigado!'
           )}
         </div>
       ) : (

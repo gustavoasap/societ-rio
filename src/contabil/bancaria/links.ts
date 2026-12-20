@@ -12,11 +12,25 @@ export interface LinkCliente {
   revogado_em: string | null
   ultimo_acesso: string | null
   acessos: number
+  /** Período mostrado ao cliente (vazio = todos os pendentes). */
+  ini: string | null
+  fim: string | null
+  /** O cliente pode enviar extrato; se não, só responde o que já está na conciliação. */
+  permite_extrato: boolean
   created_at: string
   adm_clientes: { codigo: number; razao_social: string } | null
   /** Movimentos que vieram por este link e quantos já têm resposta do cliente. */
   importados?: number
   respondidos?: number
+}
+
+/** "01/10/2026 a 31/10/2026", "a partir de …", "até …" ou "" (sem período). */
+export function textoPeriodo(ini: string | null, fim: string | null) {
+  const br = (d: string) => d.slice(0, 10).split('-').reverse().join('/')
+  if (ini && fim) return `${br(ini)} a ${br(fim)}`
+  if (ini) return `a partir de ${br(ini)}`
+  if (fim) return `até ${br(fim)}`
+  return ''
 }
 
 export const urlDoLink = (token: string) => `${window.location.origin}/movimentacao/${token}`
@@ -30,7 +44,7 @@ export function situacaoLink(l: Pick<LinkCliente, 'expira_em' | 'revogado_em'>, 
 export async function carregarLinks(): Promise<LinkCliente[]> {
   const { data, error } = await supabase
     .from('cb_links')
-    .select('id, cliente_id, token, descricao, expira_em, revogado_em, ultimo_acesso, acessos, created_at, adm_clientes(codigo, razao_social)')
+    .select('id, cliente_id, token, descricao, expira_em, revogado_em, ultimo_acesso, acessos, ini, fim, permite_extrato, created_at, adm_clientes(codigo, razao_social)')
     .order('created_at', { ascending: false })
     .limit(200)
   if (error) throw new Error(error.message)
@@ -55,12 +69,40 @@ export async function carregarLinks(): Promise<LinkCliente[]> {
   return links.map((l) => ({ ...l, ...(cont.get(l.id) ?? { importados: 0, respondidos: 0 }) }))
 }
 
-export async function criarLink(clienteId: string, dias: number, descricao: string) {
+export async function criarLink(clienteId: string, dias: number, descricao: string, opc: { ini?: string | null; fim?: string | null; permiteExtrato?: boolean } = {}) {
   const expira = new Date(Date.now() + dias * 86_400_000)
   expira.setHours(23, 59, 59, 0)
-  const { data, error } = await supabase.from('cb_links').insert({ cliente_id: clienteId, descricao: descricao.trim(), expira_em: expira.toISOString() }).select('token').single()
+  const { data, error } = await supabase
+    .from('cb_links')
+    .insert({
+      cliente_id: clienteId,
+      descricao: descricao.trim(),
+      expira_em: expira.toISOString(),
+      ini: opc.ini || null,
+      fim: opc.fim || null,
+      permite_extrato: opc.permiteExtrato ?? true,
+    })
+    .select('token')
+    .single()
   if (error) throw new Error(error.message)
   return (data as { token: string }).token
+}
+
+/** Quantos movimentos o cliente veria num link desta empresa/período (mesma regra da função cbl_visivel: sem conta ou na conta de pendência). */
+export async function contarPendentes(clienteId: string, ini: string, fim: string) {
+  const { data: pc } = await supabase.from('cb_plano_contas').select('reduzido').ilike('descricao', 'pend_ncia%')
+  const contasPendencia = ((pc as { reduzido: string }[]) ?? []).map((c) => c.reduzido).filter((r) => /^[\w.-]+$/.test(r))
+  let q = supabase
+    .from('cb_movimentos')
+    .select('id', { count: 'exact', head: true })
+    .eq('cliente_id', clienteId)
+    .eq('desconsiderado', false)
+    .or(`and(contrapartida.eq."",exportado_em.is.null)${contasPendencia.length ? `,contrapartida.in.(${contasPendencia.join(',')})` : ''}`)
+  if (ini) q = q.gte('data', ini)
+  if (fim) q = q.lte('data', fim)
+  const { count, error } = await q
+  if (error) throw new Error(error.message)
+  return count ?? 0
 }
 
 export async function cancelarLink(id: string) {
@@ -99,6 +141,9 @@ export interface MovDoCliente {
 export interface PaginaCliente {
   empresa: string
   expira_em: string
+  ini: string | null
+  fim: string | null
+  permite_extrato: boolean
   contas: ContaDoCliente[]
   movimentos: MovDoCliente[]
 }
@@ -109,7 +154,7 @@ export async function abrirPagina(token: string): Promise<PaginaCliente> {
   const { data, error } = await supabase.rpc('cbl_abrir', { p_token: token })
   if (error) throw new Error(msg(error))
   const r = data as PaginaCliente
-  return { ...r, movimentos: (r.movimentos ?? []).map((m) => ({ ...m, valor: Number(m.valor), obs_cliente: m.obs_cliente ?? '' })), contas: r.contas ?? [] }
+  return { ...r, permite_extrato: r.permite_extrato ?? true, ini: r.ini ?? null, fim: r.fim ?? null, movimentos: (r.movimentos ?? []).map((m) => ({ ...m, valor: Number(m.valor), obs_cliente: m.obs_cliente ?? '' })), contas: r.contas ?? [] }
 }
 
 export async function enviarExtrato(
