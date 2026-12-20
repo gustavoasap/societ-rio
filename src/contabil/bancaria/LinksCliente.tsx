@@ -1,6 +1,6 @@
 // Módulo do Contábil: gera o link de Movimentação Bancária de cada empresa. O cliente abre o link sem entrar no
 // portal, importa o extrato e escreve o que é cada movimento; a resposta aparece na Conciliação Bancária.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Ban, CalendarPlus, Check, Copy, House, Link2, Loader2, LogOut, MessageCircle, Send } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
@@ -33,19 +33,41 @@ function mesAnterior(hoje = new Date()) {
   return { ini: iso(ini), fim: iso(fim) }
 }
 
+const DATA = /^\d{4}-\d{2}-\d{2}$/
+type Aba = 'movs' | 'notas' | 'anexos'
+
+/** Empresa, período, aba e opção de extrato vêm do endereço (F5 volta para a mesma tela). */
+function lerEndereco() {
+  const q = new URLSearchParams(window.location.search)
+  const padrao = mesAnterior()
+  const todos = q.get('periodo') === 'todos'
+  const ini = q.get('ini')
+  const fim = q.get('fim')
+  const aba = q.get('aba') as Aba | null
+  return {
+    empresa: q.get('empresa') ?? '',
+    // sem nada no endereço: mês anterior; com período no endereço, o que estiver lá (um lado pode ficar em aberto)
+    ini: todos ? '' : ini || fim ? (ini && DATA.test(ini) ? ini : '') : padrao.ini,
+    fim: todos ? '' : ini || fim ? (fim && DATA.test(fim) ? fim : '') : padrao.fim,
+    aba: aba && ['movs', 'notas', 'anexos'].includes(aba) ? aba : 'movs',
+    extrato: q.get('extrato') === '1',
+  }
+}
+
 export function LinksCliente({ session }: { session: Session }) {
+  const inicial = useRef(lerEndereco())
   const [empresas, setEmpresas] = useState<ItemBusca[]>([])
-  const [clienteId, setClienteId] = useState('')
+  const [clienteId, setClienteId] = useState(inicial.current.empresa)
   const [dias, setDias] = useState(30)
   const [descricao, setDescricao] = useState('')
-  const [ini, setIni] = useState(() => mesAnterior().ini)
-  const [fim, setFim] = useState(() => mesAnterior().fim)
-  const [permiteExtrato, setPermiteExtrato] = useState(false)
+  const [ini, setIni] = useState(inicial.current.ini)
+  const [fim, setFim] = useState(inicial.current.fim)
+  const [permiteExtrato, setPermiteExtrato] = useState(inicial.current.extrato)
   const [pend, setPend] = useState<{ chave: string; movs: MovPendente[]; contasPendencia: string[] } | null>(null)
   const [carregandoPend, setCarregandoPend] = useState(false)
   const [notas, setNotas] = useState<{ cliente: string; lista: NotaAberta[] } | null>(null)
   const [carregandoNotas, setCarregandoNotas] = useState(false)
-  const [aba, setAba] = useState<'movs' | 'notas' | 'anexos'>('movs')
+  const [aba, setAba] = useState<Aba>(inicial.current.aba)
   const [anexos, setAnexos] = useState<{ cliente: string; lista: AnexoLink[] } | null>(null)
   const [links, setLinks] = useState<LinkCliente[] | null>(null)
   const [gerando, setGerando] = useState(false)
@@ -69,6 +91,21 @@ export function LinksCliente({ session }: { session: Session }) {
     })
     recarregar()
   }, [recarregar])
+
+  // estado da tela no endereço (F5 volta para a mesma empresa, período e aba)
+  useEffect(() => {
+    const q = new URLSearchParams()
+    if (clienteId) q.set('empresa', clienteId)
+    if (!ini && !fim) q.set('periodo', 'todos')
+    else {
+      if (ini) q.set('ini', ini)
+      if (fim) q.set('fim', fim)
+    }
+    if (aba !== 'movs') q.set('aba', aba)
+    if (permiteExtrato) q.set('extrato', '1')
+    const novo = `${window.location.pathname}?${q.toString()}`
+    if (novo !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(window.history.state, '', novo)
+  }, [clienteId, ini, fim, aba, permiteExtrato])
 
   // movimentos que vão para o link (revisão antes de gerar)
   useEffect(() => {
