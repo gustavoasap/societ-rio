@@ -1,6 +1,6 @@
 // Movimentação Bancária pelo cliente: links por empresa (escritório) e chamadas da página pública do cliente.
 import { supabase } from '../../lib/supabase'
-import { normalizarDados, situacoes, SALDO_ANTERIOR, type Dados } from '../fornecedores/conciliacao'
+import { normalizarDados, situacoes, SALDO_ANTERIOR, TIPOS_AJUSTE, type Dados, type SituacaoTitulo } from '../fornecedores/conciliacao'
 
 // ---------- escritório ----------
 
@@ -140,6 +140,26 @@ export async function salvarMovLink(ids: string[], patch: Partial<Pick<MovPenden
 
 // ---------- notas da Conciliação de Fornecedores ----------
 
+/** Baixa já registrada na nota (pagamento vinculado ou ajuste), como o cliente pode ver. Valor com sinal: baixa < 0. */
+export interface ItemBaixa {
+  data: string
+  descricao: string
+  valor: number
+  tipo: 'pagamento' | 'ajuste'
+}
+
+/** Pagamentos e ajustes da nota na Conciliação de Fornecedores, em ordem de data. */
+export function composicaoDaNota(s: Pick<SituacaoTitulo, 'pagamentos' | 't'>): ItemBaixa[] {
+  const pags: ItemBaixa[] = s.pagamentos.map((l) => ({ data: l.data, descricao: l.hist || 'Pagamento', valor: -Math.round(l.d * 100) / 100, tipo: 'pagamento' }))
+  const ajs: ItemBaixa[] = s.t.ajustes.map((a) => ({
+    data: a.data,
+    descricao: [TIPOS_AJUSTE[a.tipo]?.nome ?? 'Ajuste', a.obs].filter(Boolean).join(' – '),
+    valor: Math.round((TIPOS_AJUSTE[a.tipo]?.efeito ?? -1) * a.valor * 100) / 100,
+    tipo: 'ajuste',
+  }))
+  return [...pags, ...ajs].sort((a, b) => a.data.localeCompare(b.data))
+}
+
 /** Nota em aberto (Conciliação de Fornecedores) que pode ir para o cliente, com o que já foi escolhido/respondido. */
 export interface NotaAberta {
   conc_id: string
@@ -157,6 +177,9 @@ export interface NotaAberta {
   pergunta: string
   resposta: string
   resposta_em: string | null
+  /** O cliente vê os pagamentos/ajustes já registrados (nota paga em parte). */
+  mostrar_composicao: boolean
+  composicao: ItemBaixa[]
   /** Já foi paga depois de escolhida (sai do link). */
   quitada?: boolean
 }
@@ -169,6 +192,8 @@ interface LinhaLinkNota {
   pergunta: string
   resposta: string
   resposta_em: string | null
+  mostrar_composicao: boolean
+  composicao: ItemBaixa[]
   conta: string
   fornecedor: string
   nf: string
@@ -184,14 +209,14 @@ interface LinhaLinkNota {
 export async function carregarNotasAbertas(clienteId: string): Promise<NotaAberta[]> {
   const [{ data: regs, error: e1 }, { data: ln, error: e2 }] = await Promise.all([
     supabase.from('conc_fornecedores').select('id, conta, dados').eq('cliente_id', clienteId),
-    supabase.from('cb_link_notas').select('id, conc_id, titulo_id, enviar, pergunta, resposta, resposta_em, conta, fornecedor, nf, data, valor, aberto').eq('cliente_id', clienteId),
+    supabase.from('cb_link_notas').select('id, conc_id, titulo_id, enviar, pergunta, resposta, resposta_em, mostrar_composicao, composicao, conta, fornecedor, nf, data, valor, aberto').eq('cliente_id', clienteId),
   ])
   if (e1) throw new Error(e1.message)
   if (e2) throw new Error(e2.message)
   const salvas = new Map(((ln as LinhaLinkNota[]) ?? []).map((n) => [`${n.conc_id}|${n.titulo_id}`, n]))
   const out: NotaAberta[] = []
   const vistos = new Set<string>()
-  const atualizar: { id: string; aberto: number; valor: number; enviar: boolean }[] = []
+  const atualizar: { id: string; aberto: number; valor: number; enviar: boolean; composicao: ItemBaixa[] }[] = []
   for (const r of (regs as { id: string; conta: string; dados: Partial<Dados> }[]) ?? []) {
     for (const s of situacoes(normalizarDados(r.dados))) {
       if (s.t.id === SALDO_ANTERIOR || !s.existe) continue
@@ -201,8 +226,9 @@ export async function carregarNotasAbertas(clienteId: string): Promise<NotaAbert
       if (!emAberto && !sv) continue
       vistos.add(k)
       const quitada = !emAberto
-      if (sv && (Number(sv.aberto) !== s.aberto || Number(sv.valor) !== s.valor || (quitada && sv.enviar)))
-        atualizar.push({ id: sv.id, aberto: s.aberto, valor: s.valor, enviar: quitada ? false : sv.enviar })
+      const comp = composicaoDaNota(s)
+      if (sv && (Number(sv.aberto) !== s.aberto || Number(sv.valor) !== s.valor || (quitada && sv.enviar) || JSON.stringify(sv.composicao ?? []) !== JSON.stringify(comp)))
+        atualizar.push({ id: sv.id, aberto: s.aberto, valor: s.valor, enviar: quitada ? false : sv.enviar, composicao: comp })
       out.push({
         conc_id: r.id,
         titulo_id: s.t.id,
@@ -218,20 +244,22 @@ export async function carregarNotasAbertas(clienteId: string): Promise<NotaAbert
         pergunta: sv?.pergunta ?? '',
         resposta: sv?.resposta ?? '',
         resposta_em: sv?.resposta_em ?? null,
+        mostrar_composicao: sv?.mostrar_composicao ?? false,
+        composicao: comp,
         quitada,
       })
     }
   }
   // nota escolhida que sumiu da conciliação (razão reimportado/apagado): sai do link
-  for (const [k, sv] of salvas) if (!vistos.has(k) && sv.enviar) atualizar.push({ id: sv.id, aberto: Number(sv.aberto), valor: Number(sv.valor), enviar: false })
-  for (const a of atualizar) await supabase.from('cb_link_notas').update({ aberto: a.aberto, valor: a.valor, enviar: a.enviar, updated_at: new Date().toISOString() }).eq('id', a.id)
+  for (const [k, sv] of salvas) if (!vistos.has(k) && sv.enviar) atualizar.push({ id: sv.id, aberto: Number(sv.aberto), valor: Number(sv.valor), enviar: false, composicao: sv.composicao ?? [] })
+  for (const a of atualizar) await supabase.from('cb_link_notas').update({ aberto: a.aberto, valor: a.valor, enviar: a.enviar, composicao: a.composicao, updated_at: new Date().toISOString() }).eq('id', a.id)
   return out
     .filter((n) => !n.quitada || n.resposta)
     .sort((a, b) => Number(b.enviar) - Number(a.enviar) || (a.data ?? '').localeCompare(b.data ?? '') || a.fornecedor.localeCompare(b.fornecedor))
 }
 
 /** Escolhe (ou tira) notas do link e/ou grava a observação do escritório. Devolve o id de cada nota. */
-export async function salvarNotasLink(clienteId: string, notas: NotaAberta[], patch: { enviar?: boolean; pergunta?: string }) {
+export async function salvarNotasLink(clienteId: string, notas: NotaAberta[], patch: { enviar?: boolean; pergunta?: string; mostrar_composicao?: boolean }) {
   const linhas = notas.map((n) => ({
     cliente_id: clienteId,
     conc_id: n.conc_id,
@@ -244,6 +272,8 @@ export async function salvarNotasLink(clienteId: string, notas: NotaAberta[], pa
     aberto: n.aberto,
     enviar: patch.enviar ?? n.enviar,
     pergunta: (patch.pergunta ?? n.pergunta).slice(0, 1000),
+    mostrar_composicao: patch.mostrar_composicao ?? n.mostrar_composicao,
+    composicao: n.composicao,
     updated_at: new Date().toISOString(),
   }))
   const ids = new Map<string, string>()
@@ -299,6 +329,8 @@ export interface NotaDoCliente {
   aberto: number
   pergunta: string
   resposta: string
+  /** Pagamentos/ajustes já registrados (só quando o escritório escolhe mostrar). */
+  composicao: ItemBaixa[]
 }
 
 export interface AnexoDoCliente {
@@ -329,7 +361,7 @@ export async function abrirPagina(token: string): Promise<PaginaCliente> {
   const { data, error } = await supabase.rpc('cbl_abrir', { p_token: token })
   if (error) throw new Error(msg(error))
   const r = data as PaginaCliente
-  return { ...r, permite_extrato: r.permite_extrato ?? true, ini: r.ini ?? null, fim: r.fim ?? null, movimentos: (r.movimentos ?? []).map((m) => ({ ...m, valor: Number(m.valor), obs_cliente: m.obs_cliente ?? '', pergunta: m.pergunta ?? '' })), contas: r.contas ?? [], anexos: r.anexos ?? [], notas: (r.notas ?? []).map((n) => ({ ...n, valor: Number(n.valor), aberto: Number(n.aberto), pergunta: n.pergunta ?? '', resposta: n.resposta ?? '' })) }
+  return { ...r, permite_extrato: r.permite_extrato ?? true, ini: r.ini ?? null, fim: r.fim ?? null, movimentos: (r.movimentos ?? []).map((m) => ({ ...m, valor: Number(m.valor), obs_cliente: m.obs_cliente ?? '', pergunta: m.pergunta ?? '' })), contas: r.contas ?? [], anexos: r.anexos ?? [], notas: (r.notas ?? []).map((n) => ({ ...n, valor: Number(n.valor), aberto: Number(n.aberto), pergunta: n.pergunta ?? '', resposta: n.resposta ?? '', composicao: (n.composicao ?? []).map((c) => ({ ...c, valor: Number(c.valor) })) })) }
 }
 
 export async function enviarExtrato(
