@@ -518,6 +518,8 @@ export interface ResultadoImportacao {
   titulosNovos: number
   /** Lançamentos já salvos, no período do arquivo, que não estão mais no razão (o usuário decide se exclui). */
   ausentes: string[]
+  /** Datas que o arquivo cobre (período do cabeçalho ou meses inteiros dos lançamentos). */
+  faixa: { ini: string; fim: string } | null
   avisos: string[]
 }
 
@@ -527,7 +529,7 @@ const chaveLanc = (l: Pick<Lanc, 'data' | 'd' | 'c' | 'hist'>) => `${l.data}|${r
 export function importar(
   dados: Dados,
   lidos: Omit<Lanc, 'id' | 'tit'>[],
-  arquivo: { nome: string; saldoAnterior: number | null },
+  arquivo: { nome: string; saldoAnterior: number | null; periodo?: { ini: string; fim: string } | null },
   hoje = new Date().toISOString(),
 ): ResultadoImportacao {
   const avisos: string[] = []
@@ -551,11 +553,14 @@ export function importar(
   const datas = lidos.map((l) => l.data).sort()
   const inicio = datas[0] ?? ''
   const fim = datas[datas.length - 1] ?? ''
+  // período que o arquivo cobre: o do cabeçalho do razão ou, sem ele, os meses inteiros dos lançamentos
+  // (o 1º lançamento pode ser do dia 3, mas o razão é do mês todo)
+  const faixa = arquivo.periodo ?? (inicio ? { ini: `${inicio.slice(0, 7)}-01`, fim: periodo('mes', Number(fim.slice(0, 4)), Number(fim.slice(5, 7))).fim } : null)
   // já salvos no período do arquivo que o arquivo não tem mais (excluídos/alterados na contabilidade)
   const noArquivo = new Map(vistos)
   const ausentes: string[] = []
   for (const l of importados) {
-    if (!inicio || l.data < inicio || l.data > fim) continue
+    if (!faixa || l.data < faixa.ini || l.data > faixa.fim) continue
     const k = chaveLanc(l)
     const n = noArquivo.get(k) ?? 0
     if (n > 0) noArquivo.set(k, n - 1)
@@ -606,6 +611,7 @@ export function importar(
     repetidos,
     titulosNovos,
     ausentes,
+    faixa,
     avisos,
   }
 }

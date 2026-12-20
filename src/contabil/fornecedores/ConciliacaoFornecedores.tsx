@@ -224,9 +224,8 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
       try {
         const lido = lerRazao(await lerArquivoRazao(f))
         if (!lido.lancs.length) throw new Error('nenhum lançamento encontrado.')
-        const res = importar(d, lido.lancs, { nome: f.name, saldoAnterior: lido.saldoAnterior })
-        const datas = lido.lancs.map((l) => l.data).sort()
-        marcados.push({ ids: new Set(res.ausentes), inicio: datas[0], fim: datas[datas.length - 1] })
+        const res = importar(d, lido.lancs, { nome: f.name, saldoAnterior: lido.saldoAnterior, periodo: lido.periodo })
+        if (res.faixa) marcados.push({ ids: new Set(res.ausentes), inicio: res.faixa.ini, fim: res.faixa.fim })
         d = res.dados
         msgs.push(
           `${f.name}: ${res.novos} lançamento(s) novo(s)${res.repetidos ? `, ${res.repetidos} já existente(s) ignorado(s)` : ''}, ${res.titulosNovos} nota(s) nova(s)` +
