@@ -28,7 +28,7 @@ import {
 import { supabase } from '../../lib/supabase'
 import { Link } from '../../lib/rotas'
 import { comRetentativa } from '../../lib/retentar'
-import { baixarArquivo, TIPO_XLSX } from '../../lib/planilha'
+import { baixarArquivo, gerarXlsx, TIPO_XLSX } from '../../lib/planilha'
 import { BuscaCliente } from '../../components/BuscaCliente'
 import { Modal } from '../../components/ui'
 import { fmtCnpj, fmtMoeda } from '../cmv/util'
@@ -51,6 +51,7 @@ import {
   carregarVinculados,
   classificarLote,
   excluirMovimentos,
+  faixaDeDatas,
   fecharSaldo,
   incluirExcecao,
   movimentosPendentes,
@@ -81,6 +82,7 @@ import {
   sugerirTextoRegra,
   type Periodo,
   type TipoPeriodo,
+  combinaBusca,
 } from './lancamentos'
 import type { ContaBancaria, ContaNota, ContaPlano, Excecao, Historico, Movimento, Nota, Regra, TipoNota } from './tipos'
 
@@ -121,6 +123,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
   const [filtroStatus, setFiltroStatus] = useState<FiltroStatus>('todos')
   const [filtroNat, setFiltroNat] = useState<'' | 'C' | 'D'>('')
   const [busca, setBusca] = useState('')
+  const [filtroCp, setFiltroCp] = useState('')
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [carregando, setCarregando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
@@ -254,7 +257,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
   // volta para a 1ª página quando os filtros mudam
   useEffect(() => {
     setPagina(0)
-  }, [filtroConta, filtroNat, filtroStatus, busca, per.ini, per.fim, clienteId])
+  }, [filtroConta, filtroNat, filtroStatus, busca, filtroCp, per.ini, per.fim, clienteId])
 
   // gravação das edições (agrupadas)
   const gravar = useCallback(async () => {
@@ -317,9 +320,9 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
   const empresa = empresas.find((e) => e.id === clienteId) ?? null
 
   const visiveis = useMemo(() => {
-    const t = busca.trim().toLowerCase()
     return movs.filter((m) => {
       if (filtroConta && m.conta_bancaria_id !== filtroConta) return false
+      if (filtroCp && m.contrapartida !== filtroCp) return false
       if (filtroNat && m.natureza !== filtroNat) return false
       const pend = pendencias(m, contasMap.get(m.conta_bancaria_id))
       if (filtroStatus === 'pendentes' && (m.contrapartida || m.desconsiderado)) return false
@@ -327,10 +330,10 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
       if (filtroStatus === 'exportar' && (pend.length || m.exportado_em || m.desconsiderado)) return false
       if (filtroStatus === 'desconsiderados' && !m.desconsiderado) return false
       if (filtroStatus === 'exportados' && !m.exportado_em) return false
-      if (t && !`${m.descricao} ${m.documento} ${m.complemento} ${m.nf_numero} ${m.contrapartida} ${m.valor.toFixed(2).replace('.', ',')}`.toLowerCase().includes(t)) return false
+      if (busca.trim() && !combinaBusca(m, busca, catalogo)) return false
       return true
     })
-  }, [movs, filtroConta, filtroNat, filtroStatus, busca, contasMap])
+  }, [movs, filtroConta, filtroNat, filtroStatus, busca, filtroCp, contasMap, catalogo])
 
   const resumo = useMemo(() => {
     const base = movs.filter((m) => !filtroConta || m.conta_bancaria_id === filtroConta)
@@ -496,12 +499,65 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     [contaDoTipoCb, aplicarBaixas],
   )
 
-  const filtrosAtivos = filtroStatus !== 'todos' || filtroNat !== '' || busca.trim() !== '' || filtroConta !== ''
+  const filtrosAtivos = filtroStatus !== 'todos' || filtroNat !== '' || busca.trim() !== '' || filtroConta !== '' || filtroCp !== ''
   function limparFiltros() {
     setFiltroStatus('todos')
     setFiltroNat('')
     setBusca('')
+    setFiltroCp('')
     setFiltroConta('')
+  }
+
+  /** Abre o período inteiro da empresa (do 1º ao último movimento), mantendo a busca. */
+  async function buscarTodosPeriodos() {
+    if (!clienteId) return
+    try {
+      const f = await faixaDeDatas(clienteId)
+      if (f) setPer({ tipo: 'livre', ini: f.ini, fim: f.fim })
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  /** Planilha com os movimentos filtrados (ex.: pendências para perguntar ao cliente). */
+  function baixarLista() {
+    const arq = gerarXlsx({
+      aba: 'Movimentos',
+      colunas: [
+        { titulo: 'Data', tipo: 'data' },
+        { titulo: 'Descrição no extrato', largura: 60 },
+        { titulo: 'Entrada', tipo: 'moeda' },
+        { titulo: 'Saída', tipo: 'moeda' },
+        { titulo: 'Conta bancária', largura: 28 },
+        { titulo: 'Conta', largura: 10 },
+        { titulo: 'Nome da conta', largura: 36 },
+        { titulo: 'Histórico', largura: 10 },
+        { titulo: 'Texto do histórico', largura: 36 },
+        { titulo: 'Complemento', largura: 50 },
+        { titulo: 'NF', largura: 12 },
+        { titulo: 'Observação do cliente', largura: 40 },
+      ],
+      linhas: visiveis.map((m) => {
+        const cb = contasMap.get(m.conta_bancaria_id)
+        return [
+          m.data,
+          m.descricao,
+          m.natureza === 'C' ? m.valor : null,
+          m.natureza === 'D' ? m.valor : null,
+          cb ? nomeContaBancaria(cb) : '',
+          m.contrapartida,
+          catalogo.conta(m.contrapartida)?.descricao ?? '',
+          m.historico,
+          catalogo.historico(m.historico)?.descricao ?? '',
+          m.complemento,
+          m.tem_nf ? m.nf_numero : '',
+          '',
+        ]
+      }),
+      total: ['', `${visiveis.length} movimento(s)`, visiveis.reduce((t, m) => t + (m.natureza === 'C' ? m.valor : 0), 0), visiveis.reduce((t, m) => t + (m.natureza === 'D' ? m.valor : 0), 0)],
+    })
+    const nomeEmp = (empresa?.razao_social ?? 'empresa').replace(/[\\/:*?"<>|]/g, ' ').trim()
+    baixarArquivo(`Movimentos - ${nomeEmp} - ${per.ini} a ${per.fim}${busca.trim() ? ` - ${busca.trim()}` : ''}.xlsx`, arq, TIPO_XLSX)
   }
   function verTodosSemConta() {
     if (!semConta?.ini || !semConta.fim) return
@@ -722,8 +778,27 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
                   <option value="C">Só entradas</option>
                   <option value="D">Só saídas</option>
                 </select>
-                <input className="input w-64 py-1.5 text-sm" placeholder="Buscar descrição, valor, NF..." value={busca} onChange={(e) => setBusca(e.target.value)} />
+                <input
+                  className="input w-64 py-1.5 text-sm"
+                  placeholder="Buscar descrição, histórico, conta, valor, NF..."
+                  title="Procura também no nome da conta e no texto do histórico padrão (ex.: pendência). Sem diferença de acento e maiúsculas."
+                  value={busca}
+                  onChange={(e) => setBusca(e.target.value)}
+                />
+                <div className="w-44" title="Só os movimentos lançados nesta conta contábil">
+                  <CampoCodigo valor={filtroCp} onChange={setFiltroCp} buscar={catalogo.buscarConta} resolver={catalogo.resolverConta} placeholder="Conta contábil" className="input py-1.5 text-sm" />
+                </div>
+                {(busca.trim() || filtroCp) && (
+                  <button className="btn-ghost btn-sm text-brand-700" onClick={buscarTodosPeriodos} title="Procura em todos os extratos importados da empresa, do primeiro ao último movimento">
+                    Todos os períodos
+                  </button>
+                )}
                 <span className="text-xs text-slate-400">{visiveis.length} movimento(s)</span>
+                {filtrosAtivos && visiveis.length > 0 && (
+                  <button className="btn-ghost btn-sm" onClick={baixarLista} title="Baixa em Excel a lista filtrada (com coluna para a resposta do cliente)">
+                    <Download className="h-4 w-4" /> Baixar lista
+                  </button>
+                )}
                 {filtrosAtivos && (
                   <button className="btn-ghost btn-sm text-rose-600" onClick={limparFiltros} title="Volta a mostrar todos os lançamentos, entradas e saídas">
                     <X className="h-4 w-4" /> Limpar filtros

@@ -349,3 +349,13 @@ export function fecharSaldo(s: SaldoConta | undefined, movs: Pick<Movimento, 'da
   const diferenca = calcExt !== null && s?.ext_saldo !== null && s?.ext_saldo !== undefined ? r2(s.ext_saldo - calcExt) : null
   return { inicial, ent: r2(ent), sai: r2(sai), final, calcExt, diferenca }
 }
+
+/** Primeiro e último dia com movimento da empresa (para buscar em todos os períodos). */
+export async function faixaDeDatas(clienteId: string) {
+  const base = () => supabase.from('cb_movimentos').select('data').eq('cliente_id', clienteId)
+  const [a, b] = await Promise.all([base().order('data').limit(1), base().order('data', { ascending: false }).limit(1)])
+  if (a.error) throw new Error(a.error.message)
+  const ini = (a.data as { data: string }[] | null)?.[0]?.data ?? null
+  const fim = (b.data as { data: string }[] | null)?.[0]?.data ?? null
+  return ini && fim ? { ini, fim } : null
+}
