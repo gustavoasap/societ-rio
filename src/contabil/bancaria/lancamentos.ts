@@ -287,3 +287,32 @@ export function linhasExportacao(movs: Movimento[], contas: Map<string, ContaBan
       }
     })
 }
+
+// ---------- busca na tabela ----------
+
+/** Minúsculas e sem acento, para "pendência" achar "PENDENCIA". */
+export const normalizarBusca = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+
+/**
+ * O movimento combina com a busca? Procura na descrição do extrato, complemento, NF, documento, valor e
+ * também na conta (código, classificação e nome) e no histórico padrão (código e texto). Várias palavras:
+ * todas precisam aparecer (em qualquer campo).
+ */
+export function combinaBusca(
+  m: Pick<Movimento, 'descricao' | 'documento' | 'complemento' | 'nf_numero' | 'contrapartida' | 'historico' | 'valor'>,
+  termo: string,
+  cat: { conta: (r: string) => { classificacao: string; descricao: string } | undefined; historico: (c: string) => { descricao: string } | undefined },
+) {
+  const palavras = normalizarBusca(termo).split(/\s+/).filter(Boolean)
+  if (!palavras.length) return true
+  const c = m.contrapartida ? cat.conta(m.contrapartida) : undefined
+  const h = m.historico ? cat.historico(m.historico) : undefined
+  const texto = normalizarBusca(
+    [m.descricao, m.documento, m.complemento, m.nf_numero, m.contrapartida, c?.classificacao, c?.descricao, m.historico, h?.descricao, m.valor.toFixed(2).replace('.', ',')].join(' | '),
+  )
+  return palavras.every((p) => texto.includes(p))
+}
