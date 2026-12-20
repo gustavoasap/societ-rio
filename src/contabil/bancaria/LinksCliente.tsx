@@ -7,7 +7,10 @@ import { supabase } from '../../lib/supabase'
 import { Link } from '../../lib/rotas'
 import { comRetentativa } from '../../lib/retentar'
 import { BuscaCliente, type ItemBusca } from '../../components/BuscaCliente'
-import { cancelarLink, carregarLinks, contarPendentes, criarLink, prorrogarLink, situacaoLink, textoPeriodo, urlDoLink, type LinkCliente } from './links'
+import { cancelarLink, carregarLinks, carregarAnexos, carregarNotasAbertas, carregarPendentes, criarLink, prorrogarLink, situacaoLink, textoPeriodo, urlDoLink, type LinkCliente, type AnexoLink, type MovPendente, type NotaAberta } from './links'
+import { RevisaoLink } from './RevisaoLink'
+import { RevisaoNotas } from './RevisaoNotas'
+import { AnexosEmpresa } from './AnexosEscritorio'
 
 const PRAZOS = [7, 15, 30, 60, 90]
 const dataHora = (s: string | null) => (s ? new Date(s).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—')
@@ -38,7 +41,12 @@ export function LinksCliente({ session }: { session: Session }) {
   const [ini, setIni] = useState(() => mesAnterior().ini)
   const [fim, setFim] = useState(() => mesAnterior().fim)
   const [permiteExtrato, setPermiteExtrato] = useState(false)
-  const [pendentes, setPendentes] = useState<number | null>(null)
+  const [pend, setPend] = useState<{ chave: string; movs: MovPendente[]; contasPendencia: string[] } | null>(null)
+  const [carregandoPend, setCarregandoPend] = useState(false)
+  const [notas, setNotas] = useState<{ cliente: string; lista: NotaAberta[] } | null>(null)
+  const [carregandoNotas, setCarregandoNotas] = useState(false)
+  const [aba, setAba] = useState<'movs' | 'notas' | 'anexos'>('movs')
+  const [anexos, setAnexos] = useState<{ cliente: string; lista: AnexoLink[] } | null>(null)
   const [links, setLinks] = useState<LinkCliente[] | null>(null)
   const [gerando, setGerando] = useState(false)
   const [erro, setErro] = useState('')
@@ -62,20 +70,66 @@ export function LinksCliente({ session }: { session: Session }) {
     recarregar()
   }, [recarregar])
 
+  // movimentos que vão para o link (revisão antes de gerar)
   useEffect(() => {
-    setPendentes(null)
     if (!clienteId) return
     let vivo = true
+    const chave = `${clienteId}|${ini}|${fim}`
     const t = setTimeout(() => {
-      contarPendentes(clienteId, ini, fim)
-        .then((n) => vivo && setPendentes(n))
-        .catch(() => vivo && setPendentes(null))
+      setCarregandoPend(true)
+      carregarPendentes(clienteId, ini, fim)
+        .then((r) => vivo && setPend({ chave, ...r }))
+        .catch((e) => vivo && setErro(e instanceof Error ? e.message : String(e)))
+        .finally(() => vivo && setCarregandoPend(false))
     }, 250)
     return () => {
       vivo = false
       clearTimeout(t)
     }
   }, [clienteId, ini, fim])
+
+  // notas em aberto da Conciliação de Fornecedores (não dependem do período)
+  useEffect(() => {
+    if (!clienteId) return
+    let vivo = true
+    setCarregandoNotas(true)
+    carregarAnexos(clienteId)
+      .then((lista) => vivo && setAnexos({ cliente: clienteId, lista }))
+      .catch((e) => vivo && setErro(e instanceof Error ? e.message : String(e)))
+    carregarNotasAbertas(clienteId)
+      .then((lista) => vivo && setNotas({ cliente: clienteId, lista }))
+      .catch((e) => vivo && setErro(e instanceof Error ? e.message : String(e)))
+      .finally(() => vivo && setCarregandoNotas(false))
+    return () => {
+      vivo = false
+    }
+  }, [clienteId])
+
+  const notasCli = notas && notas.cliente === clienteId ? notas.lista : null
+  const anexosCli = anexos && anexos.cliente === clienteId ? anexos.lista : []
+  const descricaoAnexo = (a: AnexoLink) => {
+    if (a.movimento_id) {
+      const m = pend?.movs.find((x) => x.id === a.movimento_id)
+      return m ? `Movimento ${m.data.split('-').reverse().join('/')} · ${m.descricao}` : 'Movimento bancário'
+    }
+    if (a.nota_id) {
+      const n = notasCli?.find((x) => x.id === a.nota_id)
+      return n ? `Nota ${n.nf || '—'} · ${n.fornecedor}` : 'Nota de fornecedor'
+    }
+    return 'Geral'
+  }
+  const notasVao = notasCli ? notasCli.filter((n) => n.enviar).length : 0
+  const mudarNotas = useCallback((chaves: string[], patch: Partial<NotaAberta>) => {
+    const alvo = new Set(chaves)
+    setNotas((p) => (p ? { ...p, lista: p.lista.map((n) => (alvo.has(`${n.conc_id}|${n.titulo_id}`) ? { ...n, ...patch } : n)) } : p))
+  }, [])
+
+  const movsPend = pend && pend.chave === `${clienteId}|${ini}|${fim}` ? pend.movs : null
+  const vaoCliente = movsPend ? movsPend.filter((m) => !m.ocultar_cliente).length : null
+  const mudarMovs = useCallback((ids: string[], patch: Partial<Pick<MovPendente, 'pergunta' | 'ocultar_cliente'>>) => {
+    const alvo = new Set(ids)
+    setPend((p) => (p ? { ...p, movs: p.movs.map((m) => (alvo.has(m.id) ? { ...m, ...patch } : m)) } : p))
+  }, [])
 
   async function gerar() {
     if (!clienteId) return setErro('Escolha a empresa.')
@@ -149,7 +203,7 @@ export function LinksCliente({ session }: { session: Session }) {
           </p>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Movimentação Bancária (cliente)</h1>
           <p className="mt-1 max-w-4xl text-sm text-white/60">
-            Gere um link exclusivo da empresa e envie ao cliente. Sem entrar no portal, ele vê só o que está pendente na sua conciliação (sem conta, ou lançado na conta Pendências a Regularizar) e
+            Gere um link exclusivo da empresa e envie ao cliente. Sem entrar no portal, ele vê só o que está pendente na sua conciliação (sem conta, ou lançado na conta Pendências a Regularizar), lê as suas perguntas e
             escreve o que é cada movimento; se você permitir, também envia o extrato. Ele só vê a própria empresa. As respostas aparecem na Conciliação Bancária (filtro "Resposta do cliente").
           </p>
         </div>
@@ -211,14 +265,15 @@ export function LinksCliente({ session }: { session: Session }) {
               Cliente também pode enviar extrato
             </label>
             {clienteId && (
-              <span className={`mb-2 text-sm ${pendentes === 0 && !permiteExtrato ? 'font-semibold text-amber-700' : 'text-slate-500'}`}>
-                {pendentes === null
-                  ? 'Contando pendentes…'
-                  : pendentes === 0
+              <span className={`mb-2 text-sm ${vaoCliente === 0 && !notasVao && !permiteExtrato ? 'font-semibold text-amber-700' : 'text-slate-500'}`}>
+                {vaoCliente === null
+                  ? 'Buscando pendentes…'
+                  : vaoCliente === 0
                     ? permiteExtrato
-                      ? 'Nada pendente nesse período: o cliente verá só o que enviar.'
-                      : 'Nada pendente nesse período: o cliente não terá o que responder.'
-                    : `O cliente verá ${pendentes} movimento(s) pendente(s).`}
+                      ? 'Nada pendente para o cliente nesse período: ele verá só o que enviar.'
+                      : 'Nada pendente para o cliente nesse período: ele não terá o que responder.'
+                    : `${vaoCliente} movimento(s) vão para o cliente (revise abaixo).`}
+                {notasVao > 0 && ` + ${notasVao} nota(s) de fornecedor.`}
               </span>
             )}
           </div>
@@ -250,6 +305,64 @@ export function LinksCliente({ session }: { session: Session }) {
             </div>
           )}
         </section>
+
+        {clienteId && (
+          <section className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(16,24,40,0.05)]">
+            <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-5 py-3">
+              <div className="flex-1">
+                <h2 className="text-base font-bold text-slate-800">Revise antes de enviar</h2>
+                <p className="text-xs text-slate-500">
+                  {aba === 'movs'
+                    ? `Movimentos pendentes ${textoPeriodo(ini || null, fim || null) || 'de todos os períodos'} (sem conta, ou na conta de pendência): todos vão para o cliente; escreva uma pergunta onde quiser. "Desconsiderar" tira do link, mas o movimento continua pendente na sua conciliação.`
+                    : aba === 'notas'
+                      ? 'Notas em aberto da Conciliação de Fornecedores (todas as contas): escolha as que vão para o cliente e escreva sua observação; ele responde. Nota quitada sai do link sozinha.'
+                      : 'Planilhas, PDFs, fotos e comprovantes que o cliente enviou pelo link (em um movimento, numa nota ou gerais).'}{' '}
+                  Fica salvo na hora e vale também para links já enviados.
+                </p>
+              </div>
+              <button className="btn-primary btn-sm" onClick={gerar} disabled={gerando || !clienteId}>
+                {gerando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Gerar link
+              </button>
+            </div>
+            <div className="flex gap-1 border-b border-slate-100 px-5 pt-2">
+              {(
+                [
+                  ['movs', 'Movimentos bancários', vaoCliente ?? 0],
+                  ['notas', 'Notas de fornecedores (sem pagamento)', notasVao],
+                  ['anexos', 'Anexos do cliente', anexosCli.length],
+                ] as ['movs' | 'notas' | 'anexos', string, number][]
+              ).map(([a, nome, n]) => (
+                <button
+                  key={a}
+                  className={`-mb-px cursor-pointer border-b-2 px-3 py-2 text-sm font-semibold ${aba === a ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+                  onClick={() => setAba(a)}
+                >
+                  {nome} <span className="ml-1 rounded-full bg-slate-100 px-1.5 text-xs text-slate-600">{n}</span>
+                </button>
+              ))}
+            </div>
+            {aba === 'anexos' ? (
+              <AnexosEmpresa
+                anexos={anexosCli}
+                descricaoDe={descricaoAnexo}
+                onExcluido={(id) => setAnexos((p) => (p ? { ...p, lista: p.lista.filter((a) => a.id !== id) } : p))}
+                onErro={setErro}
+              />
+            ) : aba === 'movs' ? (
+              <RevisaoLink
+                anexos={anexosCli}
+                key={`${clienteId}|${ini}|${fim}`}
+                movs={movsPend ?? []}
+                contasPendencia={pend?.contasPendencia ?? []}
+                carregando={carregandoPend || !movsPend}
+                onMudar={mudarMovs}
+                onErro={setErro}
+              />
+            ) : (
+              <RevisaoNotas key={clienteId} anexos={anexosCli} clienteId={clienteId} notas={notasCli ?? []} carregando={carregandoNotas || !notasCli} onMudar={mudarNotas} onErro={setErro} />
+            )}
+          </section>
+        )}
 
         <section className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(16,24,40,0.05)]">
           <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-5 py-3">
