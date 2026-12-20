@@ -1,6 +1,8 @@
 // Movimentação Bancária pelo cliente: links por empresa (escritório) e chamadas da página pública do cliente.
 import { supabase } from '../../lib/supabase'
-import { normalizarDados, situacoes, SALDO_ANTERIOR, TIPOS_AJUSTE, type Dados, type SituacaoTitulo } from '../fornecedores/conciliacao'
+import { baixasDoBanco, baixasPendentes, type BaixaDoBanco } from './documentos'
+import { carregarVinculados } from './dados'
+import { nfNum, normalizarDados, situacoes, SALDO_ANTERIOR, tokensForn, TIPOS_AJUSTE, type Dados, type SituacaoTitulo } from '../fornecedores/conciliacao'
 
 // ---------- escritório ----------
 
@@ -149,8 +151,12 @@ export interface ItemBaixa {
 }
 
 /** Pagamentos e ajustes da nota na Conciliação de Fornecedores, em ordem de data. */
-export function composicaoDaNota(s: Pick<SituacaoTitulo, 'pagamentos' | 't'>): ItemBaixa[] {
-  const pags: ItemBaixa[] = s.pagamentos.map((l) => ({ data: l.data, descricao: l.hist || 'Pagamento', valor: -Math.round(l.d * 100) / 100, tipo: 'pagamento' }))
+export function composicaoDaNota(s: Pick<SituacaoTitulo, 'pagamentos' | 't'>, doBanco: BaixaDoBanco[] = []): ItemBaixa[] {
+  const pags: ItemBaixa[] = [
+    ...s.pagamentos.map((l) => ({ data: l.data, descricao: l.hist || 'Pagamento', valor: -Math.round(l.d * 100) / 100, tipo: 'pagamento' as const })),
+    // baixada na Conciliação Bancária e ainda não no razão
+    ...doBanco.map((b) => ({ data: b.data, descricao: b.descricao || 'Pagamento (extrato bancário)', valor: -Math.round(b.valor * 100) / 100, tipo: 'pagamento' as const })),
+  ]
   const ajs: ItemBaixa[] = s.t.ajustes.map((a) => ({
     data: a.data,
     descricao: [TIPOS_AJUSTE[a.tipo]?.nome ?? 'Ajuste', a.obs].filter(Boolean).join(' – '),
@@ -207,26 +213,48 @@ interface LinhaLinkNota {
  * já escolhidas para o link. Atualiza a cópia das escolhidas (valor/aberto) e tira do link as que foram quitadas.
  */
 export async function carregarNotasAbertas(clienteId: string): Promise<NotaAberta[]> {
-  const [{ data: regs, error: e1 }, { data: ln, error: e2 }] = await Promise.all([
+  const [{ data: regs, error: e1 }, { data: ln, error: e2 }, vinculados] = await Promise.all([
     supabase.from('conc_fornecedores').select('id, conta, dados').eq('cliente_id', clienteId),
     supabase.from('cb_link_notas').select('id, conc_id, titulo_id, enviar, pergunta, resposta, resposta_em, mostrar_composicao, composicao, conta, fornecedor, nf, data, valor, aberto').eq('cliente_id', clienteId),
+    // pagamentos do extrato que baixaram notas da Conciliação de Fornecedores (mesma regra da Conciliação Bancária)
+    carregarVinculados(clienteId),
   ])
+  const comNf = await movimentosComNf(clienteId)
   if (e1) throw new Error(e1.message)
   if (e2) throw new Error(e2.message)
   const salvas = new Map(((ln as LinhaLinkNota[]) ?? []).map((n) => [`${n.conc_id}|${n.titulo_id}`, n]))
   const out: NotaAberta[] = []
   const vistos = new Set<string>()
   const atualizar: { id: string; aberto: number; valor: number; enviar: boolean; composicao: ItemBaixa[] }[] = []
-  for (const r of (regs as { id: string; conta: string; dados: Partial<Dados> }[]) ?? []) {
-    for (const s of situacoes(normalizarDados(r.dados))) {
-      if (s.t.id === SALDO_ANTERIOR || !s.existe) continue
+  const registros = ((regs as { id: string; conta: string; dados: Partial<Dados> }[]) ?? []).map((r) => ({ ...r, sits: situacoes(normalizarDados(r.dados)) }))
+  // quantas notas da empresa têm cada número (número repetido exige o nome do fornecedor no histórico)
+  const porNumero = new Map<string, number>()
+  for (const r of registros) for (const st of r.sits) if (st.existe && st.t.id !== SALDO_ANTERIOR && nfNum(st.t.nf)) porNumero.set(nfNum(st.t.nf), (porNumero.get(nfNum(st.t.nf)) ?? 0) + 1)
+  const movUsados = new Set<string>()
+  for (const r of registros) {
+    const doBanco = baixasDoBanco(r.id, vinculados)
+    for (const st of r.sits) {
+      if (st.t.id === SALDO_ANTERIOR || !st.existe) continue
+      // movimento do extrato com "Tem NF" e o número desta nota (sem a baixa de notas)
+      const num = nfNum(st.t.nf)
+      const tok = tokensForn(st.t.forn)
+      const porNf: BaixaDoBanco[] = []
+      for (const m of num ? (comNf.get(num) ?? []) : []) {
+        if (movUsados.has(m.id) || m.valor > st.valor + 0.01) continue
+        if ((porNumero.get(num) ?? 0) > 1 && !tok.some((t) => tokensForn(m.descricao).includes(t))) continue
+        movUsados.add(m.id)
+        porNf.push({ data: m.data, valor: m.valor, descricao: m.descricao })
+      }
+      const pend = baixasPendentes(st.pagamentos, [...(doBanco.get(st.t.id) ?? []), ...porNf])
+      const pagoBanco = pend.reduce((t, b) => t + b.valor, 0)
+      const s = { ...st, aberto: Math.round((st.aberto - pagoBanco) * 100) / 100, pago: Math.round((st.pago + pagoBanco) * 100) / 100 }
       const k = `${r.id}|${s.t.id}`
       const sv = salvas.get(k)
       const emAberto = s.aberto > 0.005
       if (!emAberto && !sv) continue
       vistos.add(k)
       const quitada = !emAberto
-      const comp = composicaoDaNota(s)
+      const comp = composicaoDaNota(s, pend)
       if (sv && (Number(sv.aberto) !== s.aberto || Number(sv.valor) !== s.valor || (quitada && sv.enviar) || JSON.stringify(sv.composicao ?? []) !== JSON.stringify(comp)))
         atualizar.push({ id: sv.id, aberto: s.aberto, valor: s.valor, enviar: quitada ? false : sv.enviar, composicao: comp })
       out.push({
@@ -256,6 +284,35 @@ export async function carregarNotasAbertas(clienteId: string): Promise<NotaAbert
   return out
     .filter((n) => !n.quitada || n.resposta)
     .sort((a, b) => Number(b.enviar) - Number(a.enviar) || (a.data ?? '').localeCompare(b.data ?? '') || a.fornecedor.localeCompare(b.fornecedor))
+}
+
+/**
+ * Saídas do extrato com "Tem NF" e número informado, sem baixa de notas (vinculos vazio), por número da NF. Contam como
+ * pagamento da nota da Conciliação de Fornecedores de mesmo número.
+ */
+async function movimentosComNf(clienteId: string) {
+  const r = new Map<string, { id: string; data: string; descricao: string; valor: number }[]>()
+  for (let de = 0; de < 20000; de += 1000) {
+    const { data, error } = await supabase
+      .from('cb_movimentos')
+      .select('id, data, descricao, valor, nf_numero')
+      .eq('cliente_id', clienteId)
+      .eq('natureza', 'D')
+      .eq('tem_nf', true)
+      .eq('desconsiderado', false)
+      .eq('vinculos', '[]')
+      .neq('nf_numero', '')
+      .order('id')
+      .range(de, de + 999)
+    if (error) throw new Error(error.message)
+    const lote = (data as { id: string; data: string; descricao: string; valor: number; nf_numero: string }[]) ?? []
+    for (const m of lote) {
+      const n = nfNum(m.nf_numero)
+      if (n) r.set(n, [...(r.get(n) ?? []), { id: m.id, data: m.data, descricao: m.descricao, valor: Number(m.valor) }])
+    }
+    if (lote.length < 1000) break
+  }
+  return r
 }
 
 /** Escolhe (ou tira) notas do link e/ou grava a observação do escritório. Devolve o id de cada nota. */
