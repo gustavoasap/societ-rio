@@ -748,24 +748,56 @@ function Classificacao({
 }
 
 function Arquivos({ bases, mudar }: { bases: Base[]; mudar: (fn: (d: DadosGer) => DadosGer) => void }) {
+  const [marcados, setMarcados] = useState<string[]>([])
   const alterar = (id: string, p: Partial<Base>) => mudar((d) => ({ ...d, bases: d.bases.map((b) => (b.id === id ? { ...b, ...p } : b)) }))
+  const nomeTipo = (b: Base) => `${NOME_BASE[b.tipo]}${b.ini ? ` ${br(b.ini)} a ${br(b.fim)}` : ''}`
+  function excluir(ids: string[]) {
+    const alvo = bases.filter((b) => ids.includes(b.id))
+    if (!alvo.length) return
+    const lista = alvo.map((b) => `• ${nomeTipo(b)} — ${b.nome}`).join('\n')
+    if (!confirm(`Excluir ${alvo.length === 1 ? 'este arquivo' : `estes ${alvo.length} arquivos`}?\n\n${lista}\n\nO relatório deixa de usar ${alvo.length === 1 ? 'os dados dele' : 'os dados deles'}. A classificação das contas continua salva.`)) return
+    mudar((d) => ({ ...d, bases: d.bases.filter((x) => !ids.includes(x.id)) }))
+    setMarcados((m) => m.filter((x) => !ids.includes(x)))
+  }
+  const todos = bases.length > 0 && marcados.length === bases.length
   return (
     <div>
-      <p className="mb-3 text-sm text-slate-600">Confira o tipo e o período de cada arquivo. O relatório usa o balancete que coincide com o período escolhido (ou a soma dos balancetes/razões mensais).</p>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <p className="flex-1 text-sm text-slate-600">
+          Confira o tipo e o período de cada arquivo. O relatório usa o balancete que coincide com o período escolhido (ou a soma dos balancetes/razões mensais). Para trocar um arquivo, exclua o antigo
+          e envie o novo — um arquivo do mesmo tipo e período substitui o anterior automaticamente.
+        </p>
+        {marcados.length > 0 && (
+          <button className="btn-danger btn-sm" onClick={() => excluir(marcados)}>
+            <Trash2 className="h-4 w-4" /> Excluir {marcados.length} selecionado(s)
+          </button>
+        )}
+      </div>
       <table className="w-full text-sm">
         <thead className="border-b border-slate-200">
           <tr className="text-left text-[0.6875rem] font-semibold tracking-wide text-slate-400 uppercase">
+            <th className="w-8 px-2 py-2">
+              <input type="checkbox" checked={todos} onChange={(e) => setMarcados(e.target.checked ? bases.map((b) => b.id) : [])} aria-label="Selecionar todos" title="Selecionar todos" />
+            </th>
             <th className="px-2 py-2">Tipo</th>
             <th className="px-2 py-2">Arquivo</th>
             <th className="px-2 py-2">De</th>
             <th className="px-2 py-2">Até</th>
             <th className="px-2 py-2">Conteúdo</th>
-            <th className="w-8" />
+            <th className="px-2 py-2 text-right">Ações</th>
           </tr>
         </thead>
         <tbody>
           {bases.map((b) => (
-            <tr key={b.id} className={`border-b border-slate-100 ${!b.ini || !b.fim ? 'bg-rose-50/50' : ''}`}>
+            <tr key={b.id} className={`border-b border-slate-100 ${!b.ini || !b.fim ? 'bg-rose-50/50' : marcados.includes(b.id) ? 'bg-rose-50/30' : ''}`}>
+              <td className="px-2 py-1.5">
+                <input
+                  type="checkbox"
+                  checked={marcados.includes(b.id)}
+                  onChange={(e) => setMarcados((m) => (e.target.checked ? [...m, b.id] : m.filter((x) => x !== b.id)))}
+                  aria-label={`Selecionar ${b.nome}`}
+                />
+              </td>
               <td className="px-2 py-1.5">
                 <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">{NOME_BASE[b.tipo]}</span>
               </td>
@@ -773,6 +805,7 @@ function Arquivos({ bases, mudar }: { bases: Base[]; mudar: (fn: (d: DadosGer) =
                 <div className="max-w-xs truncate" title={b.nome}>
                   {b.nome}
                 </div>
+                {b.importado && <div className="text-xs text-slate-400">enviado em {new Date(b.importado).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</div>}
                 {b.avisos?.map((x) => (
                   <div key={x} className="text-xs text-amber-700">
                     {x}
@@ -786,13 +819,20 @@ function Arquivos({ bases, mudar }: { bases: Base[]; mudar: (fn: (d: DadosGer) =
                 <input type="date" className="input w-auto py-1" value={b.fim} onChange={(e) => alterar(b.id, { fim: e.target.value })} />
               </td>
               <td className="px-2 py-1.5 text-xs text-slate-500">{b.balancete ? `${b.balancete.length} contas` : b.dre ? `${b.dre.length} linhas` : `${b.razao?.length ?? 0} contas`}</td>
-              <td>
-                <button className="icon-btn h-7 w-7" title="Remover arquivo" onClick={() => confirm(`Remover ${b.nome}?`) && mudar((d) => ({ ...d, bases: d.bases.filter((x) => x.id !== b.id) }))}>
-                  <Trash2 className="h-3.5 w-3.5" />
+              <td className="px-2 py-1.5 text-right">
+                <button className="btn-danger btn-sm" onClick={() => excluir([b.id])}>
+                  <Trash2 className="h-3.5 w-3.5" /> Excluir
                 </button>
               </td>
             </tr>
           ))}
+          {!bases.length && (
+            <tr>
+              <td colSpan={7} className="py-8 text-center text-slate-400">
+                Nenhum arquivo enviado.
+              </td>
+            </tr>
+          )}
         </tbody>
       </table>
     </div>
