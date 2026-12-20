@@ -2210,6 +2210,7 @@ export function AbaRazao({ dados, per, mudar }: { dados: Dados; per: Periodo; mu
               <th className={`${th} text-right`}>Débito</th>
               <th className={`${th} text-right`}>Crédito</th>
               <th className={`${th} text-right`}>Saldo</th>
+              <th className="w-8" />
             </tr>
           </thead>
           <tbody>
@@ -2226,6 +2227,23 @@ export function AbaRazao({ dados, per, mudar }: { dados: Dados; per: Periodo; mu
                 <td className={num}>{l.d ? fmtMoeda(l.d) : ''}</td>
                 <td className={num}>{l.c ? fmtMoeda(l.c) : ''}</td>
                 <td className={`${num} text-slate-500`}>{s === null ? '' : fmtMoeda(s)}</td>
+                <td className="align-top">
+                  <button
+                    className="icon-btn h-7 w-7 hover:text-rose-600"
+                    title="Excluir este lançamento (ex.: saiu do razão ou mudou de data na contabilidade)"
+                    onClick={() => {
+                      const ligado = l.tit || l.rateio?.length || l.ajuste
+                      if (
+                        confirm(
+                          `Excluir o lançamento de ${br(l.data)} — ${l.hist} (${fmtMoeda(l.d || l.c)})?${ligado ? '\n\nEle está vinculado a uma nota ou classificado; o vínculo será desfeito.' : ''}`,
+                        )
+                      )
+                        mudar((d) => removerLancamentos(d, [l.id]))
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>

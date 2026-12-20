@@ -327,3 +327,39 @@ describe('conciliação em grupo com valor a abater por nota (parcela)', () => {
     ])
   })
 })
+
+describe('reimportação: lançamento que mudou de data fora do intervalo dos lançamentos', () => {
+  // já salvo: pagamento de 01/07 (vindo de um razão anterior); o razão novo de julho traz a mesma baixa em 16/07
+  const antigo = [
+    ['Período: 01/04/2026 a 31/08/2026'],
+    ['Data', 'Histórico', 'Débito', 'Crédito', 'Saldo'],
+    ['01/07/2026', 'Pagamento de boleto FORNECEDOR X - NF 290', '3.753,36', '', ''],
+  ]
+  const julho = (comCabecalho: boolean) => [
+    comCabecalho ? ['Período: 01/07/2026 a 31/07/2026'] : ['RAZÃO'],
+    ['Data', 'Histórico', 'Débito', 'Crédito', 'Saldo'],
+    ['03/07/2026', 'Pix FORNECEDOR X - NF 290', '3.753,37', '', ''],
+    ['16/07/2026', 'Pagamento de boleto FORNECEDOR X - NF 290', '3.753,36', '', ''],
+  ]
+
+  it('usa o período do cabeçalho para apontar o que saiu do razão', () => {
+    const a = lerRazao(antigo)
+    expect(a.periodo).toEqual({ ini: '2026-04-01', fim: '2026-08-31' })
+    const d = importar(dadosVazios(), a.lancs, { nome: 'abril.xlsx', saldoAnterior: null, periodo: a.periodo }).dados
+    const j = lerRazao(julho(true))
+    const res = importar(d, j.lancs, { nome: 'julho.xlsx', saldoAnterior: null, periodo: j.periodo })
+    expect(res.faixa).toEqual({ ini: '2026-07-01', fim: '2026-07-31' })
+    expect(res.ausentes).toHaveLength(1)
+    expect(d.lancs.find((l) => l.id === res.ausentes[0])!.data).toBe('2026-07-01')
+  })
+
+  it('sem período no cabeçalho, considera os meses inteiros dos lançamentos', () => {
+    const a = lerRazao(antigo)
+    const d = importar(dadosVazios(), a.lancs, { nome: 'abril.xlsx', saldoAnterior: null, periodo: a.periodo }).dados
+    const j = lerRazao(julho(false))
+    expect(j.periodo).toBeNull()
+    const res = importar(d, j.lancs, { nome: 'julho.xlsx', saldoAnterior: null, periodo: j.periodo })
+    expect(res.faixa).toEqual({ ini: '2026-07-01', fim: '2026-07-31' })
+    expect(res.ausentes).toHaveLength(1)
+  })
+})
