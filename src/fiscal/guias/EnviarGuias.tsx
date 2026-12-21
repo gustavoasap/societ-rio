@@ -248,7 +248,7 @@ export function EnviarGuias({
         />
         <label className="mt-1 flex items-center gap-2 text-xs text-slate-500">
           Competência quando o documento não informar:
-          <input type="month" className="input h-8 w-40 py-1 text-xs" value={padrao} onChange={(e) => e.target.value && setPadrao(e.target.value)} />
+          <CampoCompetencia valor={padrao} onChange={setPadrao} pequeno />
         </label>
       </div>
 
@@ -344,7 +344,7 @@ export function EnviarGuias({
                         )}
                       </td>
                       <td className="px-2 py-2">
-                        <input type="month" className="input h-9 w-40 py-1 text-sm" disabled={travado} value={it.competencia} onChange={(e) => mudar(it.key, { competencia: e.target.value, compLida: true })} />
+                        <CampoCompetencia valor={it.competencia} disabled={travado} onChange={(c) => mudar(it.key, { competencia: c, compLida: true })} />
                         {!travado && !it.compLida && <div className="mt-1 text-[0.7rem] text-amber-600">não lida no documento</div>}
                       </td>
                       <td className="px-2 py-2">
@@ -446,5 +446,34 @@ export function CampoValor({ valor, onChange, disabled }: { valor: number | null
         setTexto(null)
       }}
     />
+  )
+}
+
+const NOMES_MES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
+
+/** Competência (AAAA-MM) escolhida em duas listas, mês e ano, como na Conciliação de Fornecedores. */
+export function CampoCompetencia({ valor, onChange, disabled, pequeno }: { valor: string; onChange: (c: string) => void; disabled?: boolean; pequeno?: boolean }) {
+  const [a, m] = /^\d{4}-\d{2}$/.test(valor) ? valor.split('-').map(Number) : [new Date().getFullYear(), new Date().getMonth() + 1]
+  const atual = new Date().getFullYear()
+  const anos = [...new Set([a, ...Array.from({ length: 8 }, (_, i) => atual + 1 - i)])].sort((x, y) => y - x)
+  const cls = `input w-auto cursor-pointer ${pequeno ? 'h-8 py-1 text-xs' : 'h-9 py-1 text-sm'}`
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return (
+    <span className="inline-flex gap-1">
+      <select className={cls} disabled={disabled} value={m} onChange={(e) => onChange(`${a}-${pad(Number(e.target.value))}`)} aria-label="Mês">
+        {NOMES_MES.map((n, i) => (
+          <option key={n} value={i + 1}>
+            {n}
+          </option>
+        ))}
+      </select>
+      <select className={cls} disabled={disabled} value={a} onChange={(e) => onChange(`${e.target.value}-${pad(m)}`)} aria-label="Ano">
+        {anos.map((x) => (
+          <option key={x} value={x}>
+            {x}
+          </option>
+        ))}
+      </select>
+    </span>
   )
 }

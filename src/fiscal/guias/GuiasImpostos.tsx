@@ -11,8 +11,9 @@ import { baixarArquivo } from '../../lib/planilha'
 import { BuscaCliente } from '../../components/BuscaCliente'
 import { Modal } from '../../components/ui'
 import { competenciaAnterior, formatarCnpj, MODELOS_NOTA, nomeCompetencia, TRIBUTOS_SUGERIDOS, type EmpresaBase, type TipoDoc } from './leitura'
+import { chavePeriodo, lerChavePeriodo, MESES_POR, NOME_TIPO as NOME_PERIODO, periodo, periodoDaData, periodosDoAno, type Periodo, type TipoPeriodo } from '../../contabil/fornecedores/conciliacao'
 import { baixarGuia, CAMPOS, excluirGuia, tamanhoArquivo, zipGuias, type Guia } from './dados'
-import { CampoValor, EnviarGuias } from './EnviarGuias'
+import { CampoCompetencia, CampoValor, EnviarGuias } from './EnviarGuias'
 
 interface Empresa extends EmpresaBase {
   status: string | null
@@ -29,12 +30,17 @@ const ABAS: { tipo: TipoDoc; nome: string; icone: typeof Receipt; arquivoZip: st
   { tipo: 'relatorio', nome: 'Relatórios de Apuração', icone: Calculator, arquivoZip: 'Relatorios de apuracao' },
   { tipo: 'nota', nome: 'Notas Fiscais emitidas', icone: FileText, arquivoZip: 'Notas fiscais' },
 ]
+const TIPOS_PERIODO: TipoPeriodo[] = ['mes', 'bimestre', 'trimestre', 'semestre', 'ano']
+
 const ehTipo = (s: string | null): s is TipoDoc => s === 'guia' || s === 'relatorio' || s === 'nota'
 
 export function GuiasImpostos({ session }: { session: Session }) {
   const [empresas, setEmpresas] = useState<Empresa[]>([])
   const [clienteId, setClienteId] = useState(() => doEndereco('empresa') ?? '')
-  const [competencia, setCompetencia] = useState(() => doEndereco('mes') ?? competenciaAnterior())
+  // Mesmo seletor de período da Conciliação de Fornecedores (mês, bimestre, trimestre, semestre ou ano)
+  const [per, setPer] = useState<Periodo>(() => lerChavePeriodo(doEndereco('periodo')) ?? periodoDaData('mes', `${competenciaAnterior()}-01`))
+  const compIni = per.ini.slice(0, 7)
+  const compFim = per.fim.slice(0, 7)
   const [todosMeses, setTodosMeses] = useState(() => doEndereco('todos') === '1')
   const [aba, setAba] = useState<TipoDoc>(() => {
     const a = doEndereco('aba')
@@ -62,11 +68,11 @@ export function GuiasImpostos({ session }: { session: Session }) {
   useEffect(() => {
     const q = new URLSearchParams()
     if (clienteId) q.set('empresa', clienteId)
-    q.set('mes', competencia)
+    q.set('periodo', chavePeriodo(per))
     q.set('aba', aba)
     if (todosMeses) q.set('todos', '1')
     window.history.replaceState(window.history.state, '', `${window.location.pathname}?${q}`)
-  }, [clienteId, competencia, todosMeses, aba])
+  }, [clienteId, per, todosMeses, aba])
 
   const carregar = useCallback(async () => {
     const n = ++pedido.current
@@ -74,7 +80,7 @@ export function GuiasImpostos({ session }: { session: Session }) {
     setErro(null)
     if (!clienteId) {
       // Sem empresa: resumo do mês (quais empresas já têm arquivos)
-      const { data, error } = await supabase.from('fis_guias').select('cliente_id, tipo').eq('competencia', competencia).limit(20000)
+      const { data, error } = await supabase.from('fis_guias').select('cliente_id, tipo').gte('competencia', compIni).lte('competencia', compFim).limit(20000)
       if (n !== pedido.current) return
       setCarregando(false)
       if (error) return setErro(error.message)
@@ -83,7 +89,7 @@ export function GuiasImpostos({ session }: { session: Session }) {
       return
     }
     let q = supabase.from('fis_guias').select(CAMPOS).eq('cliente_id', clienteId)
-    if (!todosMeses) q = q.eq('competencia', competencia)
+    if (!todosMeses) q = q.gte('competencia', compIni).lte('competencia', compFim)
     const [lista, todos] = await Promise.all([
       q.order('competencia', { ascending: false }).order('tributo').order('numero').order('created_at'),
       supabase.from('fis_guias').select('competencia').eq('cliente_id', clienteId).limit(20000),
@@ -96,13 +102,20 @@ export function GuiasImpostos({ session }: { session: Session }) {
     for (const r of (todos.data as { competencia: string }[]) ?? []) m[r.competencia] = (m[r.competencia] ?? 0) + 1
     setMeses(m)
     setSelecionados(new Set())
-  }, [clienteId, competencia, todosMeses])
+  }, [clienteId, compIni, compFim, todosMeses])
 
   useEffect(() => {
     void Promise.resolve().then(carregar)
   }, [carregar])
 
   const empresa = empresas.find((e) => e.id === clienteId) ?? null
+  const mostrarTodos = todosMeses && !!clienteId
+  const anos = useMemo(() => {
+    const atual = new Date().getFullYear()
+    const s = new Set<number>([atual, atual - 1, per.ano])
+    for (const m of Object.keys(meses)) s.add(Number(m.slice(0, 4)))
+    return [...s].sort()
+  }, [meses, per.ano])
   const codigo = (e: EmpresaBase) => String(e.codigo).padStart(3, '0')
   const contagem = (t: TipoDoc) => docs.filter((d) => d.tipo === t).length
   const daAba = useMemo(() => docs.filter((d) => d.tipo === aba), [docs, aba])
@@ -129,9 +142,9 @@ export function GuiasImpostos({ session }: { session: Session }) {
     setZipando(`0/${lista.length}`)
     try {
       const zip = await zipGuias(lista, (k) => setZipando(`${k}/${lista.length}`))
-      const periodo = todosMeses ? 'todos os meses' : competencia
+      const nomePer = todosMeses ? 'todos os meses' : per.curto.replace('/', '-')
       const nomeAba = ABAS.find((a) => a.tipo === aba)!.arquivoZip
-      baixarArquivo(`${nomeAba} - ${codigo(empresa)} ${empresa.razao_social} - ${periodo}.zip`.replace(/[\\/:*?"<>|]+/g, ' '), zip, 'application/zip')
+      baixarArquivo(`${nomeAba} - ${codigo(empresa)} ${empresa.razao_social} - ${nomePer}.zip`.replace(/[\\/:*?"<>|]+/g, ' '), zip, 'application/zip')
     } catch (e) {
       setErro(e instanceof Error ? e.message : String(e))
     }
@@ -321,24 +334,60 @@ export function GuiasImpostos({ session }: { session: Session }) {
 
       <main className="w-full max-w-none space-y-5 px-3 py-6 sm:px-4 md:px-6 lg:px-8">
         <section className={cartao}>
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_11rem_auto_auto]">
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto]">
             <div>
               <span className="mb-1.5 block text-xs font-semibold text-slate-600">Cliente</span>
               <BuscaCliente itens={empresas} value={clienteId} onChange={setClienteId} vazio="Todas (resumo do mês)" />
             </div>
-            <div>
-              <span className="mb-1.5 block text-xs font-semibold text-slate-600">Mês (competência)</span>
-              <input type="month" className="input py-2" value={competencia} disabled={todosMeses && !!clienteId} onChange={(e) => e.target.value && setCompetencia(e.target.value)} />
-            </div>
-            <label className="flex items-end gap-2 pb-2.5 text-sm text-slate-600">
-              <input type="checkbox" className="h-4 w-4" checked={todosMeses} disabled={!clienteId} onChange={(e) => setTodosMeses(e.target.checked)} />
-              Todos os meses
-            </label>
             <div className="flex items-end">
               <button className="btn-primary btn-sm h-[2.6rem]" onClick={() => setEnviar(true)}>
                 <Upload className="h-4 w-4" /> Enviar arquivos
               </button>
             </div>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <div className="flex rounded-xl bg-slate-100 p-1">
+              {TIPOS_PERIODO.map((t) => (
+                <button
+                  key={t}
+                  className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition ${!mostrarTodos && per.tipo === t ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                  onClick={() => {
+                    setTodosMeses(false)
+                    setPer(periodoDaData(t, per.ini))
+                  }}
+                >
+                  {NOME_PERIODO[t]}
+                </button>
+              ))}
+              {clienteId && (
+                <button
+                  className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition ${mostrarTodos ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                  onClick={() => setTodosMeses(true)}
+                  title="Todos os meses desta empresa"
+                >
+                  Todos
+                </button>
+              )}
+            </div>
+            {!mostrarTodos && per.tipo !== 'ano' && (
+              <select className="input w-auto cursor-pointer py-1.5" value={per.n} onChange={(e) => setPer(periodo(per.tipo, per.ano, Number(e.target.value)))} aria-label="Período">
+                {periodosDoAno(per.tipo, per.ano).map((p) => (
+                  <option key={p.n} value={p.n}>
+                    {per.tipo === 'mes' ? p.rotulo.split(' de ')[0] : p.rotulo.replace(` de ${p.ano}`, '')}
+                  </option>
+                ))}
+              </select>
+            )}
+            {!mostrarTodos && (
+              <select className="input w-auto cursor-pointer py-1.5" value={per.ano} onChange={(e) => setPer(periodo(per.tipo, Number(e.target.value), Math.min(per.n, 12 / MESES_POR[per.tipo])))} aria-label="Ano">
+                {anos.map((a) => (
+                  <option key={a} value={a}>
+                    {a}
+                  </option>
+                ))}
+              </select>
+            )}
+            <h2 className="text-lg font-bold text-slate-800">{mostrarTodos ? 'Todos os meses' : per.rotulo}</h2>
           </div>
           {empresa && (
             <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1 text-xs text-slate-500">
@@ -355,10 +404,10 @@ export function GuiasImpostos({ session }: { session: Session }) {
                     .map((m) => (
                       <button
                         key={m}
-                        className={`rounded-lg px-2 py-0.5 font-semibold ring-1 ${m === competencia && !todosMeses ? 'bg-brand-600 text-white ring-brand-600' : 'bg-slate-50 text-slate-600 ring-slate-200 hover:bg-slate-100'}`}
+                        className={`rounded-lg px-2 py-0.5 font-semibold ring-1 ${!mostrarTodos && per.tipo === 'mes' && m === compIni ? 'bg-brand-600 text-white ring-brand-600' : 'bg-slate-50 text-slate-600 ring-slate-200 hover:bg-slate-100'}`}
                         onClick={() => {
                           setTodosMeses(false)
-                          setCompetencia(m)
+                          setPer(periodoDaData('mes', `${m}-01`))
                         }}
                       >
                         {m.slice(5)}/{m.slice(0, 4)} ({meses[m]})
@@ -380,9 +429,9 @@ export function GuiasImpostos({ session }: { session: Session }) {
 
         {!clienteId && !carregando && (
           <section className={cartao}>
-            <h2 className="text-base font-bold text-slate-800">Resumo de {nomeCompetencia(competencia)}</h2>
+            <h2 className="text-base font-bold text-slate-800">Resumo — {per.rotulo}</h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              {resumoPorEmpresa.size} empresa(s) com arquivos salvos · {semArquivo.length} empresa(s) ativa(s) sem nenhum arquivo no mês. Clique numa empresa para abrir.
+              {resumoPorEmpresa.size} empresa(s) com arquivos salvos · {semArquivo.length} empresa(s) ativa(s) sem nenhum arquivo no período. Clique numa empresa para abrir.
             </p>
             <div className="mt-4 grid gap-5 lg:grid-cols-2">
               <div>
@@ -405,11 +454,11 @@ export function GuiasImpostos({ session }: { session: Session }) {
                         </li>
                       )
                     })}
-                  {!resumoPorEmpresa.size && <li className="px-3 py-4 text-center text-sm text-slate-400">Nenhum arquivo salvo neste mês.</li>}
+                  {!resumoPorEmpresa.size && <li className="px-3 py-4 text-center text-sm text-slate-400">Nenhum arquivo salvo neste período.</li>}
                 </ul>
               </div>
               <div>
-                <h3 className="mb-2 text-xs font-semibold tracking-wide text-slate-500 uppercase">Sem arquivos no mês</h3>
+                <h3 className="mb-2 text-xs font-semibold tracking-wide text-slate-500 uppercase">Sem arquivos no período</h3>
                 <ul className="max-h-[28rem] divide-y divide-slate-100 overflow-y-auto rounded-xl ring-1 ring-slate-100">
                   {semArquivo.map((e) => (
                     <li key={e.id}>
@@ -447,7 +496,7 @@ export function GuiasImpostos({ session }: { session: Session }) {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              <h2 className="text-base font-bold text-slate-800">{todosMeses ? 'Todos os meses' : nomeCompetencia(competencia)}</h2>
+              <h2 className="text-base font-bold text-slate-800">{mostrarTodos ? 'Todos os meses' : per.rotulo}</h2>
               <span className="text-xs text-slate-500">
                 {daAba.length} arquivo(s)
                 {total > 0 && <> · total {moeda(total)}</>}
@@ -468,13 +517,13 @@ export function GuiasImpostos({ session }: { session: Session }) {
             {!daAba.length && (
               <div className="mt-4 rounded-2xl border border-dashed border-slate-300 bg-white/60 p-10 text-center text-sm text-slate-500">
                 {aba === 'nota' ? <FileCode2 className="mx-auto mb-2 h-8 w-8 text-slate-300" /> : <Receipt className="mx-auto mb-2 h-8 w-8 text-slate-300" />}
-                Nada salvo em {ABAS.find((a) => a.tipo === aba)!.nome} {todosMeses ? 'para esta empresa' : `em ${nomeCompetencia(competencia)}`}.
+                Nada salvo em {ABAS.find((a) => a.tipo === aba)!.nome} {mostrarTodos ? 'para esta empresa' : `em ${per.rotulo}`}.
               </div>
             )}
 
             {porMes.map((gr) => (
               <div key={gr.competencia} className="mt-4">
-                {todosMeses && <h3 className="mb-2 text-xs font-semibold tracking-wide text-slate-500 uppercase">{nomeCompetencia(gr.competencia)}</h3>}
+                {(mostrarTodos || per.tipo !== 'mes') && <h3 className="mb-2 text-xs font-semibold tracking-wide text-slate-500 uppercase">{nomeCompetencia(gr.competencia)}</h3>}
                 <div className="overflow-x-auto rounded-xl ring-1 ring-slate-100">{tabela(gr.itens)}</div>
               </div>
             ))}
@@ -482,7 +531,7 @@ export function GuiasImpostos({ session }: { session: Session }) {
         )}
       </main>
 
-      {enviar && <EnviarGuias empresas={empresas} competenciaPadrao={competencia} tipoPadrao={aba} onClose={() => setEnviar(false)} onSalvou={carregar} />}
+      {enviar && <EnviarGuias empresas={empresas} competenciaPadrao={compIni} tipoPadrao={aba} onClose={() => setEnviar(false)} onSalvou={carregar} />}
       {editar && (
         <EditarDocumento
           doc={editar}
@@ -549,7 +598,7 @@ function EditarDocumento({ doc, empresas, onClose, onSalvou }: { doc: Guia; empr
         </div>
         <label>
           <span className={rotulo}>Competência</span>
-          <input type="month" className="input py-2" value={d.competencia} onChange={(e) => setD({ ...d, competencia: e.target.value })} />
+          <CampoCompetencia valor={d.competencia} onChange={(c) => setD({ ...d, competencia: c })} />
         </label>
         <label>
           <span className={rotulo}>Aba</span>
