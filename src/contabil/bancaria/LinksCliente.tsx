@@ -2,16 +2,17 @@
 // portal, importa o extrato e escreve o que é cada movimento; a resposta aparece na Conciliação Bancária.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { Ban, CalendarPlus, Check, Copy, House, Link2, Loader2, LogOut, MessageCircle, Send } from 'lucide-react'
+import { Ban, CalendarPlus, Check, Copy, House, Link2, Loader2, LogOut, MessageCircle, MessagesSquare, Send, Trash2 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { Link } from '../../lib/rotas'
 import { comRetentativa } from '../../lib/retentar'
 import { gravarTela, parametrosDaTela } from '../../lib/lembrarTela'
 import { BuscaCliente, type ItemBusca } from '../../components/BuscaCliente'
-import { cancelarLink, carregarLinks, carregarAnexos, carregarNotasAbertas, carregarPendentes, criarLink, prorrogarLink, situacaoLink, textoPeriodo, urlDoLink, type LinkCliente, type AnexoLink, type MovPendente, type NotaAberta } from './links'
+import { cancelarLink, excluirLink, carregarLinks, carregarAnexos, carregarNotasAbertas, marcarVisto, carregarPendentes, criarLink, prorrogarLink, situacaoLink, textoPeriodo, urlDoLink, type LinkCliente, type AnexoLink, type MovPendente, type NotaAberta } from './links'
 import { RevisaoLink } from './RevisaoLink'
 import { RevisaoNotas } from './RevisaoNotas'
 import { AnexosEmpresa } from './AnexosEscritorio'
+import { RespostasLink } from './RespostasLink'
 
 const PRAZOS = [7, 15, 30, 60, 90]
 const dataHora = (s: string | null) => (s ? new Date(s).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—')
@@ -69,6 +70,7 @@ export function LinksCliente({ session }: { session: Session }) {
   const [notas, setNotas] = useState<{ cliente: string; lista: NotaAberta[] } | null>(null)
   const [carregandoNotas, setCarregandoNotas] = useState(false)
   const [aba, setAba] = useState<Aba>(inicial.current.aba)
+  const [vendo, setVendo] = useState<LinkCliente | null>(null)
   const [anexos, setAnexos] = useState<{ cliente: string; lista: AnexoLink[] } | null>(null)
   const [links, setLinks] = useState<LinkCliente[] | null>(null)
   const [gerando, setGerando] = useState(false)
@@ -124,6 +126,11 @@ export function LinksCliente({ session }: { session: Session }) {
       clearTimeout(t)
     }
   }, [clienteId, ini, fim])
+
+  // abriu a empresa: as respostas dela deixam de aparecer como novas na página inicial
+  useEffect(() => {
+    if (clienteId) marcarVisto(clienteId).catch(() => {})
+  }, [clienteId])
 
   // notas em aberto da Conciliação de Fornecedores (não dependem do período)
   useEffect(() => {
@@ -468,6 +475,9 @@ export function LinksCliente({ session }: { session: Session }) {
                           )}
                         </td>
                         <td className="px-3 py-2 text-right whitespace-nowrap">
+                          <button className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-sky-50 px-2 py-1 text-xs font-semibold text-sky-800 ring-1 ring-sky-100 hover:bg-sky-100" title="Ver as perguntas e as respostas do cliente" onClick={() => setVendo(l)}>
+                            <MessagesSquare className="h-3.5 w-3.5" /> Ver respostas
+                          </button>
                           {sit === 'ativo' && (
                             <>
                               <button className="icon-btn" title="Copiar link" onClick={() => copiar(urlDoLink(l.token), l.id)}>
@@ -494,6 +504,16 @@ export function LinksCliente({ session }: { session: Session }) {
                           <button className="icon-btn" title="Reativar / prorrogar por 30 dias" onClick={() => acao(() => prorrogarLink(l.id, 30))}>
                             <CalendarPlus className="h-4 w-4" />
                           </button>
+                          <button
+                            className="icon-btn text-rose-600"
+                            title="Excluir o link (as respostas e anexos do cliente continuam guardados)"
+                            onClick={() =>
+                              confirm(`Excluir o link de ${nomeEmp(l)}?\n\nO cliente perde o acesso e o link some da lista. As respostas e os anexos que ele já enviou continuam guardados na empresa.`) &&
+                              acao(() => excluirLink(l.id))
+                            }
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
                         </td>
                       </tr>
                     )
@@ -504,6 +524,7 @@ export function LinksCliente({ session }: { session: Session }) {
           )}
         </section>
       </main>
+      {vendo && <RespostasLink link={vendo} onClose={() => setVendo(null)} />}
     </div>
   )
 }

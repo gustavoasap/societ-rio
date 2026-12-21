@@ -29,6 +29,7 @@ import { supabase } from '../../lib/supabase'
 import { Link } from '../../lib/rotas'
 import { comRetentativa } from '../../lib/retentar'
 import { gravarTela, parametrosDaTela } from '../../lib/lembrarTela'
+import { marcarVisto } from './links'
 import { baixarArquivo, gerarXlsx, TIPO_XLSX } from '../../lib/planilha'
 import { BuscaCliente } from '../../components/BuscaCliente'
 import { Modal } from '../../components/ui'
@@ -182,6 +183,11 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     })
     recarregarCatalogo()
   }, [recarregarCatalogo])
+
+  // viu as respostas do cliente aqui: some o aviso da página inicial
+  useEffect(() => {
+    if (clienteId && filtroStatus === 'cliente') marcarVisto(clienteId).catch(() => {})
+  }, [clienteId, filtroStatus])
 
   // empresa e período no endereço (F5 volta para a mesma tela)
   useEffect(() => {
