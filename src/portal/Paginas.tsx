@@ -4,6 +4,7 @@ import { Link } from '../lib/rotas'
 import { corDe, iconeDe } from './icones'
 import { ModuloCard } from './ModuloCard'
 import type { Departamento, Modulo } from './tipos'
+import { AvisoRespostas } from '../contabil/bancaria/AvisoRespostas'
 
 export function Trilha({ itens }: { itens: { label: string; para?: string }[] }) {
   return (
@@ -54,6 +55,7 @@ export function Inicio({ departamentos, modulos }: { departamentos: Departamento
         titulo="Departamentos"
         descricao="Todas as ferramentas do escritório, organizadas por departamento."
       />
+      {departamentos.some((d) => d.slug === 'contabil') && <AvisoRespostas />}
       {departamentos.length === 0 ? (
         <Vazio>Nenhum departamento foi liberado para você ainda. Fale com um administrador do portal.</Vazio>
       ) : (
