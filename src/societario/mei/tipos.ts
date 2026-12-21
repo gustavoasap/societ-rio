@@ -4,7 +4,10 @@ export type StatusAlteracaoMei = 'pendente' | 'andamento' | 'concluido' | 'desis
 
 export type ItemAlteracao = 'razao_social' | 'nome_fantasia' | 'cnaes' | 'objeto' | 'endereco' | 'forma_atuacao' | 'contato' | 'outros'
 
-export type CampoEtapaMei = 'status_documentos' | 'status_viabilidade' | 'status_portal' | 'status_ccmei' | 'status_inscricoes' | 'status_cliente'
+export type CampoEtapaMei = 'status_viabilidade' | 'status_dbe' | 'status_registro' | 'status_ccmei' | 'status_cliente'
+
+/** Número de protocolo de cada etapa (quando houver). */
+export type CampoNumeroMei = 'numero_viabilidade' | 'numero_dbe' | 'numero_registro'
 
 /** Dados do Cartão CNPJ no momento do pedido (antes da alteração). */
 export interface DadosAtuaisMei {
@@ -45,12 +48,14 @@ export interface AlteracaoMei {
   email: string | null
   telefone: string | null
   outros_descricao: string | null
-  status_documentos: string
   status_viabilidade: string
-  status_portal: string
+  status_dbe: string
+  status_registro: string
   status_ccmei: string
-  status_inscricoes: string
   status_cliente: string
+  numero_viabilidade: string | null
+  numero_dbe: string | null
+  numero_registro: string | null
   observacoes: string | null
   created_at?: string
   updated_at?: string
@@ -109,46 +114,49 @@ export type EtapaMei = {
   opcoes: Opcao[]
   /** Valores que contam como etapa concluída */
   concluido: string[]
-  /** Itens que tornam a etapa necessária; sem eles a etapa fica "Não se aplica" */
-  exigidaPor?: ItemAlteracao[]
+  /** Número de protocolo informado no card da etapa */
+  numero?: { campo: CampoNumeroMei; label: string; exemplo: string }
 }
 
-const NAO_SE_APLICA = { value: 'nao_se_aplica', label: 'Não se aplica' }
-
+/** Etapas da alteração, na ordem do processo (mesmo fluxo dos Processos Societários). */
 export const ETAPAS_MEI: EtapaMei[] = [
   {
-    campo: 'status_documentos',
-    label: 'Documentos / dados do cliente',
-    opcoes: [
-      { value: 'pendente', label: 'Pendente' },
-      { value: 'solicitado', label: 'Solicitado ao cliente' },
-      { value: 'ok', label: 'OK' },
-    ],
-    concluido: ['ok'],
-  },
-  {
     campo: 'status_viabilidade',
-    label: 'Consulta de viabilidade (Prefeitura)',
+    label: 'Viabilidade',
     opcoes: [
       { value: 'pendente', label: 'Pendente' },
       { value: 'em_analise', label: 'Em análise' },
       { value: 'indeferido', label: 'Indeferida' },
-      { value: 'ok', label: 'Deferida' },
-      NAO_SE_APLICA,
+      { value: 'ok', label: 'OK' },
+      { value: 'nao_se_aplica', label: 'Não se aplica' },
     ],
     concluido: ['ok', 'nao_se_aplica'],
-    exigidaPor: ['endereco', 'cnaes'],
+    numero: { campo: 'numero_viabilidade', label: 'Nº da Viabilidade', exemplo: 'SPN2633893093' },
   },
   {
-    campo: 'status_portal',
-    label: 'Alteração no Portal do Empreendedor',
+    campo: 'status_dbe',
+    label: 'DBE',
     opcoes: [
       { value: 'pendente', label: 'Pendente' },
-      { value: 'enviado', label: 'Enviada / aguardando' },
-      { value: 'pendencia', label: 'Com pendência' },
-      { value: 'ok', label: 'Concluída' },
+      { value: 'em_analise', label: 'Em análise' },
+      { value: 'indeferido', label: 'Indeferido - Falta Reenviar' },
+      { value: 'ok', label: 'OK' },
+      { value: 'nao_se_aplica', label: 'Não se aplica' },
     ],
-    concluido: ['ok'],
+    concluido: ['ok', 'nao_se_aplica'],
+    numero: { campo: 'numero_dbe', label: 'Nº do DBE / Protocolo Receita', exemplo: 'Não informado' },
+  },
+  {
+    campo: 'status_registro',
+    label: 'Registro',
+    opcoes: [
+      { value: 'pendente_envio', label: 'Pendente de envio' },
+      { value: 'em_analise', label: 'Em análise' },
+      { value: 'exigencia', label: 'Em exigência' },
+      { value: 'concluido', label: 'Concluído' },
+    ],
+    concluido: ['concluido'],
+    numero: { campo: 'numero_registro', label: 'Nº do Protocolo do Registro', exemplo: 'Não informado' },
   },
   {
     campo: 'status_ccmei',
@@ -158,18 +166,6 @@ export const ETAPAS_MEI: EtapaMei[] = [
       { value: 'emitido', label: 'Emitido' },
     ],
     concluido: ['emitido'],
-  },
-  {
-    campo: 'status_inscricoes',
-    label: 'Inscrições e licenças (IM / IE / alvará)',
-    opcoes: [
-      { value: 'pendente', label: 'Pendente' },
-      { value: 'andamento', label: 'Em andamento' },
-      { value: 'ok', label: 'Atualizadas' },
-      NAO_SE_APLICA,
-    ],
-    concluido: ['ok', 'nao_se_aplica'],
-    exigidaPor: ['endereco', 'cnaes', 'razao_social', 'nome_fantasia', 'objeto'],
   },
   {
     campo: 'status_cliente',
@@ -188,11 +184,6 @@ export function labelDe(opcoes: Opcao[], v: string | null | undefined) {
 
 export const etapaConcluida = (e: EtapaMei, a: Pick<AlteracaoMei, CampoEtapaMei>) => e.concluido.includes(a[e.campo])
 
-/** Etapa que é exigida pelos itens marcados (sem itens exigidos, pode ficar "Não se aplica"). */
-export function etapaExigida(e: EtapaMei, itens: ItemAlteracao[]) {
-  return !e.exigidaPor || e.exigidaPor.some((i) => itens.includes(i))
-}
-
 /** Fase atual: a primeira etapa ainda não concluída. */
 export function faseAtual(a: Pick<AlteracaoMei, CampoEtapaMei>) {
   return ETAPAS_MEI.find((e) => !etapaConcluida(e, a)) ?? null
@@ -202,30 +193,23 @@ export function progresso(a: Pick<AlteracaoMei, CampoEtapaMei>) {
   return ETAPAS_MEI.filter((e) => etapaConcluida(e, a)).length
 }
 
-/**
- * Ajusta as etapas opcionais conforme os itens marcados: sem item que exija, vira "Não se aplica";
- * voltou a ser exigida e estava "Não se aplica", volta para "Pendente".
- */
-export function ajustarEtapas<T extends Pick<AlteracaoMei, CampoEtapaMei | 'itens'>>(a: T): T {
-  const r = { ...a }
-  for (const e of ETAPAS_MEI) {
-    if (!e.exigidaPor) continue
-    const exigida = etapaExigida(e, a.itens)
-    if (!exigida && r[e.campo] === 'pendente') r[e.campo] = 'nao_se_aplica'
-    if (exigida && r[e.campo] === 'nao_se_aplica') r[e.campo] = 'pendente'
-  }
-  return r
+/** Número de protocolo mais avançado já informado (Registro > DBE > Viabilidade), para a lista. */
+export function protocoloAtual(a: Pick<AlteracaoMei, CampoNumeroMei>) {
+  if (a.numero_registro) return { rotulo: 'REG.', numero: a.numero_registro }
+  if (a.numero_dbe) return { rotulo: 'DBE', numero: a.numero_dbe }
+  if (a.numero_viabilidade) return { rotulo: 'VIAB.', numero: a.numero_viabilidade }
+  return null
 }
 
 /**
  * Status calculado pelas etapas (igual aos Processos Societários):
- * todas concluídas → Concluído; alguma iniciada → Em andamento; nada iniciado → Pendente de Início.
- * "Desistiu" só muda à mão.
+ * todas concluídas → Concluído; algum número informado ou etapa iniciada → Em andamento;
+ * nada iniciado → Pendente de Início. "Desistiu" só muda à mão.
  */
-export function statusAutomatico(a: Pick<AlteracaoMei, CampoEtapaMei | 'status' | 'itens'>): StatusAlteracaoMei {
+export function statusAutomatico(a: Pick<AlteracaoMei, CampoEtapaMei | CampoNumeroMei | 'status'>): StatusAlteracaoMei {
   if (a.status === 'desistiu') return 'desistiu'
   if (ETAPAS_MEI.every((e) => etapaConcluida(e, a))) return 'concluido'
-  const iniciou = ETAPAS_MEI.some((e) => a[e.campo] !== 'pendente' && !(a[e.campo] === 'nao_se_aplica' && !etapaExigida(e, a.itens)))
+  const iniciou = Boolean(protocoloAtual(a)) || ETAPAS_MEI.some((e) => a[e.campo] !== e.opcoes[0].value)
   if (iniciou) return 'andamento'
   return a.status === 'concluido' ? 'pendente' : a.status
 }
@@ -317,6 +301,8 @@ export function resumoTexto(a: AlteracaoMei, cliente: Pick<ClienteMei, 'razao_so
     if (a.telefone) linhas.push(`• Telefone: ${at?.telefone ?? '—'} → ${a.telefone}`)
   }
   if (tem('outros')) linhas.push(`• Outros: ${a.outros_descricao ?? '—'}`)
+  const protocolos = ETAPAS_MEI.filter((e) => e.numero && a[e.numero.campo]).map((e) => `${e.numero!.label}: ${a[e.numero!.campo]}`)
+  if (protocolos.length) linhas.push('', ...protocolos)
   return linhas.join('\n')
 }
 
@@ -343,12 +329,14 @@ export const alteracaoVazia = (cliente_id = ''): Omit<AlteracaoMei, 'id'> => ({
   email: null,
   telefone: null,
   outros_descricao: null,
-  status_documentos: 'pendente',
-  status_viabilidade: 'nao_se_aplica',
-  status_portal: 'pendente',
+  status_viabilidade: 'pendente',
+  status_dbe: 'pendente',
+  status_registro: 'pendente_envio',
   status_ccmei: 'pendente',
-  status_inscricoes: 'nao_se_aplica',
   status_cliente: 'pendente',
+  numero_viabilidade: null,
+  numero_dbe: null,
+  numero_registro: null,
   observacoes: null,
 })
 
