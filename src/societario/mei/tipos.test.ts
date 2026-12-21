@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ajustarEtapas, alteracaoVazia, avisos, codigoCnae, diferencaCnaes, faseAtual, resumoTexto, statusAutomatico, type AlteracaoMei } from './tipos'
+import { alteracaoVazia, avisos, codigoCnae, diferencaCnaes, faseAtual, protocoloAtual, resumoTexto, statusAutomatico, type AlteracaoMei } from './tipos'
 
 const nova = (extra: Partial<AlteracaoMei> = {}): AlteracaoMei => ({ id: 'x', ...alteracaoVazia('c1'), ...extra })
 
@@ -14,23 +14,24 @@ describe('alteração de MEI', () => {
     expect(diferencaCnaes(['4713002 - X', '9602-5-01'], ['9602-5-01', '4781-4-00'])).toEqual({ incluidos: ['4781-4-00'], excluidos: ['4713-0-02'] })
   })
 
-  it('etapas opcionais seguem os itens marcados', () => {
-    const a = ajustarEtapas(nova({ itens: ['endereco'] }))
-    expect(a.status_viabilidade).toBe('pendente')
-    expect(a.status_inscricoes).toBe('pendente')
-    const b = ajustarEtapas({ ...a, itens: ['contato'] })
-    expect(b.status_viabilidade).toBe('nao_se_aplica')
-    expect(b.status_inscricoes).toBe('nao_se_aplica')
-  })
-
-  it('status automático', () => {
+  it('status automático e fase atual', () => {
     const a = nova({ itens: ['contato'] })
     expect(statusAutomatico(a)).toBe('pendente')
-    expect(statusAutomatico({ ...a, status_documentos: 'ok' })).toBe('andamento')
-    const tudo = { ...a, status_documentos: 'ok', status_portal: 'ok', status_ccmei: 'emitido', status_cliente: 'enviado' }
+    expect(faseAtual(a)?.label).toBe('Viabilidade')
+    expect(statusAutomatico({ ...a, numero_viabilidade: 'SPN2633893093' })).toBe('andamento')
+    expect(statusAutomatico({ ...a, status_viabilidade: 'em_analise' })).toBe('andamento')
+    const viab = { ...a, status_viabilidade: 'nao_se_aplica' }
+    expect(faseAtual(viab)?.label).toBe('DBE')
+    const tudo = { ...viab, status_dbe: 'ok', status_registro: 'concluido', status_ccmei: 'emitido', status_cliente: 'enviado' }
     expect(statusAutomatico(tudo)).toBe('concluido')
     expect(faseAtual(tudo)).toBeNull()
     expect(statusAutomatico({ ...tudo, status: 'desistiu' })).toBe('desistiu')
+  })
+
+  it('protocolo mais avançado', () => {
+    expect(protocoloAtual(nova())).toBeNull()
+    expect(protocoloAtual(nova({ numero_viabilidade: 'A', numero_dbe: 'B' }))).toEqual({ rotulo: 'DBE', numero: 'B' })
+    expect(protocoloAtual(nova({ numero_viabilidade: 'A', numero_registro: 'C' }))).toEqual({ rotulo: 'REG.', numero: 'C' })
   })
 
   it('avisa campos faltando e limite de 15 secundários', () => {
@@ -42,8 +43,9 @@ describe('alteração de MEI', () => {
   })
 
   it('monta o resumo', () => {
-    const t = resumoTexto(nova({ itens: ['nome_fantasia'], novo_nome_fantasia: 'NOVO', atual: null }), { razao_social: 'JOAO', cnpj: '12345678000195' })
+    const t = resumoTexto(nova({ itens: ['nome_fantasia'], novo_nome_fantasia: 'NOVO', atual: null, numero_dbe: 'DBE123' }), { razao_social: 'JOAO', cnpj: '12345678000195' })
     expect(t).toContain('12.345.678/0001-95')
+    expect(t).toContain('DBE123')
     expect(t).toContain('→ NOVO')
   })
 })

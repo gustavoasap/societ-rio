@@ -27,26 +27,26 @@ import { Field, Info, Modal, Section, Select } from '../../components/ui'
 import { UFS } from '../legalizacao/tipos'
 import { OPCOES_PADRAO, gerarObjetoSocial } from '../gerador'
 import {
-  ETAPAS_MEI,
   FORMAS_ATUACAO,
   ITENS_ALTERACAO,
   MAX_CNAES_SECUNDARIOS,
   STATUS_ALTERACAO,
-  ajustarEtapas,
   alteracaoVazia,
   avisos,
   codigoCnae,
   diferencaCnaes,
-  etapaExigida,
   resumoTexto,
   statusAutomatico,
   type AlteracaoMei,
+  type CampoEtapaMei,
+  type CampoNumeroMei,
   type ClienteMei,
   type DadosAtuaisMei,
   type ItemAlteracao,
 } from './tipos'
 import { carregarTabelaCnae } from './tabelaCnae'
 import { DocumentosMei } from './DocumentosMei'
+import { EtapasMei } from './EtapasMei'
 import { enviarDocumentosMei } from './documentosMei'
 
 type Rascunho = Omit<AlteracaoMei, 'id'> & { id?: string }
@@ -152,17 +152,17 @@ export function AlteracaoMeiForm({
   function alternarItem(i: ItemAlteracao) {
     setA((p) => {
       const itens = p.itens.includes(i) ? p.itens.filter((x) => x !== i) : [...p.itens, i]
-      const r = ajustarEtapas({ ...p, itens })
+      const r = { ...p, itens }
       // Ao marcar CNAEs, começa pelo cadastro atual (é só incluir/excluir)
       if (i === 'cnaes' && itens.includes(i) && !p.cnae_principal && !p.cnaes_secundarios.length && p.atual) {
         r.cnae_principal = p.atual.cnae_principal
         r.cnaes_secundarios = p.atual.cnaes_secundarios
       }
-      return { ...r, status: statusAutomatico(r) }
+      return r
     })
   }
 
-  function mudarEtapa(campo: (typeof ETAPAS_MEI)[number]['campo'], valor: string) {
+  function mudarEtapa(campo: CampoEtapaMei | CampoNumeroMei, valor: string | null) {
     setA((p) => {
       const r = { ...p, [campo]: valor }
       const status = statusAutomatico(r)
@@ -224,12 +224,14 @@ export function AlteracaoMeiForm({
       email: tem2('contato') ? limpo(a.email)?.toLowerCase() ?? null : null,
       telefone: tem2('contato') ? limpo(a.telefone) : null,
       outros_descricao: tem2('outros') ? limpo(a.outros_descricao) : null,
-      status_documentos: a.status_documentos,
       status_viabilidade: a.status_viabilidade,
-      status_portal: a.status_portal,
+      status_dbe: a.status_dbe,
+      status_registro: a.status_registro,
       status_ccmei: a.status_ccmei,
-      status_inscricoes: a.status_inscricoes,
       status_cliente: a.status_cliente,
+      numero_viabilidade: limpo(a.numero_viabilidade),
+      numero_dbe: limpo(a.numero_dbe),
+      numero_registro: limpo(a.numero_registro),
       observacoes: limpo(a.observacoes),
     }
     const res = a.id
@@ -346,6 +348,15 @@ export function AlteracaoMeiForm({
               !consultando && <p className="text-xs text-slate-400">Clique em “Consultar a Receita” para trazer os dados atuais.</p>
             )}
           </div>
+        )}
+      </Section>
+
+      <Section icone={ListChecks} cor="emerald" title="Etapas e números de protocolo">
+        <EtapasMei compacto valores={a} onEtapa={mudarEtapa} onNumero={mudarEtapa} />
+        {a.status === 'concluido' && (
+          <Field label="Data de conclusão" className="mt-3 max-w-xs">
+            <CampoData value={a.data_conclusao} onChange={(v) => set('data_conclusao', v || null)} />
+          </Field>
         )}
       </Section>
 
@@ -566,20 +577,6 @@ export function AlteracaoMeiForm({
         </Section>
       )}
 
-      <Section icone={ListChecks} cor="emerald" title="Acompanhamento">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {ETAPAS_MEI.map((e) => (
-            <Field key={e.campo} label={e.label + (etapaExigida(e, a.itens) ? '' : ' (opcional)')}>
-              <Select value={a[e.campo]} onChange={(v) => mudarEtapa(e.campo, v)} opcoes={e.opcoes} />
-            </Field>
-          ))}
-          {a.status === 'concluido' && (
-            <Field label="Data de conclusão">
-              <CampoData value={a.data_conclusao} onChange={(v) => set('data_conclusao', v || null)} />
-            </Field>
-          )}
-        </div>
-      </Section>
 
       {listaAvisos.length > 0 && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">

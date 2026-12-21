@@ -9,20 +9,22 @@ import { Select } from '../../components/ui'
 import { AlteracaoMeiForm } from './AlteracaoMeiForm'
 import { carregarTabelaCnae } from './tabelaCnae'
 import { DocumentosMei } from './DocumentosMei'
+import { EtapasMei } from './EtapasMei'
 import { BUCKET_MEI } from './documentosMei'
 import {
   BASE_LEGAL,
   ETAPAS_MEI,
   ITENS_ALTERACAO,
   STATUS_ALTERACAO,
-  etapaExigida,
   faseAtual,
   labelDe,
   progresso,
+  protocoloAtual,
   resumoTexto,
   statusAutomatico,
   type AlteracaoMei as Registro,
   type CampoEtapaMei,
+  type CampoNumeroMei,
   type ClienteMei,
   type StatusAlteracaoMei,
 } from './tipos'
@@ -32,20 +34,9 @@ const CORES_SELECT: Record<string, string> = {
   andamento: 'border-brand-200 bg-brand-50 text-brand-700 hover:border-brand-300',
   concluido: 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:border-emerald-300',
   desistiu: 'border-slate-300 bg-slate-100 text-slate-600 hover:border-slate-400',
-  ok: 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:border-emerald-300',
-  indeferido: 'border-rose-200 bg-rose-50 text-rose-700 hover:border-rose-300',
   neutro: 'border-slate-200 bg-slate-50 text-slate-500',
-  andamento_etapa: 'border-sky-200 bg-sky-50 text-sky-700 hover:border-sky-300',
 }
 const classeSelect = (cor: string) => `w-full rounded-full border py-1 pl-2.5 text-[0.8125rem] font-semibold outline-none transition ${CORES_SELECT[cor] ?? CORES_SELECT.neutro}`
-
-function corEtapa(e: (typeof ETAPAS_MEI)[number], valor: string) {
-  if (valor === 'nao_se_aplica') return 'neutro'
-  if (e.concluido.includes(valor)) return 'ok'
-  if (valor === 'indeferido' || valor === 'pendencia') return 'indeferido'
-  if (valor === 'pendente') return 'pendente'
-  return 'andamento_etapa'
-}
 
 const CARTOES: { status: StatusAlteracaoMei; icone: typeof Clock3; gradiente: string }[] = [
   { status: 'pendente', icone: Clock3, gradiente: 'from-amber-400 to-orange-500' },
@@ -115,7 +106,7 @@ export function AlteracaoMei({ session }: { session: Session }) {
       if (filtroStatus && r.status !== filtroStatus) return false
       if (!termo) return true
       const c = clienteDe(r.cliente_id)
-      const texto = [c?.razao_social, c?.nome_fantasia, String(c?.codigo ?? ''), r.nova_razao_social, r.novo_nome_fantasia, ...r.itens.map(rotuloItem)]
+      const texto = [c?.razao_social, c?.nome_fantasia, String(c?.codigo ?? ''), r.nova_razao_social, r.novo_nome_fantasia, r.numero_viabilidade, r.numero_dbe, r.numero_registro, ...r.itens.map(rotuloItem)]
         .filter(Boolean)
         .join(' ')
         .toLowerCase()
@@ -130,7 +121,7 @@ export function AlteracaoMei({ session }: { session: Session }) {
     setExpandidos(new Set())
   }
 
-  async function atualizar(r: Registro, campo: CampoEtapaMei | 'status', valor: string) {
+  async function atualizar(r: Registro, campo: CampoEtapaMei | CampoNumeroMei | 'status', valor: string | null) {
     const mudancas: Partial<Registro> = { [campo]: valor }
     const novo = campo === 'status' ? (valor as StatusAlteracaoMei) : statusAutomatico({ ...r, ...mudancas })
     if (novo !== r.status) {
@@ -308,7 +299,7 @@ export function AlteracaoMei({ session }: { session: Session }) {
         <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200/70">
           <div className="relative min-w-60 flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input className="input pl-10" placeholder="Buscar por empresa, CNPJ, código, novo nome ou tipo de alteração..." value={busca} onChange={(e) => setBusca(e.target.value)} />
+            <input className="input pl-10" placeholder="Buscar por empresa, CNPJ, código, nº de protocolo, novo nome ou tipo de alteração..." value={busca} onChange={(e) => setBusca(e.target.value)} />
           </div>
           {filtroStatus && (
             <button className="btn-ghost btn-sm" onClick={() => setFiltroStatus('')}>
@@ -325,13 +316,13 @@ export function AlteracaoMei({ session }: { session: Session }) {
           <table className="w-full min-w-[56rem] text-sm">
             <thead className="bg-slate-50 text-left text-xs font-semibold tracking-wide text-slate-500 uppercase">
               <tr>
-                <th className="w-8 px-3 py-3" />
                 <th className="px-3 py-3">Empresa</th>
+                <th className="px-3 py-3">Nº protocolo</th>
                 <th className="px-3 py-3">O que altera</th>
                 <th className="px-3 py-3">Fase atual</th>
                 <th className="px-3 py-3">Início</th>
                 <th className="w-52 px-3 py-3">Status</th>
-                <th className="w-28 px-3 py-3 text-right">Ações</th>
+                <th className="w-48 px-3 py-3 text-right">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -353,15 +344,11 @@ export function AlteracaoMei({ session }: { session: Session }) {
                 const c = clienteDe(r.cliente_id)
                 const fase = faseAtual(r)
                 const aberto = expandidos.has(r.id)
+                const protocolo = protocoloAtual(r)
                 const dias = r.status === 'concluido' || r.status === 'desistiu' ? null : diasDesde(r.data_inicio)
                 return (
                   <Fragment key={r.id}>
                     <tr className="align-top hover:bg-slate-50/60">
-                      <td className="px-3 py-3">
-                        <button className="icon-btn h-7 w-7" onClick={() => alternar(r.id)} aria-label={aberto ? 'Recolher etapas' : 'Ver etapas'}>
-                          <ChevronDown className={`h-4 w-4 transition ${aberto ? 'rotate-180' : ''}`} />
-                        </button>
-                      </td>
                       <td className="px-3 py-3">
                         <div className="font-semibold text-slate-800">
                           <span className="mr-1 font-mono text-xs text-slate-400">{String(c?.codigo ?? '').padStart(3, '0')}</span>
@@ -377,6 +364,16 @@ export function AlteracaoMei({ session }: { session: Session }) {
                             <Paperclip className="h-3 w-3" />
                             {qtdDocs.get(r.id)} documento(s)
                           </button>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 font-mono text-sm whitespace-nowrap text-slate-700">
+                        {protocolo ? (
+                          <>
+                            <span className="mr-1.5 font-sans text-[0.6875rem] font-bold text-brand-500">{protocolo.rotulo}</span>
+                            {protocolo.numero}
+                          </>
+                        ) : (
+                          <span className="text-slate-300">—</span>
                         )}
                       </td>
                       <td className="px-3 py-3">
@@ -418,7 +415,15 @@ export function AlteracaoMei({ session }: { session: Session }) {
                         <Select value={r.status} onChange={(v) => atualizar(r, 'status', v)} opcoes={STATUS_ALTERACAO} className={classeSelect(r.status)} />
                       </td>
                       <td className="px-3 py-3">
-                        <div className="flex justify-end gap-1">
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            className={`btn-sm btn ${aberto ? 'bg-brand-600 text-white' : 'bg-brand-50 text-brand-700 hover:bg-brand-100'}`}
+                            onClick={() => alternar(r.id)}
+                            title="Etapas, números de protocolo e documentos"
+                          >
+                            {aberto ? 'Recolher' : 'Expandir'}
+                            <ChevronDown className={`h-3.5 w-3.5 transition ${aberto ? 'rotate-180' : ''}`} />
+                          </button>
                           <button className="icon-btn" title="Copiar resumo" onClick={() => copiar(r)}>
                             <ClipboardCopy className="h-4 w-4" />
                           </button>
@@ -433,19 +438,9 @@ export function AlteracaoMei({ session }: { session: Session }) {
                     </tr>
                     {aberto && (
                       <tr className="bg-slate-50/60">
-                        <td />
-                        <td colSpan={6} className="px-3 pt-1 pb-4">
-                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                            {ETAPAS_MEI.map((e) => (
-                              <label key={e.campo} className="block">
-                                <span className="mb-1 block text-xs font-semibold text-slate-600">
-                                  {e.label}
-                                  {!etapaExigida(e, r.itens) && <span className="font-normal text-slate-400"> (opcional)</span>}
-                                </span>
-                                <Select value={r[e.campo]} onChange={(v) => atualizar(r, e.campo, v)} opcoes={e.opcoes} className={classeSelect(corEtapa(e, r[e.campo]))} />
-                              </label>
-                            ))}
-                          </div>
+                        <td colSpan={7} className="px-3 pt-1 pb-4">
+                          <div className="mb-2 text-xs font-bold tracking-wide text-slate-500 uppercase">Etapas e números de protocolo</div>
+                          <EtapasMei valores={r} onEtapa={(campo, v) => atualizar(r, campo, v)} onNumero={(campo, v) => atualizar(r, campo, v)} />
                           {r.observacoes && <p className="mt-3 text-xs whitespace-pre-line text-slate-600">Obs.: {r.observacoes}</p>}
                           <div className="mt-4">
                             <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-600">
