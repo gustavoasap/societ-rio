@@ -46,10 +46,20 @@ const norm = (s: string) =>
     .trim()
 
 export function planoDe(dados: DadosGer): ContaPlano[] {
-  return montarPlano(
-    dados.bases.filter((b) => b.tipo === 'balancete' && b.balancete).map((b) => b.balancete!),
-    dados.mapa,
-  )
+  const bals = dados.bases.filter((b) => b.tipo === 'balancete' && b.balancete).map((b) => b.balancete!)
+  // contas que só aparecem no razão (com código): entram no plano e são classificadas pela conta mãe do balancete
+  const conhecidas = new Set(bals.flatMap((b) => b.map((k) => k.cls)))
+  const extras = new Map<string, ContaBal>()
+  for (const b of dados.bases)
+    if (b.tipo === 'razao')
+      for (const k of b.razao ?? []) {
+        if (!k.cls || conhecidas.has(k.cls)) continue
+        const mov = Object.values(k.meses).reduce((t, m) => t + m.d - m.c, 0)
+        const e = extras.get(k.cls) ?? { cls: k.cls, cod: '', nome: `Conta ${k.cls} (só no razão)`, ant: 0, d: 0, c: 0, atual: 0, sint: false }
+        e.atual = r2(e.atual + mov)
+        extras.set(k.cls, e)
+      }
+  return montarPlano(extras.size ? [...bals, [...extras.values()]] : bals, dados.mapa)
 }
 
 /** Contas analíticas (as sintéticas somam as filhas e ficariam em dobro). */
@@ -104,7 +114,8 @@ export function movimentoDoPeriodo(dados: DadosGer, plano: ContaPlano[], ini: st
     for (const k of z.razao!) {
       const m = k.meses[ym]
       if (!m) continue
-      const cls = porNome.get(norm(k.conta))
+      // pelo código da conta (razão com uma conta por aba) ou, sem código, pelo nome igual ao do balancete
+      const cls = k.cls && fol.some((c) => c.cls === k.cls) ? k.cls : porNome.get(norm(k.conta))
       if (!cls) {
         semConta++
         continue
@@ -231,36 +242,65 @@ export function dreDoMovimento(mov: Movimento, plano: ContaPlano[]): Dre {
   return montarDre((g) => tot.get(g) ?? 0, contas, mov.fonte, true)
 }
 
-/** DRE a partir do arquivo de DRE (só as linhas principais). */
+/** DRE a partir do arquivo de DRE (linhas principais e, quando houver, os grupos de despesa). */
 export function dreDoArquivo(linhas: LinhaDreLida[], fonte: string): Dre {
-  const t = (s: string) => norm(s)
+  // compara sem espaços: os relatórios trazem "R E S U L T A D O" e "RESULT ADO"
+  const t = (s: string) => norm(s).replace(/ /g, '')
   const achar = (re: RegExp, excluir?: RegExp) => linhas.find((l) => re.test(t(l.desc)) && !(excluir && excluir.test(t(l.desc))))
   const val = (re: RegExp, excluir?: RegExp) => {
     const l = achar(re, excluir)
-    return l ? l.valor : null
+    return l ? Math.abs(l.valor) : null
   }
-  const abs = (v: number | null) => (v === null ? null : Math.abs(v))
-  const rb = abs(val(/receita (operacional )?bruta|faturamento bruto|receita bruta de vendas/)) ?? 0
-  const ded = abs(val(/deduc/)) ?? 0
-  const rlArq = abs(val(/receita (operacional )?liquida/))
-  const custos = abs(val(/^(\(-\) )?custo|custos? d[aeo]s? (mercadorias|produtos|servicos)|cmv|cpv/)) ?? 0
-  const despOp = abs(val(/despesas operacionais|despesas gerais e administrativas|despesas administrativas/)) ?? 0
-  const recFin = abs(val(/receitas financeiras/)) ?? 0
-  const despFin = abs(val(/despesas financeiras/)) ?? 0
-  const ir = abs(val(/provis[aã]o (para|p) (o )?(ir|imposto)|irpj|csll|imposto de renda|contribuicao social/, /antes/)) ?? 0
-  const llLinha = achar(/(lucro|resultado|prejuizo) liquido|resultado do exercicio|lucro do exercicio|prejuizo do exercicio|lucro ou prejuizo/)
-  const rl = rlArq ?? r2(rb - ded)
-  const v: Partial<Record<Grupo, number>> = { receita: rb || r2(rl + ded), deducoes: ded, custos, administrativas: despOp, rec_financeiras: recFin, desp_financeiras: despFin, ir_csll: ir }
+  const rbArq = val(/^(receita(operacional)?bruta|faturamentobruto|receitabrutadevendas)/)
+  const ded = val(/^deduc/) ?? 0
+  const rlArq = val(/^receita(operacional)?liquida/)
+  // a receita bruta do relatório às vezes inclui receitas financeiras; receita líquida + deduções é mais segura
+  const rb = rlArq !== null ? r2(rlArq + ded) : (rbArq ?? 0)
+  const custos = val(/^(custos?$|custos?d[aeo]s?(mercadorias|produtos|servicos)|custodasvendas|cmv|cpv|csp)/) ?? 0
+  const despOp = val(/^(despesas$|despesasoperacionais)/) ?? 0
+  const sub = {
+    vendas: val(/^despesas(comerciais|comvendas|devendas)/),
+    tributos: val(/^despesastributarias/),
+    administrativas: val(/^despesasadministrativas/),
+    pessoal: val(/^despesas(compessoal|depessoal)/),
+    depreciacao: val(/^(depreciacao|despesasdedepreciacao)/),
+  }
+  const recFin = val(/^receitasfinanceiras/) ?? 0
+  const despFin = val(/^despesasfinanceiras/) ?? 0
+  const ir = val(/^(provis[aã]o(para|p)?(o)?(ir|imposto)|irpj|csll|impostoderenda|contribuicaosocial)/, /antes/) ?? 0
+  const outrasRec = val(/^outrasreceitas/) ?? 0
+  const outrasDesp = val(/^outrasdespesas/) ?? 0
+  // despesas operacionais por grupo quando o relatório traz os subtotais; o que sobrar fica em administrativas
+  const somaSub = Object.values(sub).reduce<number>((acc, x) => acc + (x ?? 0), 0)
+  const usaSub = somaSub > 0 && (despOp === 0 || somaSub <= despOp + 0.05)
+  const v: Partial<Record<Grupo, number>> = {
+    receita: rb,
+    deducoes: ded,
+    custos,
+    rec_financeiras: recFin,
+    desp_financeiras: despFin,
+    ir_csll: ir,
+    outras_receitas: outrasRec,
+    outras_despesas: outrasDesp,
+    ...(usaSub
+      ? {
+          vendas: sub.vendas ?? 0,
+          tributos: sub.tributos ?? 0,
+          pessoal: sub.pessoal ?? 0,
+          depreciacao: sub.depreciacao ?? 0,
+          administrativas: r2((sub.administrativas ?? 0) + Math.max(0, despOp - somaSub)),
+        }
+      : { administrativas: despOp }),
+  }
   const d = montarDre((g) => v[g] ?? 0, [], fonte, false)
+  // lucro final: a última linha de resultado do relatório
+  const llLinha = [...linhas].reverse().find((l) => /(lucro|resultado|prejuizo)liquidodoexercicio|resultadodoexercicio|lucrodoexercicio|prejuizodoexercicio|lucrooprejuizo|lucroliquido|resultadoliquido/.test(t(l.desc)))
   if (llLinha) {
     let ll = llLinha.valor
     if (/prejuizo/.test(t(llLinha.desc)) && !/lucro/.test(t(llLinha.desc)) && ll > 0) ll = -ll
-    // ajusta a diferença em "outras" para a DRE fechar com o lucro informado
+    // diferença não explicada pelas linhas lidas fica em "outras", para a DRE fechar com o lucro do relatório
     const dif = r2(ll - d.lucroLiquido)
-    if (!zero(dif)) {
-      const ajustada = montarDre((g) => (g === 'outras_receitas' ? Math.max(0, dif) : g === 'outras_despesas' ? Math.max(0, -dif) : (v[g] ?? 0)), [], fonte, false)
-      return ajustada
-    }
+    if (!zero(dif)) return montarDre((g) => (g === 'outras_receitas' ? (v[g] ?? 0) + Math.max(0, dif) : g === 'outras_despesas' ? (v[g] ?? 0) + Math.max(0, -dif) : (v[g] ?? 0)), [], fonte, false)
   }
   return d
 }
@@ -443,7 +483,8 @@ export function indicadores(dre: Dre | null, bal: Balanco | null, balIni: Balanc
       nome: 'Dívidas de curto prazo',
       valor: ce,
       formato: '%',
-      situacao: faixa(ce, (x) => x <= 0.6, (x) => x <= 0.8),
+      // ter só dívidas de curto prazo é comum em pequenas empresas; só preocupa se o circulante não cobre
+      situacao: ce === null ? 'neutro' : lc !== null && lc < 1 && ce > 0.8 ? 'ruim' : lc !== null && lc < 1.2 && ce > 0.8 ? 'atencao' : 'neutro',
       formula: 'Passivo circulante ÷ (Passivo circulante + Passivo não circulante)',
       oQueE: 'Quanto das dívidas vence nos próximos 12 meses. Quanto maior, mais pressão sobre o caixa.',
       leitura: ce === null ? '—' : `${fmtP(ce, 0)} das dívidas vencem em até 12 meses.`,

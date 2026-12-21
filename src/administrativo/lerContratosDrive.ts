@@ -3,7 +3,7 @@
 import { supabase } from '../lib/supabase'
 import { lerContratoComSocios } from './contratoSocial'
 import { baixarArquivoDrive } from './drive'
-import { completarPeloCep, mesclarSocios, semAcento } from './socios'
+import { completarPeloCep, mesclarSocios, semAcento, camposFaltando, dispensaSocios } from './socios'
 import type { Cliente, SocioCadastro } from './tipos'
 
 /** Ordem de leitura: consolidação e a alteração mais recente primeiro; inteiro teor por último. */
@@ -19,7 +19,8 @@ export function prioridadeContrato(nome: string) {
 /** Sem sócios, ou algum sócio sem CPF, documento ou endereço. */
 export function sociosIncompletos(socios: SocioCadastro[] | null | undefined) {
   const l = socios ?? []
-  return !l.length || l.some((s) => !s.cpf || !s.doc_numero || !s.rua || !s.cep)
+  // Mesmo critério do filtro "Sócios com dados incompletos", sem a cor/raça (o contrato não traz)
+  return !l.length || l.some((s) => camposFaltando(s).some((c) => c !== 'cor/raça'))
 }
 
 export interface DocContrato {
@@ -94,7 +95,7 @@ export async function atualizarSociosDoCliente(c: Cliente, docs: DocContrato[], 
 export async function lerContratosDoDrive(clientes: Cliente[], progresso: (msg: string) => void): Promise<ResultadoLeitura> {
   const r: ResultadoLeitura = { preenchidos: 0, semTexto: 0, semSocios: 0, falhas: [] }
   const porCliente = await contratosDoDrive()
-  const alvos = clientes.filter((c) => c.status !== 'encerrado' && !(c.socios ?? []).length && porCliente.has(c.id))
+  const alvos = clientes.filter((c) => c.status !== 'encerrado' && !dispensaSocios(c) && !(c.socios ?? []).length && porCliente.has(c.id))
   for (let i = 0; i < alvos.length; i++) {
     const c = alvos[i]
     const res = await atualizarSociosDoCliente(c, porCliente.get(c.id)!, (m) =>

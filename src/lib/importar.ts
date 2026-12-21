@@ -10,7 +10,9 @@ export function avisarPortalAtualizado() {
 
 export async function importarModulo<T>(carregar: () => Promise<T>): Promise<T> {
   try {
-    return await carregar()
+    const m = await carregar()
+    if (m == null) throw new Error('Failed to fetch dynamically imported module')
+    return m
   } catch (e) {
     if (RE_CHUNK.test(String(e instanceof Error ? e.message : e))) {
       avisarPortalAtualizado()

@@ -183,3 +183,31 @@ export async function completarPeloCep(lista: SocioCadastro[]) {
     }),
   )
 }
+
+/** Sócio só com nome e CPF (sem endereço, documento nem cor/raça). */
+export const socioSoNomeCpf = (s: SocioCadastro) => ![s.cep, s.rua, s.numero, s.bairro, s.cidade, s.uf, s.doc_numero, s.cor_raca].some((v) => v?.trim())
+
+/** Campos que faltam para o cadastro completo do sócio (complemento é opcional). */
+export function camposFaltando(s: SocioCadastro) {
+  const campos: [string, string | null | undefined][] = [
+    ['nome', s.nome],
+    ['CPF', s.cpf],
+    ['CEP', s.cep],
+    ['rua', s.rua],
+    ['número', s.numero],
+    ['bairro', s.bairro],
+    ['cidade', s.cidade],
+    ['UF', s.uf],
+    ['cor/raça', s.cor_raca],
+    ['documento', s.doc_numero],
+    ['órgão emissor', s.doc_orgao],
+  ]
+  return campos.filter(([, v]) => !v?.trim()).map(([n]) => n)
+}
+
+/** MEI não tem sócios (é o próprio empresário): não entra nos filtros/avisos de sócios faltando. */
+export const dispensaSocios = (c: { regime_tributario?: string | null }) => c.regime_tributario === 'mei'
+
+/** Não precisa de Contrato Social: MEI ou marcado como "desconsiderar contrato" na Base de Clientes. */
+export const dispensaContrato = (c: { regime_tributario?: string | null; contrato_desconsiderado?: boolean | null }) =>
+  dispensaSocios(c) || !!c.contrato_desconsiderado

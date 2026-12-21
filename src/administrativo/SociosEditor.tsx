@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react'
-import { Building2, FileText, FolderSearch, Plus, Trash2, UserRound } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Building2, CloudDownload, FileText, FolderSearch, Plus, Trash2, UserRound } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { mascaraCep, mascaraCpf } from '../lib/format'
 import { consultarCnpj } from '../lib/cnpj'
@@ -7,6 +7,8 @@ import { consultarSerpro } from '../lib/cnpjSerpro'
 import { Field, Modal, Select } from '../components/ui'
 import { CORES_RACA, QUALIFICACOES, type Socio } from '../types'
 import { lerContratoComSocios } from './contratoSocial'
+import { baixarArquivoDrive } from './drive'
+import { prioridadeContrato } from './lerContratosDrive'
 import { TIPOS_DOCUMENTO, completarPeloCep, cpfValido, deProcesso, mesclarSocios, socioVazio } from './socios'
 import type { SocioCadastro } from './tipos'
 
@@ -35,6 +37,7 @@ export function SociosEditor({
   razaoSocial,
   onContrato,
   avisoDrive,
+  clienteId,
 }: {
   socios: SocioCadastro[]
   onChange: (s: SocioCadastro[]) => void
@@ -44,12 +47,28 @@ export function SociosEditor({
   onContrato?: (f: File) => void
   /** Situação do envio ao Drive (mostrada abaixo dos botões) */
   avisoDrive?: string | null
+  /** Cliente já cadastrado: permite ler o Contrato Social que já está salvo no Drive (sem reenviar) */
+  clienteId?: string | null
 }) {
   const [aviso, setAviso] = useState<string | null>(null)
   const [erro, setErro] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState<string | null>(null)
   const [procurando, setProcurando] = useState(false)
   const arquivo = useRef<HTMLInputElement>(null)
+  // Contratos já salvos no Drive deste cliente (o mais recente/consolidado primeiro)
+  const [noDrive, setNoDrive] = useState<{ nome: string; drive_id: string }[]>([])
+  useEffect(() => {
+    if (!clienteId) return
+    supabase
+      .from('adm_documentos')
+      .select('nome, drive_id')
+      .eq('cliente_id', clienteId)
+      .eq('tipo', 'contrato')
+      .not('drive_id', 'is', null)
+      .then(({ data }) =>
+        setNoDrive(((data as { nome: string; drive_id: string }[]) ?? []).sort((a, b) => prioridadeContrato(b.nome) - prioridadeContrato(a.nome))),
+      )
+  }, [clienteId])
 
   const alterar = (i: number, campo: keyof SocioCadastro, v: string) => onChange(socios.map((s, j) => (j === i ? { ...s, [campo]: v } : s)))
 
@@ -108,6 +127,33 @@ export function SociosEditor({
     }
   }
 
+  /** Lê o Contrato Social que já está no Drive (tenta até 3 arquivos, do consolidado/alteração mais recente ao original). */
+  async function doContratoDrive() {
+    setErro(null)
+    setAviso(null)
+    setOcupado('drive')
+    let falha: string | null = null
+    try {
+      for (const d of noDrive.slice(0, 3)) {
+        try {
+          setAviso(`Baixando “${d.nome}” do Drive...`)
+          const f = await baixarArquivoDrive(d.drive_id)
+          const { socios: lidos, ocr } = await lerContratoComSocios(f, (m) => setAviso(`Lendo “${d.nome}”: ${m}`))
+          if (!lidos.length) continue
+          setAviso(null)
+          await juntar(lidos, `“${d.nome}”${ocr ? ' (lido por OCR — confira)' : ''}`)
+          return
+        } catch (e) {
+          falha = `${d.nome}: ${e instanceof Error ? e.message : String(e)}`
+        }
+      }
+      setAviso(null)
+      setErro(falha ?? 'Não encontrei a qualificação dos sócios no contrato salvo no Drive. Envie outro arquivo ou preencha à mão.')
+    } finally {
+      setOcupado(null)
+    }
+  }
+
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2">
@@ -121,6 +167,18 @@ export function SociosEditor({
           <Building2 className="h-3.5 w-3.5" />
           {ocupado === 'receita' ? 'Consultando...' : 'Receita Federal'}
         </button>
+        {noDrive.length > 0 && (
+          <button
+            type="button"
+            className="btn-primary btn-sm"
+            onClick={doContratoDrive}
+            disabled={!!ocupado}
+            title={`Lê o contrato já salvo no Drive: ${noDrive.map((d) => d.nome).join(', ')}`}
+          >
+            <CloudDownload className="h-3.5 w-3.5" />
+            {ocupado === 'drive' ? 'Lendo contrato do Drive...' : 'Contrato salvo no Drive'}
+          </button>
+        )}
         <button
           type="button"
           className="btn-secondary btn-sm"
@@ -129,7 +187,7 @@ export function SociosEditor({
           title="Lê nome, CPF, documento e endereço do primeiro parágrafo do contrato"
         >
           <FileText className="h-3.5 w-3.5" />
-          {ocupado === 'contrato' ? 'Lendo contrato...' : 'Contrato Social (PDF/Word)'}
+          {ocupado === 'contrato' ? 'Lendo contrato...' : noDrive.length ? 'Enviar outro contrato (PDF/Word)' : 'Contrato Social (PDF/Word)'}
         </button>
         <input
           ref={arquivo}

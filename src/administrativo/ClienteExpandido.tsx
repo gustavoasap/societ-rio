@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Building2, Check, CircleDollarSign, History, Plus, Trash2 } from 'lucide-react'
+import { Building2, Check, CircleDollarSign, History, PauseCircle, PlayCircle, Plus, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { formatarData, lerNumeroBR, moedaDigitada } from '../lib/format'
 import { CampoData, CampoMes } from '../components/CampoData'
@@ -44,6 +44,8 @@ const COR_STATUS_SELECT: Record<StatusCliente, string> = {
   encerrado: 'border-slate-200 bg-slate-100 text-slate-600',
 }
 
+const MOTIVOS_SUSPENSAO = ['Falta de pagamento', 'A pedido do cliente', 'Documentação pendente', 'Outro']
+
 function Cartao({ numero, titulo, ok, cor, children }: { numero: number; titulo: string; ok: boolean; cor: string; children: React.ReactNode }) {
   return (
     <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-3">
@@ -61,6 +63,7 @@ export function ClienteExpandido({
   vigente,
   onCampo,
   onStatus,
+  onSuspender,
   onHonorario,
 }: {
   cliente: Cliente
@@ -68,15 +71,18 @@ export function ClienteExpandido({
   /** Grava um campo do cliente (certificado, procuração, onboarding, data de assinatura). */
   onCampo: (campo: keyof Cliente, valor: string | null) => void
   onStatus: (status: StatusCliente) => void
+  /** Suspende (motivo e data) ou reativa (motivo null) o cliente. */
+  onSuspender: (motivo: string | null, data: string | null) => void
   /** Chamado depois de gravar um honorário, para recarregar a lista. */
   onHonorario: () => void
 }) {
   const [historico, setHistorico] = useState<Honorario[]>([])
-  const [form, setForm] = useState<{ valor: string; inicio: string; dia: string; descricao: string } | null>(null)
+  const [form, setForm] = useState<{ valor: string; abertura: string; inicio: string; dia: string; descricao: string } | null>(null)
   const [erro, setErro] = useState<string | null>(null)
   const [semForm, setSemForm] = useState<string | null>(null)
   const [salvando, setSalvando] = useState(false)
   const [detalhes, setDetalhes] = useState(false)
+  const [suspensao, setSuspensao] = useState<{ motivo: string; outro: string; data: string } | null>(null)
 
   const carregarHistorico = useCallback(async () => {
     const { data } = await supabase.from('adm_honorarios').select('*').eq('cliente_id', c.id).order('vigencia_inicio', { ascending: false })
@@ -91,6 +97,8 @@ export function ClienteExpandido({
     setErro(null)
     setForm({
       valor: vigente ? moedaDigitada(String(vigente.valor).replace('.', ',')) : '',
+      // Sempre traz a data de abertura da empresa (Base de Clientes); se faltar, dá para informar aqui
+      abertura: c.data_abertura ?? '',
       // Competência a partir da qual vale: reajuste no mês seguinte; primeiro honorário no mês atual
       inicio: vigente ? somarMes(mesHoje(), 1) : mesHoje(),
       dia: String(vigente?.dia_vencimento ?? 10),
@@ -119,6 +127,13 @@ export function ClienteExpandido({
     })
     setSalvando(false)
     if (error) return setErro(error.message)
+    if ((form.abertura || null) !== (c.data_abertura ?? null)) {
+      const { error: e2 } = await supabase
+        .from('adm_clientes')
+        .update({ data_abertura: form.abertura || null })
+        .eq('id', c.id)
+      if (e2) return setErro(`Honorário gravado, mas a data de abertura não: ${e2.message}`)
+    }
     setForm(null)
     if (c.sem_honorario) await marcarSemHonorario(c.id, false)
     carregarHistorico()
@@ -225,6 +240,90 @@ export function ClienteExpandido({
         )}
       </div>
 
+      {!encerrado && (
+        <div
+          className={`mt-3 rounded-xl border p-3 text-sm ${c.suspenso_em ? 'border-orange-200 bg-orange-50 text-orange-900' : 'border-slate-100 bg-slate-50/60'}`}
+        >
+          {c.suspenso_em ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <PauseCircle className="h-4 w-4 text-orange-600" />
+              <span>
+                <b>Cliente suspenso</b> desde {formatarData(c.suspenso_em)}
+                {c.suspenso_motivo ? ` · ${c.suspenso_motivo}` : ''}
+                <span className="block text-xs text-orange-700">
+                  Não gera honorário enquanto suspenso. Ao reativar, os meses desde a suspensão voltam a ser cobrados.
+                </span>
+              </span>
+              <span className="flex-1" />
+              <button
+                className="btn-secondary btn-sm bg-white"
+                onClick={() =>
+                  confirm(
+                    `Reativar ${c.razao_social}?\n\nEle volta para Clientes ativos e os honorários desde ${formatarData(c.suspenso_em!)} voltam a ser cobrados.`,
+                  ) && onSuspender(null, null)
+                }
+              >
+                <PlayCircle className="h-3.5 w-3.5" />
+                Reativar cliente
+              </button>
+            </div>
+          ) : suspensao ? (
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="block">
+                <span className="mb-1 block text-[0.6875rem] font-semibold text-slate-500">Motivo da suspensão</span>
+                <Select
+                  value={suspensao.motivo}
+                  onChange={(v) => setSuspensao({ ...suspensao, motivo: v })}
+                  opcoes={MOTIVOS_SUSPENSAO.map((m) => ({ value: m, label: m }))}
+                  className="input w-56 py-1.5 text-sm"
+                />
+              </label>
+              {suspensao.motivo === 'Outro' && (
+                <label className="block">
+                  <span className="mb-1 block text-[0.6875rem] font-semibold text-slate-500">Qual?</span>
+                  <input
+                    className="input w-64 py-1.5 text-sm"
+                    value={suspensao.outro}
+                    onChange={(e) => setSuspensao({ ...suspensao, outro: e.target.value })}
+                    placeholder="Descreva o motivo"
+                    autoFocus
+                  />
+                </label>
+              )}
+              <label className="block">
+                <span className="mb-1 block text-[0.6875rem] font-semibold text-slate-500">A partir de</span>
+                <CampoData className="input w-40 py-1.5 text-sm" value={suspensao.data} onChange={(v) => setSuspensao({ ...suspensao, data: v })} />
+              </label>
+              <button
+                className="btn-primary btn-sm"
+                disabled={!suspensao.data || (suspensao.motivo === 'Outro' && !suspensao.outro.trim())}
+                onClick={() => {
+                  onSuspender(suspensao.motivo === 'Outro' ? suspensao.outro.trim() : suspensao.motivo, suspensao.data)
+                  setSuspensao(null)
+                }}
+              >
+                Suspender
+              </button>
+              <button className="btn-secondary btn-sm" onClick={() => setSuspensao(null)}>
+                Cancelar
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-slate-500">Atendimento normal.</span>
+              <span className="flex-1" />
+              <button
+                className="btn-secondary btn-sm hover:text-orange-700"
+                onClick={() => setSuspensao({ motivo: MOTIVOS_SUSPENSAO[0], outro: '', data: new Date().toLocaleDateString('sv-SE') })}
+              >
+                <PauseCircle className="h-3.5 w-3.5" />
+                Suspender cliente
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="mt-3 rounded-xl border border-slate-100 bg-slate-50/60 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -262,7 +361,7 @@ export function ClienteExpandido({
         </div>
 
         {form && (
-          <div className="mt-3 grid items-end gap-2 rounded-xl bg-brand-50 p-3 ring-1 ring-brand-100 sm:grid-cols-[1fr_1fr_7rem_1.5fr_auto]">
+          <div className="mt-3 grid items-end gap-2 rounded-xl bg-brand-50 p-3 ring-1 ring-brand-100 sm:grid-cols-[1fr_12rem_1fr_7rem_1.5fr_auto]">
             <label>
               <span className="mb-1 block text-[0.6875rem] font-semibold text-slate-600">Valor mensal</span>
               <input
@@ -273,6 +372,12 @@ export function ClienteExpandido({
                 onChange={(e) => setForm({ ...form, valor: e.target.value })}
                 onBlur={(e) => setForm({ ...form, valor: moedaDigitada(e.target.value) })}
               />
+            </label>
+            <label>
+              <span className="mb-1 block text-[0.6875rem] font-semibold text-slate-600">
+                Data de abertura{!c.data_abertura && <span className="text-amber-600"> · não informada</span>}
+              </span>
+              <CampoData className="input" value={form.abertura} onChange={(v) => setForm({ ...form, abertura: v })} />
             </label>
             <label>
               <span className="mb-1 block text-[0.6875rem] font-semibold text-slate-600">A partir da competência</span>
@@ -301,12 +406,12 @@ export function ClienteExpandido({
               </button>
             </div>
             {vigente && (
-              <p className="text-xs text-brand-700 sm:col-span-5">
+              <p className="text-xs text-brand-700 sm:col-span-6">
                 Até a competência anterior continua valendo o honorário atual (relatórios e Controle de Honorários usam o valor antigo nesses meses); o
                 histórico é mantido.
               </p>
             )}
-            {erro && <p className="text-xs font-semibold text-rose-600 sm:col-span-5">{erro}</p>}
+            {erro && <p className="text-xs font-semibold text-rose-600 sm:col-span-6">{erro}</p>}
           </div>
         )}
 

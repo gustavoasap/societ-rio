@@ -363,7 +363,7 @@ export const MULTA_MINIMA_SEM_MOVIMENTO = 200
 /** Multa mínima estimada pelo regime da Base de Clientes. */
 export function multaMinimaEstimada(regime: string | null | undefined) {
   if (regime === 'mei') return 20
-  if (regime === 'simples') return 100
+  if (regime?.startsWith('simples')) return 100
   return MULTA_MINIMA_SEM_MOVIMENTO
 }
 
@@ -408,7 +408,7 @@ export function lerMaedDoRecibo(texto: string): MaedLida {
 
 /** Sugestão de classificação tributária pelo regime da Base de Clientes (Tabela 08 do eSocial). */
 export function classTribPorRegime(regime: string | null | undefined) {
-  if (regime === 'simples') return '01'
+  if (regime?.startsWith('simples')) return '01'
   if (regime === 'mei') return '04'
   return '99'
 }

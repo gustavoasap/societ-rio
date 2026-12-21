@@ -10,6 +10,10 @@ import { CampoData } from '../../components/CampoData'
 
 const brl = (v: number | null | undefined) => (v === null || v === undefined ? '' : moedaDigitada(String(v).replace('.', ',')))
 const NOVA_JUNTA = '__nova__'
+const hojeISO = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
 export function CaucaoForm({
   caucao,
@@ -293,15 +297,27 @@ export function CaucaoForm({
           </div>
         </div>
 
-        <div className="grid items-end gap-3 rounded-2xl bg-white p-4 ring-1 ring-slate-200/70 sm:grid-cols-[1fr_12rem]">
+        <div
+          className={`grid items-end gap-3 rounded-2xl p-4 ring-1 sm:grid-cols-[1fr_12rem] ${f.data_apropriacao ? 'bg-emerald-50/60 ring-emerald-200' : 'bg-white ring-slate-200/70'}`}
+        >
           <div className="text-sm">
-            <b className="text-slate-800">Baixa do saldo na contabilidade</b>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Data em que o saldo que sobrou ({res < 0 ? 'prejuízo' : 'lucro'} de {formatarMoeda(Math.abs(res))}) saiu da conta Adiantamento de Clientes -
-              Caução para o resultado. Deixe em branco enquanto o saldo continuar na conta.
+            <label className="flex cursor-pointer items-center gap-2 font-bold text-slate-800">
+              <input
+                id="caucao-transferido"
+                type="checkbox"
+                className="h-4 w-4 accent-emerald-600"
+                checked={!!f.data_apropriacao}
+                onChange={(e) => set('data_apropriacao', e.target.checked ? caucao?.data_apropriacao || hojeISO() : '')}
+              />
+              {res < 0 ? 'Prejuízo' : 'Lucro'} já transferido para o resultado
+            </label>
+            <p className="mt-1 text-xs text-slate-500">
+              {f.data_apropriacao
+                ? `O saldo de ${formatarMoeda(Math.abs(res))} saiu da conta Adiantamento de Clientes - Caução. O cliente vai para a aba Finalizados e não aparece mais a partir do mês seguinte.`
+                : `Marque quando o ${res < 0 ? 'prejuízo' : 'lucro'} de ${formatarMoeda(Math.abs(res))} for transferido para o resultado. Enquanto isso, o saldo continua na conta.`}
             </p>
           </div>
-          <Field label="Data da baixa">
+          <Field label="Data da transferência">
             <CampoData id="caucao-apropriacao" className="input" value={f.data_apropriacao} onChange={(v) => set('data_apropriacao', v)} />
           </Field>
         </div>

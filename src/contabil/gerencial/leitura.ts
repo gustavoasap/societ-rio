@@ -14,6 +14,8 @@ export interface ContaBal {
   d: number
   c: number
   atual: number
+  /** S = sintética, A = analítica, quando o relatório informa. */
+  sint?: boolean
 }
 
 export interface LinhaDreLida {
@@ -24,6 +26,8 @@ export interface LinhaDreLida {
 /** Razão resumido por conta: movimento por mês e os maiores lançamentos. */
 export interface ContaRazao {
   conta: string
+  /** Classificação da conta (quando o razão traz o código), usada para achar a conta no balancete. */
+  cls?: string
   meses: Record<string, { d: number; c: number }>
   top: { data: string; hist: string; d: number; c: number }[]
 }
@@ -64,17 +68,47 @@ export function periodoDoCabecalho(texto: string): { ini: string; fim: string } 
   return null
 }
 
+/** Tipo pelo título do relatório. */
+export function tipoDoTexto(texto: string): TipoBase | null {
+  const topo = semAcento(texto)
+  if (/balancete/.test(topo)) return 'balancete'
+  if (/demonstra\w*\s+d[oe]\s+resultado|\bdre\b|demonstrativo de resultado/.test(topo)) return 'dre'
+  if (/\braz[aã]o\b|razao analitico|razao contabil/.test(topo)) return 'razao'
+  return null
+}
+
+/** Classificação sem os grupos zerados do fim (1.1.2.04.000 → 1.1.2.04), para achar a conta mãe. */
+export const limparCls = (cls: string) => {
+  const ps = cls.replace(/-/g, '.').split('.')
+  while (ps.length > 1 && /^0+$/.test(ps[ps.length - 1])) ps.pop()
+  return ps.join('.')
+}
+
+/** Junta títulos com letras espaçadas ("R E C E I T A S" → "RECEITAS"). */
+export function juntarLetras(nome: string) {
+  if (!/(?:^|\s)(?:\p{Lu}\s){3,}/u.test(nome)) return nome
+  return nome
+    .split(' ')
+    .reduce<string[]>((acc, t) => {
+      const ant = acc[acc.length - 1]
+      if (/^\p{Lu}$/u.test(t) && ant !== undefined && /^\p{Lu}+$/u.test(ant)) acc[acc.length - 1] = ant + t
+      else acc.push(t)
+      return acc
+    }, [])
+    .join(' ')
+}
+
+export const limparContas = (contas: ContaBal[]): ContaBal[] => contas.map((k) => ({ ...k, cls: limparCls(k.cls), nome: juntarLetras(k.nome) }))
+
 /** Reconhece o tipo pelo título; sem título, pelas colunas. */
 export function tipoDoArquivo(celulas: Celula[][]): TipoBase | null {
-  const topo = semAcento(
+  const pelo = tipoDoTexto(
     celulas
       .slice(0, 12)
       .map((l) => l.map(textoDe).join(' '))
       .join(' '),
   )
-  if (/balancete/.test(topo)) return 'balancete'
-  if (/demonstra\w*\s+do\s+resultado|\bdre\b|demonstrativo de resultado/.test(topo)) return 'dre'
-  if (/\braz[aã]o\b|razao analitico|razao contabil/.test(topo)) return 'razao'
+  if (pelo) return pelo
   for (const l of celulas.slice(0, 60)) {
     const ns = l.map(normalizar)
     const tem = (re: RegExp) => ns.some((n) => re.test(n))
@@ -167,7 +201,7 @@ export function lerBalancete(celulas: Celula[][]): { contas: ContaBal[]; avisos:
     }
   }
   if (corrigidos) avisos.push(`${corrigidos} saldo(s) sem indicação D/C tiveram o sinal deduzido pela movimentação.`)
-  return { contas, avisos }
+  return { contas: limparContas(contas), avisos }
 }
 
 // ---------------------------------------------------------------- DRE
@@ -222,6 +256,83 @@ export function lerRazaoGeral(celulas: Celula[][]): { contas: ContaRazao[]; ini:
   const avisos = [...r.avisos]
   if (r.contas.length <= 1) avisos.push('O razão parece ter uma conta só. Para o relatório gerencial, exporte o razão de todas as contas (ou ao menos das contas de resultado).')
   return { contas: [...por.values()], ini: datas[0] ?? '', fim: datas[datas.length - 1] ?? '', avisos }
+}
+
+const RE_CLS_RAZAO = /^\d+(?:\.\d+){2,}$/
+
+/**
+ * Razão com uma conta por aba (ex.: "Razão Analítico Conta Completa"): cada aba tem o próprio cabeçalho
+ * (as colunas mudam de posição) e a conta vem pelo código na coluna "Conta Completa".
+ */
+export function lerRazaoAbas(abas: { nome: string; celulas: Celula[][] }[]): { contas: ContaRazao[]; ini: string; fim: string; avisos: string[] } {
+  const por = new Map<string, ContaRazao>()
+  const avisos: string[] = []
+  let semConta = 0
+  const datas: string[] = []
+  for (const aba of abas) {
+    if (!aba.celulas.some((l) => l.some((v) => dataDe(v)))) continue
+    let r: ReturnType<typeof lerRazao>
+    try {
+      r = lerRazao(aba.celulas)
+    } catch {
+      continue
+    }
+    // código da conta: coluna "Conta Completa"/"Conta"/"Classificação"; senão, o primeiro código que aparecer
+    let cls = ''
+    for (const l of aba.celulas) {
+      const c = l.map(textoDe).find((t) => RE_CLS_RAZAO.test(t))
+      if (c) {
+        cls = limparCls(c)
+        break
+      }
+    }
+    const generico = /^(sheet|planilha|plan)\s*\d+$/i.test(aba.nome.trim())
+    const nome = cls || (generico ? '' : aba.nome.trim()) || r.contas[0] || ''
+    if (!nome) {
+      semConta++
+      continue
+    }
+    const k = por.get(nome) ?? { conta: generico || !aba.nome.trim() ? nome : aba.nome.trim(), cls: cls || undefined, meses: {}, top: [] }
+    for (const l of r.lancs) {
+      const ym = l.data.slice(0, 7)
+      const m = k.meses[ym] ?? { d: 0, c: 0 }
+      m.d = r2(m.d + l.d)
+      m.c = r2(m.c + l.c)
+      k.meses[ym] = m
+      k.top.push({ data: l.data, hist: l.hist, d: l.d, c: l.c })
+      datas.push(l.data)
+    }
+    k.top = k.top.sort((a, b) => Math.max(b.d, b.c) - Math.max(a.d, a.c)).slice(0, 15)
+    por.set(nome, k)
+  }
+  if (semConta) avisos.push(`${semConta} aba(s) sem código de conta identificado foram ignoradas.`)
+  datas.sort()
+  return { contas: [...por.values()], ini: datas[0] ?? '', fim: datas[datas.length - 1] ?? '', avisos }
+}
+
+/** Planilha com várias abas: razão com uma conta por aba; nos demais casos, vale a primeira aba. */
+export function lerPlanilhasGerencial(abas: { nome: string; celulas: Celula[][] }[]): ArquivoLido {
+  const comDados = abas.filter((a) => a.celulas.some((l) => l.some((v) => textoDe(v))))
+  if (comDados.length <= 1) return lerArquivoGerencial(comDados[0]?.celulas ?? abas[0]?.celulas ?? [])
+  const tipo = tipoDoArquivo(comDados[0].celulas)
+  const pareceRazao = comDados.filter((a) => {
+    const ns = a.celulas.slice(0, 15).flatMap((l) => l.map(normalizar))
+    return ns.some((n) => /^(data|dt)/.test(n)) && ns.some((n) => /^historico/.test(n))
+  }).length
+  if (tipo === 'razao' || (tipo === null && pareceRazao >= comDados.length / 2)) {
+    const topo = comDados
+      .slice(0, 2)
+      .flatMap((a) => a.celulas.slice(0, 15))
+      .map((l) => l.map(textoDe).join(' '))
+      .join(' ')
+    const per = periodoDoCabecalho(topo)
+    const z = lerRazaoAbas(comDados)
+    if (!z.contas.length) throw new Error('Nenhuma conta com lançamentos encontrada nas abas do razão.')
+    const ini = per?.ini ?? (z.ini ? `${z.ini.slice(0, 7)}-01` : '')
+    const fim = per?.fim ?? (z.fim ? ultimoDiaMes(z.fim.slice(0, 7)) : '')
+    return { tipo: 'razao', ini, fim, razao: z.contas, avisos: [`Razão com ${z.contas.length} conta(s), uma por aba.`, ...z.avisos] }
+  }
+  return lerArquivoGerencial(comDados[0].celulas)
 }
 
 /** Lê o arquivo e devolve tipo, período e conteúdo. */

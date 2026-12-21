@@ -47,6 +47,10 @@ export async function carregarRegras(clienteId: string) {
 const normalizarMov = (m: Movimento): Movimento => ({
   ...m,
   valor: Number(m.valor),
+  desconsiderado: m.desconsiderado ?? false,
+  obs_cliente: m.obs_cliente ?? '',
+  obs_cliente_em: m.obs_cliente_em ?? null,
+  link_id: m.link_id ?? null,
   descricao: m.descricao ?? '',
   documento: m.documento ?? '',
   contrapartida: m.contrapartida ?? '',
@@ -58,7 +62,7 @@ const normalizarMov = (m: Movimento): Movimento => ({
   vinculos: Array.isArray(m.vinculos) ? m.vinculos : [],
 })
 
-const COLS_MOV = 'id, cliente_id, conta_bancaria_id, data, descricao, documento, valor, natureza, chave, contrapartida, historico, complemento, tem_nf, nf_numero, regra_id, arquivo, exportado_em, vinculos'
+const COLS_MOV = 'id, cliente_id, conta_bancaria_id, data, descricao, documento, valor, natureza, chave, contrapartida, historico, complemento, tem_nf, nf_numero, regra_id, arquivo, exportado_em, vinculos, desconsiderado, obs_cliente, obs_cliente_em, link_id'
 
 export async function carregarMovimentos(clienteId: string, ini: string, fim: string) {
   const r = await todas<Movimento>((de, ate) =>
@@ -69,7 +73,7 @@ export async function carregarMovimentos(clienteId: string, ini: string, fim: st
 
 export async function movimentosPendentes(clienteId: string) {
   const r = await todas<Movimento>((de, ate) =>
-    supabase.from('cb_movimentos').select(COLS_MOV).eq('cliente_id', clienteId).eq('contrapartida', '').is('exportado_em', null).order('data').range(de, ate),
+    supabase.from('cb_movimentos').select(COLS_MOV).eq('cliente_id', clienteId).eq('contrapartida', '').eq('desconsiderado', false).is('exportado_em', null).order('data').range(de, ate),
   )
   return r.map(normalizarMov)
 }
@@ -125,7 +129,7 @@ export async function classificarLote(itens: Classificacao[]) {
 
 /** Quantos movimentos sem conta a empresa tem em todos os períodos (e de quando a quando). */
 export async function resumoSemConta(clienteId: string) {
-  const base = () => supabase.from('cb_movimentos').select('data', { count: 'exact' }).eq('cliente_id', clienteId).eq('contrapartida', '')
+  const base = () => supabase.from('cb_movimentos').select('data', { count: 'exact' }).eq('cliente_id', clienteId).eq('contrapartida', '').eq('desconsiderado', false)
   const [a, b] = await Promise.all([base().order('data').limit(1), base().order('data', { ascending: false }).limit(1)])
   if (a.error) throw new Error(a.error.message)
   const ini = (a.data as { data: string }[] | null)?.[0]?.data ?? null
@@ -233,4 +237,128 @@ export async function incluirExcecao(clienteId: string | null, texto: string) {
 export async function excluirExcecao(id: string) {
   const { error } = await supabase.from('cb_excecoes').delete().eq('id', id)
   if (error) throw new Error(error.message)
+}
+
+// ---------- extratos importados ----------
+
+export interface Extrato {
+  conta_bancaria_id: string
+  arquivo: string
+  /** Dia da importação (AAAA-MM-DD, horário de Brasília). */
+  importado: string
+  movimentos: number
+  ini: string
+  fim: string
+  exportados: number
+  baixas: number
+  classificados: number
+  entradas: number
+  saidas: number
+}
+
+/** Extratos importados da empresa, agrupados por conta bancária, arquivo e dia da importação. */
+export async function carregarExtratos(clienteId: string): Promise<Extrato[]> {
+  const { data, error } = await supabase.rpc('cb_extratos', { p_cliente: clienteId })
+  if (error) throw new Error(error.message)
+  return ((data as Extrato[]) ?? []).map((e) => ({ ...e, arquivo: e.arquivo ?? '', entradas: Number(e.entradas), saidas: Number(e.saidas) }))
+}
+
+/** Exclui um extrato inteiro (desfaz as baixas de notas). Os já exportados só saem com `exportados`. */
+export async function excluirExtrato(clienteId: string, e: Extrato, exportados: boolean): Promise<number> {
+  const { data, error } = await supabase.rpc('cb_excluir_extrato', {
+    p_cliente: clienteId,
+    p_conta: e.conta_bancaria_id,
+    p_arquivo: e.arquivo,
+    p_importado: e.importado,
+    p_exportados: exportados,
+  })
+  if (error) throw new Error(error.message)
+  return Number(data) || 0
+}
+
+export const chaveExtrato = (e: Extrato) => `${e.conta_bancaria_id}|${e.arquivo}|${e.importado}`
+
+/** Extratos que parecem repetidos: mesmo período, quantidade e totais de outro extrato importado. */
+export function extratosRepetidos(lista: Extrato[]): Map<string, Extrato[]> {
+  const grupos = new Map<string, Extrato[]>()
+  for (const e of lista) {
+    const k = `${e.ini}|${e.fim}|${e.movimentos}|${e.entradas.toFixed(2)}|${e.saidas.toFixed(2)}`
+    grupos.set(k, [...(grupos.get(k) ?? []), e])
+  }
+  const r = new Map<string, Extrato[]>()
+  for (const g of grupos.values()) if (g.length > 1) for (const e of g) r.set(chaveExtrato(e), g.filter((x) => x !== e))
+  return r
+}
+
+// ---------- saldos (para fechar com o razão) ----------
+
+export interface SaldoConta {
+  conta_bancaria_id: string
+  /** Saldo no fim do dia anterior ao início do período (null = nenhum saldo conhecido nessa conta). */
+  saldo_inicial: number | null
+  base_data: string | null
+  base_origem: 'extrato' | 'manual' | null
+  base_arquivo: string | null
+  /** Último saldo conhecido dentro do período (do extrato ou informado), para conferir. */
+  ext_data: string | null
+  ext_saldo: number | null
+  ext_origem: 'extrato' | 'manual' | null
+}
+
+export async function carregarSaldos(clienteId: string, ini: string, fim: string): Promise<SaldoConta[]> {
+  const { data, error } = await supabase.rpc('cb_saldos_periodo', { p_cliente: clienteId, p_ini: ini, p_fim: fim })
+  if (error) throw new Error(error.message)
+  const num = (v: unknown) => (v === null || v === undefined ? null : Number(v))
+  return ((data as SaldoConta[]) ?? []).map((s) => ({ ...s, saldo_inicial: num(s.saldo_inicial), ext_saldo: num(s.ext_saldo) }))
+}
+
+/** Grava (ou troca) o saldo no fim do dia `data`. */
+export async function salvarSaldo(s: { cliente_id: string; conta_bancaria_id: string; data: string; saldo: number; origem: 'extrato' | 'manual'; arquivo?: string }) {
+  const { error } = await supabase
+    .from('cb_saldos')
+    .upsert({ ...s, saldo: Math.round(s.saldo * 100) / 100, arquivo: s.arquivo ?? '', created_at: new Date().toISOString() }, { onConflict: 'conta_bancaria_id,data,origem' })
+  if (error) throw new Error(error.message)
+}
+
+export async function excluirSaldoManual(contaId: string, data: string) {
+  const { error } = await supabase.from('cb_saldos').delete().eq('conta_bancaria_id', contaId).eq('data', data).eq('origem', 'manual')
+  if (error) throw new Error(error.message)
+}
+
+/** Dia anterior (AAAA-MM-DD). */
+export function diaAnterior(iso: string) {
+  const d = new Date(`${iso}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() - 1)
+  return d.toISOString().slice(0, 10)
+}
+
+/**
+ * Saldo de cada conta no período: inicial (do banco) + entradas − saídas = final; e a conferência com o
+ * último saldo conhecido dentro do período (saldo do extrato naquele dia × saldo calculado pelos movimentos).
+ */
+export function fecharSaldo(s: SaldoConta | undefined, movs: Pick<Movimento, 'data' | 'valor' | 'natureza'>[]) {
+  let ent = 0
+  let sai = 0
+  let ateExt = 0
+  for (const m of movs) {
+    if (m.natureza === 'C') ent += m.valor
+    else sai += m.valor
+    if (s?.ext_data && m.data <= s.ext_data) ateExt += m.natureza === 'C' ? m.valor : -m.valor
+  }
+  const r2 = (v: number) => Math.round(v * 100) / 100
+  const inicial = s?.saldo_inicial ?? null
+  const final = inicial === null ? null : r2(inicial + ent - sai)
+  const calcExt = inicial !== null && s?.ext_data ? r2(inicial + ateExt) : null
+  const diferenca = calcExt !== null && s?.ext_saldo !== null && s?.ext_saldo !== undefined ? r2(s.ext_saldo - calcExt) : null
+  return { inicial, ent: r2(ent), sai: r2(sai), final, calcExt, diferenca }
+}
+
+/** Primeiro e último dia com movimento da empresa (para buscar em todos os períodos). */
+export async function faixaDeDatas(clienteId: string) {
+  const base = () => supabase.from('cb_movimentos').select('data').eq('cliente_id', clienteId)
+  const [a, b] = await Promise.all([base().order('data').limit(1), base().order('data', { ascending: false }).limit(1)])
+  if (a.error) throw new Error(a.error.message)
+  const ini = (a.data as { data: string }[] | null)?.[0]?.data ?? null
+  const fim = (b.data as { data: string }[] | null)?.[0]?.data ?? null
+  return ini && fim ? { ini, fim } : null
 }

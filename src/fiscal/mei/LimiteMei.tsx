@@ -135,7 +135,7 @@ export function LimiteMei({ session }: { session: Session }) {
       ]),
     )
     const e = emp.error ?? ac.error ?? cf.error
-    if (e) setErro(/mei_/.test(e.message) ? `${e.message}\nRode a migration 20261209000000_limite_mei.sql no Supabase.` : e.message)
+    if (e) setErro(/mei_/.test(e.message) ? `${e.message}\nRode a migration 20261224000000_limite_mei.sql no Supabase.` : e.message)
     setEmpresas((emp.data as Empresa[]) ?? [])
     setAcomps(((ac.data as Acomp[]) ?? []).map((a) => ({ ...a, dados: normalizarDados(a.dados) })))
     const d = (cf.data as { dados: Partial<Config> } | null)?.dados

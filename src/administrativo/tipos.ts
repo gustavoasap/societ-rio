@@ -44,6 +44,13 @@ export interface Cliente {
   email: string | null
   telefone: string | null
   parceiro_id: string | null
+  /** Confirmado que nenhum parceiro indicou (parceiro_id nulo sem isto = parceiro não informado) */
+  sem_parceiro?: boolean
+  /** Contrato Social desconsiderado (não cobra nos avisos de "sem Contrato Social") */
+  contrato_desconsiderado?: boolean
+  /** Atendimento suspenso (ex.: falta de pagamento), com o contrato ainda ativo. Nulo = não suspenso */
+  suspenso_em?: string | null
+  suspenso_motivo?: string | null
   regime_tributario: string | null
   segmento: string | null
   tipo_inscricao: string | null
@@ -93,6 +100,8 @@ export const COR_STATUS: Record<StatusCliente, string> = {
 
 export const REGIMES = [
   { value: 'simples', label: 'Simples Nacional' },
+  { value: 'simples_puro', label: 'Simples Nacional Puro (a partir de 2027)' },
+  { value: 'simples_hibrido', label: 'Simples Nacional Híbrido (a partir de 2027)' },
   { value: 'mei', label: 'MEI' },
   { value: 'presumido', label: 'Lucro Presumido' },
   { value: 'real', label: 'Lucro Real' },

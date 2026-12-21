@@ -182,7 +182,7 @@ export async function lerContratoComSocios(arquivo: File, progresso?: (m: string
   }
   const socios = extrairSocios(texto)
   if (socios.length || !/\.pdf$/i.test(arquivo.name)) return { texto, socios, ocr: false }
-  const { textoComOcr } = await import('./ocr')
+  const { textoComOcr } = await importarModulo(() => import('./ocr'))
   const comOcr = await textoComOcr(await arquivo.arrayBuffer(), {
     progresso,
     // Para quando já achou sócio e chegou nas cláusulas (a qualificação acabou)

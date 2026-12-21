@@ -11,6 +11,7 @@ import {
   House,
   LayoutGrid,
   LogOut,
+  PauseCircle,
   Pencil,
   Plus,
   Search,
@@ -62,6 +63,7 @@ const formatarCnpj = (c: string | null) => (c && c.length === 14 ? c.replace(/^(
 
 export function Fechamento({ session, departamento }: { session: Session; departamento: Departamento }) {
   const [visao, setVisao] = useState<'mes' | 'geral'>('mes')
+  const [grupo, setGrupo] = useState<'ativos' | 'suspensos'>('ativos')
   const [mes, setMes] = useState(competenciaAtual)
   const [ano, setAno] = useState(() => competenciaAtual().slice(0, 4))
   const [obrigacoes, setObrigacoes] = useState<Obrigacao[]>([])
@@ -127,13 +129,16 @@ export function Fechamento({ session, departamento }: { session: Session; depart
 
   const colunas = useMemo(() => obrigacoes.filter((o) => (visao === 'mes' ? obrigacaoNoMes(o, mes) : obrigacaoNaGeral(o, ano))), [obrigacoes, visao, mes, ano])
   // Controle de Cadastros e Visão geral: só empresas ativas. Por competência: até a competência da baixa.
-  const doMes = useMemo(
+  const noPeriodo = useMemo(
     () =>
       empresas.filter((e) =>
         departamento === 'cadastros' && e.status === 'encerrado' ? false : visao === 'mes' ? empresaNoMes(e, mes) : empresaNoAno(e, ano),
       ),
     [empresas, visao, mes, ano, departamento],
   )
+  // Clientes suspensos continuam no controle, mas em aba própria
+  const nSuspensos = useMemo(() => noPeriodo.filter((e) => e.suspenso_em).length, [noPeriodo])
+  const doMes = useMemo(() => noPeriodo.filter((e) => !!e.suspenso_em === (grupo === 'suspensos')), [noPeriodo, grupo])
 
   const valor = useCallback((o: Obrigacao, clienteId: string) => status.get(chave(o.id, clienteId, competenciaStatus(o, ref))), [status, ref])
   const feito = useCallback((o: Obrigacao, clienteId: string) => opcaoAtual(o, valor(o, clienteId)).concluido, [valor])
@@ -327,6 +332,26 @@ export function Fechamento({ session, departamento }: { session: Session; depart
               >
                 <Icone className="h-4 w-4" />
                 {l}
+              </button>
+            ))}
+          </div>
+          <div className="flex rounded-xl bg-slate-100 p-1" role="tablist" aria-label="Clientes">
+            {(
+              [
+                { v: 'ativos', l: 'Ativos', n: noPeriodo.length - nSuspensos },
+                { v: 'suspensos', l: 'Suspensos', n: nSuspensos },
+              ] as const
+            ).map(({ v, l, n }) => (
+              <button
+                key={v}
+                role="tab"
+                aria-selected={grupo === v}
+                onClick={() => setGrupo(v)}
+                className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold transition ${grupo === v ? (v === 'suspensos' ? 'bg-white text-orange-700 shadow-sm' : 'bg-white text-brand-700 shadow-sm') : 'text-slate-500 hover:text-slate-700'}`}
+              >
+                {v === 'suspensos' && <PauseCircle className="h-4 w-4" />}
+                {l}
+                <span className="rounded-md bg-slate-200/70 px-1.5 text-[0.6875rem] tabular-nums">{n}</span>
               </button>
             ))}
           </div>
@@ -567,6 +592,14 @@ export function Fechamento({ session, departamento }: { session: Session; depart
                           <div className="flex items-baseline gap-2">
                             <span className="font-mono text-xs text-slate-400 tabular-nums">{String(e.codigo).padStart(3, '0')}</span>
                             <span className="leading-tight font-semibold text-slate-800">{e.razao_social}</span>
+                            {e.suspenso_em && (
+                              <span
+                                className="rounded-full bg-orange-50 px-2 py-0.5 text-[0.6875rem] font-semibold whitespace-nowrap text-orange-700 ring-1 ring-orange-200"
+                                title={e.suspenso_motivo ?? undefined}
+                              >
+                                Suspenso desde {formatarData(e.suspenso_em)}
+                              </span>
+                            )}
                             {e.link_drive && (
                               <a
                                 href={e.link_drive}

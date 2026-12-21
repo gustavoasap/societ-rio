@@ -52,6 +52,10 @@ const mov = (p: Partial<Movimento>): Movimento => ({
   arquivo: '',
   exportado_em: null,
   vinculos: [],
+  desconsiderado: false,
+  obs_cliente: '',
+  obs_cliente_em: null,
+  link_id: null,
   ...p,
 })
 
@@ -126,6 +130,11 @@ describe('sugestão de notas para o extrato', () => {
     const r = sugerirTodas([mov({ id: 'x1', descricao: 'PIX 11222333000181', valor: 1250 }), mov({ id: 'x2', descricao: 'PIX 11222333000181', valor: 1250, data: '2026-10-11' })], docs, [])
     expect(r.get('x1')?.partes[0].doc.id).toBe('a')
     expect(r.has('x2')).toBe(false)
+  })
+
+  it('movimento desconsiderado não procura nota', () => {
+    const r = sugerirTodas([mov({ id: 'x1', descricao: 'PIX 11222333000181', valor: 1250, desconsiderado: true })], docs, [])
+    expect(r.size).toBe(0)
   })
 
   it('busca por razão social, CNPJ, NF ou valor', () => {

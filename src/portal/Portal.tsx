@@ -12,12 +12,15 @@ import { Clientes } from '../administrativo/Clientes'
 import { Crm } from '../administrativo/crm/Crm'
 import { Honorarios } from '../administrativo/honorarios/Honorarios'
 import { FluxoCaixa } from '../administrativo/fluxo/FluxoCaixa'
+import { Solicitacoes } from '../administrativo/Solicitacoes'
+import { DocumentacaoMensal } from '../administrativo/docMensal/DocumentacaoMensal'
 import { ControleCadastros, FechamentoContabil, FechamentoFiscal, FechamentoPessoal, FechamentoSocietario } from '../fechamento/Fechamento'
 import { Tributario } from '../tributario/components/Tributario'
 import { Cmv } from '../contabil/cmv/Cmv'
 import { ConciliacaoFornecedores } from '../contabil/fornecedores/ConciliacaoFornecedores'
 import { Gerencial } from '../contabil/gerencial/Gerencial'
 import { ConciliacaoBancaria } from '../contabil/bancaria/ConciliacaoBancaria'
+import { LinksCliente } from '../contabil/bancaria/LinksCliente'
 import { EsocialSemMovimento } from '../pessoal/esocial/EsocialSemMovimento'
 import { Admin } from './Admin'
 import { DepartamentoForm, ModuloForm } from './Formularios'
@@ -27,6 +30,7 @@ import type { Departamento, Modulo } from './tipos'
 import { usePortal } from './usePortal'
 import { ProjecaoSimples } from '../fiscal/simples/ProjecaoSimples'
 import { LimiteMei } from '../fiscal/mei/LimiteMei'
+import { GuiasImpostos } from '../fiscal/guias/GuiasImpostos'
 
 // Ferramentas que rodam dentro do portal. O link cadastrado na ferramenta aponta para cá.
 const FERRAMENTAS_INTERNAS: Record<string, ComponentType<{ session: Session }>> = {
@@ -41,12 +45,15 @@ const FERRAMENTAS_INTERNAS: Record<string, ComponentType<{ session: Session }>> 
   '/administrativo/crm': Crm,
   '/administrativo/honorarios': Honorarios,
   '/administrativo/fluxo-caixa': FluxoCaixa,
+  '/administrativo/solicitacoes': Solicitacoes,
+  '/administrativo/documentacao-mensal': DocumentacaoMensal,
   '/administrativo/cadastros': ControleCadastros,
   '/contabil/fechamento': FechamentoContabil,
   '/contabil/cmv': Cmv,
   '/contabil/conciliacao-fornecedores': ConciliacaoFornecedores,
   '/contabil/relatorio-gerencial': Gerencial,
   '/contabil/conciliacao-bancaria': ConciliacaoBancaria,
+  '/contabil/movimentacao-cliente': LinksCliente,
   '/fiscal/fechamento': FechamentoFiscal,
   '/pessoal/fechamento': FechamentoPessoal,
   '/pessoal/esocial': EsocialSemMovimento,
@@ -54,6 +61,7 @@ const FERRAMENTAS_INTERNAS: Record<string, ComponentType<{ session: Session }>> 
   '/fiscal/reforma-tributaria': Tributario,
   '/fiscal/projecao-simples': ProjecaoSimples,
   '/fiscal/limite-mei': LimiteMei,
+  '/fiscal/guias-impostos': GuiasImpostos,
 }
 
 function saudacao() {

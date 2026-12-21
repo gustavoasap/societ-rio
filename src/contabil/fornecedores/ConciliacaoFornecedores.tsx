@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import type { Session } from '@supabase/supabase-js'
 import { AlertTriangle, CheckCircle2, CloudOff, FileText, FileUp, House, Info, Lightbulb, Loader2, LogOut, Plus, Scale, Sparkles, Wallet } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
+import { gravarTela, parametrosDaTela } from '../../lib/lembrarTela'
 import { Link } from '../../lib/rotas'
 import { comRetentativa } from '../../lib/retentar'
 import { baixarArquivo, TIPO_XLSX } from '../../lib/planilha'
@@ -51,7 +52,7 @@ const TIPOS: TipoPeriodo[] = ['mes', 'bimestre', 'trimestre', 'semestre', 'ano']
 
 /** Empresa, conta, período e aba ficam no endereço: o F5 volta para a mesma tela. */
 function lerEndereco() {
-  const q = new URLSearchParams(window.location.search)
+  const q = parametrosDaTela('conciliacao-fornecedores')
   const aba = (q.get('aba') === 'notas' ? 'abertas' : q.get('aba')) as Aba | null
   return { empresa: q.get('empresa') ?? '', conta: q.get('conta') ?? '', periodo: lerChavePeriodo(q.get('periodo')), aba: aba && ABAS.includes(aba) ? aba : null }
 }
@@ -101,8 +102,7 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
     if (conta && conta !== CONTA_FORNECEDORES) q.set('conta', conta)
     q.set('periodo', chavePeriodo(per))
     q.set('aba', aba)
-    const novo = `${window.location.pathname}?${q.toString()}`
-    if (novo !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(window.history.state, '', novo)
+    gravarTela('conciliacao-fornecedores', q)
   }, [clienteId, conta, per, aba])
 
   // salvamento automático pendente: o navegador avisa antes de fechar
@@ -224,9 +224,8 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
       try {
         const lido = lerRazao(await lerArquivoRazao(f))
         if (!lido.lancs.length) throw new Error('nenhum lançamento encontrado.')
-        const res = importar(d, lido.lancs, { nome: f.name, saldoAnterior: lido.saldoAnterior })
-        const datas = lido.lancs.map((l) => l.data).sort()
-        marcados.push({ ids: new Set(res.ausentes), inicio: datas[0], fim: datas[datas.length - 1] })
+        const res = importar(d, lido.lancs, { nome: f.name, saldoAnterior: lido.saldoAnterior, periodo: lido.periodo })
+        if (res.faixa) marcados.push({ ids: new Set(res.ausentes), inicio: res.faixa.ini, fim: res.faixa.fim })
         d = res.dados
         msgs.push(
           `${f.name}: ${res.novos} lançamento(s) novo(s)${res.repetidos ? `, ${res.repetidos} já existente(s) ignorado(s)` : ''}, ${res.titulosNovos} nota(s) nova(s)` +

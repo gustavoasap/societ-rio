@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { lerXlsx } from '../../lib/planilhaSimples'
 import { buscarContas, lerHistoricos, lerPlano, novasContas, novosHistoricos, resolverConta, sugerirContaDoBanco } from './plano'
-import { dataBR, lerLinhasPdf, lerOfx, lerTabela, numeroBR, type LinhaPdf } from './extrato'
+import { fecharSaldo } from './dados'
+import { bancoDoExtrato, dataBR, lerLinhasPdf, lerOfx, lerTabela, numeroBR, type LinhaPdf } from './extrato'
 import { alcance, classificar, complementoDaRegra, complementoFinal, lerModoComplemento, montarComplemento, deslocar, linhasExportacao, partidas, periodoDe, regraPara, rotuloPeriodo, sugerirTextoRegra } from './lancamentos'
 import { gerarArquivoLancamentos } from './exportar'
 import type { ContaBancaria, Movimento, Regra } from './tipos'
@@ -155,6 +156,102 @@ describe('leitura do extrato', () => {
   })
 })
 
+describe('PDF Nubank', () => {
+  it('o período no topo da página não muda o dia: os movimentos seguem no dia do agrupador anterior', () => {
+    const L = (...itens: [number, string][]): LinhaPdf => itens.map(([x, t]) => ({ x, t }))
+    const r = lerLinhasPdf(
+      [
+        L([360, 'Nu Pagamentos S.A.']),
+        L([20, '01 DE JULHO DE 2026 a 31 DE JULHO DE 2026'], [500, 'VALORES EM R$']),
+        L([20, '01 JUL 2026'], [80, 'Total de entradas'], [600, '+0,04']),
+        L([80, 'Rendimento líquido'], [600, '0,04']),
+        L([80, 'Saldo do dia'], [600, '100,04']),
+        L([20, '20 JUL 2026'], [80, 'Total de entradas'], [600, '+1.689,72']),
+        L([80, 'Extrato gerado dia 03 de agosto de 2026 às 16:45'], [600, '5 de 9']),
+        L([360, '23.998.007 DEBORA PAZIN LEAO']),
+        L([20, '01 DE JULHO DE 2026 a 31 DE JULHO DE 2026'], [500, 'VALORES EM R$']),
+        L([80, 'Transferência Recebida'], [250, 'AMAZON SERVICOS DE VAREJO DO BRASIL LTDA -'], [600, '717,91']),
+        L([250, '15.436.940/0001-03 - Bank of America Merrill']),
+        L([80, 'Transferência Recebida'], [250, 'AMAZON SERVICOS DE VAREJO DO BRASIL LTDA -'], [600, '971,81']),
+        L([20, '21/07/2026 a 31/07/2026']),
+        L([80, 'Transferência Recebida'], [250, 'CLIENTE X'], [600, '-10,00']),
+      ],
+      2026,
+    )
+    expect(r.banco?.codigo).toBe('260')
+    expect(r.movimentos.map((m) => [m.data, m.valor])).toEqual([
+      ['2026-07-01', 0.04],
+      ['2026-07-20', 717.91],
+      ['2026-07-20', 971.81],
+      ['2026-07-20', 10],
+    ])
+  })
+})
+
+describe('PDF: saldo inicial e final', () => {
+  it('resumo no topo com "Saldo final do período" antes do "Saldo inicial" (Nubank)', () => {
+    const L = (...itens: [number, string][]): LinhaPdf => itens.map(([x, t]) => ({ x, t }))
+    const r = lerLinhasPdf(
+      [
+        L([20, 'Saldo final do período'], [600, 'R$ 1.150,00']),
+        L([20, 'Saldo inicial'], [600, 'R$ 1.000,00']),
+        L([20, '02 JUL 2026'], [80, 'Total de entradas'], [600, '+250,00']),
+        L([80, 'Transferência Recebida CLIENTE'], [600, '250,00'], [700, '1.250,00']),
+        L([20, '03 JUL 2026'], [80, 'Total de saídas'], [600, '- 100,00']),
+        L([80, 'Transferência enviada pelo Pix FORNECEDOR'], [600, '100,00'], [700, '1.150,00']),
+        L([80, 'Saldo do dia'], [600, '1.150,00']),
+      ],
+      2026,
+    )
+    expect(r.saldoInicial).toBe(1000)
+    expect(r.saldoFinal).toBe(1150)
+    expect(r.movimentos.map((m) => [m.natureza, m.valor])).toEqual([
+      ['C', 250],
+      ['D', 100],
+    ])
+  })
+})
+
+describe('saldo do período (fecharSaldo)', () => {
+  it('inicial + entradas − saídas e conferência com o saldo do extrato', () => {
+    const base = { conta_bancaria_id: 'c', saldo_inicial: 1000, base_data: '2026-06-30', base_origem: 'extrato' as const, base_arquivo: 'a.pdf', ext_data: '2026-07-15', ext_saldo: 1150, ext_origem: 'extrato' as const }
+    const movs = [
+      { data: '2026-07-02', valor: 250, natureza: 'C' as const },
+      { data: '2026-07-03', valor: 100, natureza: 'D' as const },
+      { data: '2026-07-20', valor: 50.5, natureza: 'D' as const },
+    ]
+    expect(fecharSaldo(base, movs)).toEqual({ inicial: 1000, ent: 250, sai: 150.5, final: 1099.5, calcExt: 1150, diferenca: 0 })
+    expect(fecharSaldo({ ...base, ext_saldo: 1160 }, movs).diferenca).toBe(10)
+    expect(fecharSaldo(undefined, movs).final).toBeNull()
+  })
+})
+
+describe('banco do extrato', () => {
+  it('Nubank com PIX do Itaú nos movimentos continua Nubank (pelo rodapé)', () => {
+    const L = (...itens: [number, string][]): LinhaPdf => itens.map(([x, t]) => ({ x, t }))
+    const r = lerLinhasPdf(
+      [
+        L([360, '23.998.007 DEBORA PAZIN LEAO']),
+        L([360, 'CNPJ 23.998.007/0001-40 Agência 0001 Conta 766451239-5']),
+        L([20, '01 DE JULHO DE 2026 a 31 DE JULHO DE 2026'], [500, 'VALORES EM R$']),
+        L([20, '02 JUL 2026'], [80, 'Total de entradas'], [600, '+500,00']),
+        L([80, 'Transferência Recebida'], [250, 'JOAO DA SILVA - ITAÚ UNIBANCO S.A.'], [600, '300,00']),
+        L([250, 'ITAÚ UNIBANCO S.A. (0341) Agência: 1234 Conta: 5678-9']),
+        L([80, 'Transferência Recebida'], [250, 'MARIA - Itaú'], [600, '200,00']),
+        L([80, 'Tem alguma dúvida? Mande uma mensagem para nosso time de atendimento pelo chat do app']),
+        L([80, 'disponíveis em nubank.com.br/contatos#ouvidoria . Atendimento das 8h às 18h em dias úteis.']),
+      ],
+      2026,
+    )
+    expect(r.banco?.codigo).toBe('260')
+    expect(r.movimentos).toHaveLength(2)
+  })
+  it('Itaú com "Itaúna" no endereço do cliente não vira outro banco, e "Itaúna" sozinha não é Itaú', () => {
+    expect(bancoDoExtrato(['Itaú Unibanco - Extrato de conta corrente', 'Rua X, Itaúna MG'])?.codigo).toBe('341')
+    expect(bancoDoExtrato(['Cliente: Padaria de Itaúna', 'Banco Inter - Extrato'])?.codigo).toBe('077')
+  })
+})
+
 describe('PDF com valores alinhados à direita (layout Bradesco)', () => {
   it('cada valor vai para a coluna de centro mais próximo; documento pela coluna Dcto.', () => {
     const L = (...itens: [number, string][]): LinhaPdf => itens.map(([x, t]) => ({ x, t }))
@@ -270,6 +367,10 @@ describe('exportação', () => {
       arquivo: '',
       exportado_em: null,
       vinculos: [],
+      desconsiderado: false,
+      obs_cliente: '',
+      obs_cliente_em: null,
+      link_id: null,
       ...p,
     })
     const linhas = linhasExportacao(
@@ -282,6 +383,6 @@ describe('exportação', () => {
     const lidas = lerXlsx(gerarArquivoLancamentos(linhas).buffer as ArrayBuffer)
     expect(lidas[0]).toEqual(['Data', 'Conta', 'Valor', 'Debito', 'Credito', 'Historico', 'SCP', 'Departamento', 'Documento', 'CNPJ'])
     expect(lidas[1]).toEqual(['44013', 'Cartão', '16795.72', '88', '126', '294'])
-    expect(lidas[2]).toEqual(['44014', 'Fornecedor X - NF 555', '908.62', '200', '88', '10', '', '', '555', '12345678000190'])
+    expect(lidas[2]).toEqual(['44014', 'Fornecedor X - NF 555', '908.62', '200', '88', '10'])
   })
 })

@@ -123,6 +123,7 @@ export function SociosCadastro({
             razaoSocial={cliente.razao_social}
             onContrato={salvarNoDrive}
             avisoDrive={avisoDrive}
+            clienteId={cliente.id}
           />
           {erro && <p className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-600">{erro}</p>}
           <div className="mt-3 flex justify-end gap-2">

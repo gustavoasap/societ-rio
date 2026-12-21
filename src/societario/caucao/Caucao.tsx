@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
   CalendarRange,
   ClipboardList,
   CalendarCheck,
+  CheckCheck,
+  ChevronDown,
+  Pencil,
+  RotateCcw,
   FileSpreadsheet,
   FileText,
   Handshake,
@@ -32,6 +36,10 @@ import { Conciliacao } from './Conciliacao'
 import { Juntas } from './Juntas'
 import { Resumo } from './Resumo'
 import { RecebimentoLote } from './RecebimentoLote'
+import { LancamentoLote } from './LancamentoLote'
+import { EtapasCaucao } from './EtapasCaucao'
+import { etapasFeitas, finalizado } from './etapas'
+import type { TipoLote } from './loteGrade'
 import { conciliarMes, labelCobertura, resultado, totalizar, type Caucao as CaucaoT, type Junta } from './tipos'
 import { CampoData, CampoMes } from '../../components/CampoData'
 
@@ -93,7 +101,10 @@ export function Caucao({ session }: { session: Session }) {
   })
   const [ate, setAte] = useState('')
 
-  const [aba, setAba] = useState<'clientes' | 'mensal' | 'resumo'>('clientes')
+  const [aba, setAba] = useState<'clientes' | 'finalizados' | 'mensal' | 'resumo'>('clientes')
+  const [abertos, setAbertos] = useState<Set<string>>(new Set())
+  const [verLancamento, setVerLancamento] = useState<TipoLote | null>(null)
+  const [mesFinalizados, setMesFinalizados] = useState('')
   const [editando, setEditando] = useState<CaucaoT | 'novo' | null>(null)
   const [verJuntas, setVerJuntas] = useState(false)
   const [verParceiros, setVerParceiros] = useState(false)
@@ -141,6 +152,21 @@ export function Caucao({ session }: { session: Session }) {
   )
   const nomeJunta = useCallback((uf: string | null) => (uf ? `${uf} · ${juntas.find((j) => j.uf === uf)?.nome ?? ''}`.replace(/ · $/, '') : ''), [juntas])
 
+  // Valor de certificado mais usado: sugestão no lançamento em lote e nos cards
+  const valorCertificadoSugerido = useMemo(() => {
+    const cont = new Map<number, number>()
+    for (const c of caucoes) if (c.valor_certificado) cont.set(c.valor_certificado, (cont.get(c.valor_certificado) ?? 0) + 1)
+    return [...cont.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
+  }, [caucoes])
+
+  const alternar = (id: string) =>
+    setAbertos((s) => {
+      const n = new Set(s)
+      if (n.has(id)) n.delete(id)
+      else n.add(id)
+      return n
+    })
+
   const base = useMemo(() => {
     const t = busca.trim().toLowerCase()
     return caucoes.filter((c) => {
@@ -160,7 +186,9 @@ export function Caucao({ session }: { session: Session }) {
   const lista = useMemo(
     () =>
       base
-        .filter((c) => !doMes || saldoMes.has(c.id))
+        // Todo o período: só os ativos (os transferidos para resultado ficam na aba Finalizados).
+        // Visão mensal: o finalizado ainda aparece no mês da transferência e some no mês seguinte.
+        .filter((c) => (doMes ? saldoMes.has(c.id) : !finalizado(c)))
         .filter((c) => {
           const r = resultado(c)
           if (fResultado === 'lucro' && r <= 0) return false
@@ -172,6 +200,24 @@ export function Caucao({ session }: { session: Session }) {
   )
 
   const tot = useMemo(() => totalizar(lista), [lista])
+
+  const finalizados = useMemo(
+    () =>
+      base
+        .filter((c) => finalizado(c) && (!mesFinalizados || c.data_apropriacao!.startsWith(mesFinalizados)))
+        .sort((a, b) => b.data_apropriacao!.localeCompare(a.data_apropriacao!) || a.cliente.localeCompare(b.cliente, 'pt-BR')),
+    [base, mesFinalizados],
+  )
+  const totFin = useMemo(() => totalizar(finalizados), [finalizados])
+  const qtdFinalizados = useMemo(() => caucoes.filter(finalizado).length, [caucoes])
+
+  async function reabrir(c: CaucaoT) {
+    if (!confirm(`Desfazer a transferência de "${c.cliente}"? Ele volta para a lista de clientes ativos.`)) return
+    const { error } = await supabase.from('soc_caucoes').update({ data_apropriacao: null }).eq('id', c.id)
+    if (error) return setErro(error.message)
+    setAviso(`${c.cliente} voltou para os clientes ativos.`)
+    carregar()
+  }
 
   // Relatório: cada campo uma coluna, cada cliente uma linha
   const COLUNAS: ColunaPlanilha[] = [
@@ -303,9 +349,9 @@ export function Caucao({ session }: { session: Session }) {
               <Landmark className="h-4 w-4" />
               Juntas e taxas
             </button>
-            <button className="btn bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20" onClick={() => setVerLote(true)}>
+            <button className="btn bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20" onClick={() => setVerLancamento('recebimentos')}>
               <CalendarCheck className="h-4 w-4" />
-              Recebimento em lote
+              Lançar em lote
             </button>
             <button className="btn-primary from-brand-500 to-cyan-500 shadow-cyan-500/30" onClick={() => setEditando('novo')}>
               <Plus className="h-4 w-4" />
@@ -317,6 +363,7 @@ export function Caucao({ session }: { session: Session }) {
           {(
             [
               { id: 'clientes', label: 'Clientes', icone: List },
+              { id: 'finalizados', label: `Finalizados${qtdFinalizados ? ` (${qtdFinalizados})` : ''}`, icone: CheckCheck },
               {
                 id: 'mensal',
                 label: 'Conciliação mensal',
@@ -381,8 +428,8 @@ export function Caucao({ session }: { session: Session }) {
             )}
             <span className="text-xs text-slate-500">
               {visao === 'mes'
-                ? 'Clientes com saldo ou movimento na conta no mês, como cada aba da planilha. Clique no cliente para editar.'
-                : 'Todos os cauções cadastrados. Clique no cliente para editar.'}
+                ? 'Clientes com saldo ou movimento na conta no mês, como cada aba da planilha. Quem foi transferido para o resultado aparece no mês da transferência e não aparece mais no mês seguinte.'
+                : 'Clientes ativos. Os que já tiveram o lucro/prejuízo transferido para o resultado ficam na aba Finalizados. Clique no cliente para ver as etapas.'}
             </span>
           </div>
         )}
@@ -457,6 +504,17 @@ export function Caucao({ session }: { session: Session }) {
               className="input w-auto"
             />
           )}
+          {aba === 'finalizados' && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+              Transferidos no mês
+              <CampoMes value={mesFinalizados} onChange={setMesFinalizados} />
+              {mesFinalizados && (
+                <button className="text-xs font-semibold text-brand-700 underline" onClick={() => setMesFinalizados('')}>
+                  todos
+                </button>
+              )}
+            </div>
+          )}
           {aba === 'clientes' && (
             <>
               {visao === 'tudo' && (
@@ -489,6 +547,74 @@ export function Caucao({ session }: { session: Session }) {
           <Resumo caucoes={base} filtrados={!!(busca || fParceiro || fResp || fJunta)} nomeParceiro={nomeParceiro} onChanged={carregar} />
         ) : aba === 'mensal' ? (
           <Conciliacao caucoes={base} filtrados={!!(busca || fParceiro || fResp || fJunta)} nomeParceiro={nomeParceiro} />
+        ) : aba === 'finalizados' ? (
+          <div className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-slate-100 px-5 py-3 text-sm text-slate-600">
+              <span>
+                <b className="text-slate-900">{finalizados.length}</b> cliente(s) com lucro/prejuízo já transferido para o resultado
+              </span>
+              <span>
+                Lucro <b className="text-emerald-700">{formatarMoeda(finalizados.filter((c) => resultado(c) > 0).reduce((s, c) => s + resultado(c), 0))}</b>
+              </span>
+              <span>
+                Prejuízo <b className="text-rose-600">{formatarMoeda(finalizados.filter((c) => resultado(c) < 0).reduce((s, c) => s + resultado(c), 0))}</b>
+              </span>
+              <span>
+                Líquido <Resultado valor={totFin.resultado} />
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[0.8125rem]">
+                <thead className="border-b border-slate-100 text-left text-[0.6875rem] font-bold tracking-wide text-slate-400 uppercase">
+                  <tr>
+                    <th className="py-3 pr-3 pl-5">Cliente</th>
+                    <th className="px-3 py-3">Transferido em</th>
+                    <th className="px-3 py-3 text-right">Caução</th>
+                    <th className="px-3 py-3 text-right">Taxa da junta</th>
+                    <th className="px-3 py-3 text-right">Certificado</th>
+                    <th className="px-3 py-3 text-right">Lucro / prejuízo</th>
+                    <th className="py-3 pr-5 pl-3" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {finalizados.map((c) => (
+                    <tr key={c.id} className="transition hover:bg-slate-50/70">
+                      <td className="min-w-52 py-3 pr-3 pl-5">
+                        <div className="font-semibold text-slate-900">{c.cliente}</div>
+                        <div className="text-xs text-slate-400">{nomeParceiro(c.parceiro_id) || 'Sem parceiro'}</div>
+                      </td>
+                      <td className="px-3 py-3 whitespace-nowrap">
+                        <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200 ring-inset">
+                          {formatarData(c.data_apropriacao)}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap tabular-nums">{formatarMoeda(c.valor_caucao ?? 0)}</td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap tabular-nums">{formatarMoeda(c.taxa_junta ?? 0)}</td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap tabular-nums">{formatarMoeda(c.valor_certificado ?? 0)}</td>
+                      <td className="px-3 py-3 text-right">
+                        <Resultado valor={resultado(c)} />
+                      </td>
+                      <td className="py-3 pr-5 pl-3">
+                        <div className="flex justify-end gap-1">
+                          <button className="icon-btn" title="Abrir cadastro" onClick={() => setEditando(c)}>
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button className="icon-btn" title="Desfazer transferência (volta para os ativos)" onClick={() => reabrir(c)}>
+                            <RotateCcw className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {!carregando && finalizados.length === 0 && (
+                <p className="p-10 text-center text-sm text-slate-400">
+                  Nenhum cliente finalizado{mesFinalizados ? ' nesse mês' : ''}. Expanda um cliente na aba Clientes e use "Transferir para resultado".
+                </p>
+              )}
+            </div>
+          </div>
         ) : (
           <div className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70">
             <div className="overflow-x-auto">
@@ -506,14 +632,35 @@ export function Caucao({ session }: { session: Session }) {
                         Saldo no mês
                       </th>
                     )}
-                    <th className="py-3 pr-5 pl-3 text-right">Lucro / prejuízo</th>
+                    <th className="py-3 pr-3 pl-3 text-right">Lucro / prejuízo</th>
+                    <th className="py-3 pr-5 pl-2" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {lista.map((c) => (
-                    <tr key={c.id} className="cursor-pointer transition hover:bg-slate-50/70" onClick={() => setEditando(c)}>
+                  {lista.map((c) => {
+                    const aberto = abertos.has(c.id)
+                    const feitas = etapasFeitas(c)
+                    return (
+                    <Fragment key={c.id}>
+                    <tr className={`cursor-pointer transition hover:bg-slate-50/70 ${aberto ? 'bg-brand-50/40' : ''}`} onClick={() => alternar(c.id)}>
                       <td className="min-w-52 py-3 pr-3 pl-5">
-                        <div className="font-semibold text-slate-900">{c.cliente}</div>
+                        <div className="font-semibold text-slate-900">
+                          {c.cliente}
+                          {finalizado(c) && (
+                            <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-emerald-700 ring-1 ring-emerald-200 ring-inset">
+                              Transferido {formatarData(c.data_apropriacao)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 flex items-center gap-2 text-xs text-slate-400">
+                          <div className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-100" title={`${feitas} de 4 etapas concluídas`}>
+                            <div
+                              className={`h-full rounded-full ${feitas === 4 ? 'bg-emerald-500' : 'bg-gradient-to-r from-brand-500 to-cyan-400'}`}
+                              style={{ width: `${(feitas / 4) * 100}%` }}
+                            />
+                          </div>
+                          {feitas}/4 etapas
+                        </div>
                         {c.observacoes && <div className="max-w-80 truncate text-xs text-slate-400">{c.observacoes}</div>}
                       </td>
                       <td className="px-3 py-3">
@@ -557,11 +704,56 @@ export function Caucao({ session }: { session: Session }) {
                           {saldoMes.get(c.id) ? formatarMoeda(saldoMes.get(c.id)!) : <span className="text-slate-300">R$ 0,00</span>}
                         </td>
                       )}
-                      <td className="py-3 pr-5 pl-3 text-right text-sm">
+                      <td className="py-3 pr-3 pl-3 text-right text-sm">
                         <Resultado valor={resultado(c)} />
                       </td>
+                      <td className="py-3 pr-5 pl-2">
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            className={`btn-sm btn ${aberto ? 'bg-brand-600 text-white' : 'bg-brand-50 text-brand-700 hover:bg-brand-100'}`}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              alternar(c.id)
+                            }}
+                          >
+                            {aberto ? 'Recolher' : 'Expandir'}
+                            <ChevronDown className={`h-3.5 w-3.5 transition ${aberto ? 'rotate-180' : ''}`} />
+                          </button>
+                          <button
+                            className="icon-btn"
+                            title="Editar cadastro"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setEditando(c)
+                            }}
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </td>
                     </tr>
-                  ))}
+                    {aberto && (
+                      <tr className="border-b border-slate-100 bg-brand-50/40">
+                        <td colSpan={doMes ? 9 : 8} className="px-5 pt-1 pb-5">
+                          <div className="animar-modal rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70">
+                            <EtapasCaucao
+                              key={c.updated_at}
+                              caucao={c}
+                              juntas={juntas}
+                              valorCertificadoSugerido={valorCertificadoSugerido}
+                              onEditar={() => setEditando(c)}
+                              onSalvo={(msg) => {
+                                if (msg) setAviso(msg)
+                                carregar()
+                              }}
+                            />
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
+                    )
+                  })}
                 </tbody>
                 {lista.length > 0 && (
                   <tfoot className="border-t-2 border-slate-200 bg-slate-50/80 font-bold text-slate-800">
@@ -575,9 +767,10 @@ export function Caucao({ session }: { session: Session }) {
                       {doMes && (
                         <td className="px-3 py-3 text-right tabular-nums">{formatarMoeda(lista.reduce((t, c) => t + (saldoMes.get(c.id) ?? 0), 0))}</td>
                       )}
-                      <td className="py-3 pr-5 pl-3 text-right text-sm">
+                      <td className="py-3 pr-3 pl-3 text-right text-sm">
                         <Resultado valor={tot.resultado} />
                       </td>
+                      <td />
                     </tr>
                   </tfoot>
                 )}
@@ -609,6 +802,26 @@ export function Caucao({ session }: { session: Session }) {
         />
       )}
       {verJuntas && <Juntas juntas={juntas} caucoes={caucoes} onClose={() => setVerJuntas(false)} onChanged={carregar} />}
+      {verLancamento && (
+        <LancamentoLote
+          inicial={verLancamento}
+          caucoes={caucoes}
+          parceiros={parceiros}
+          juntas={juntas}
+          sugestoes={sugestoes}
+          valorCertificadoSugerido={valorCertificadoSugerido}
+          onClose={() => setVerLancamento(null)}
+          onColarLista={() => {
+            setVerLancamento(null)
+            setVerLote(true)
+          }}
+          onFeito={(msg) => {
+            setVerLancamento(null)
+            setAviso(msg)
+            carregar()
+          }}
+        />
+      )}
       {verLote && (
         <RecebimentoLote
           caucoes={caucoes}

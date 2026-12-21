@@ -251,7 +251,6 @@ export interface LinhaExportacao {
   credito: string
   historico: string
   documento: string
-  cnpj: string
 }
 
 /** Pendências que impedem exportar o movimento. */
@@ -264,7 +263,7 @@ export function pendencias(m: Movimento, conta: ContaBancaria | undefined) {
   return p
 }
 
-/** CNPJ/CPF citado na descrição (14 ou 11 dígitos), para a coluna CNPJ. */
+/** CNPJ/CPF citado na descrição (14 ou 11 dígitos). */
 export function cnpjDaDescricao(d: string) {
   const fmt = d.match(/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/)?.[0] ?? d.match(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/)?.[0]
   if (fmt) return fmt.replace(/\D/g, '')
@@ -285,7 +284,35 @@ export function linhasExportacao(movs: Movimento[], contas: Map<string, ContaBan
         credito,
         historico: m.historico,
         documento: m.tem_nf ? m.nf_numero.trim() : '',
-        cnpj: cnpjDaDescricao(m.descricao),
       }
     })
+}
+
+// ---------- busca na tabela ----------
+
+/** Minúsculas e sem acento, para "pendência" achar "PENDENCIA". */
+export const normalizarBusca = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+
+/**
+ * O movimento combina com a busca? Procura na descrição do extrato, complemento, NF, documento, valor e
+ * também na conta (código, classificação e nome) e no histórico padrão (código e texto). Várias palavras:
+ * todas precisam aparecer (em qualquer campo).
+ */
+export function combinaBusca(
+  m: Pick<Movimento, 'descricao' | 'documento' | 'complemento' | 'nf_numero' | 'contrapartida' | 'historico' | 'valor'> & { obs_cliente?: string },
+  termo: string,
+  cat: { conta: (r: string) => { classificacao: string; descricao: string } | undefined; historico: (c: string) => { descricao: string } | undefined },
+) {
+  const palavras = normalizarBusca(termo).split(/\s+/).filter(Boolean)
+  if (!palavras.length) return true
+  const c = m.contrapartida ? cat.conta(m.contrapartida) : undefined
+  const h = m.historico ? cat.historico(m.historico) : undefined
+  const texto = normalizarBusca(
+    [m.descricao, m.obs_cliente ?? '', m.documento, m.complemento, m.nf_numero, m.contrapartida, c?.classificacao, c?.descricao, m.historico, h?.descricao, m.valor.toFixed(2).replace('.', ',')].join(' | '),
+  )
+  return palavras.every((p) => texto.includes(p))
 }

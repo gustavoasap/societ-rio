@@ -46,7 +46,11 @@ export function lerXlsx(dados: Uint8Array): Celula[][] {
   }
   const sheet = arquivo(caminho)
   if (!sheet) throw new Error('Planilha não encontrada no arquivo.')
+  return linhasDaPlanilha(sheet, compartilhadas)
+}
 
+/** Converte o XML de uma planilha em linhas × colunas. */
+function linhasDaPlanilha(sheet: string, compartilhadas: string[]): Celula[][] {
   const linhas: Celula[][] = []
   for (const mr of sheet.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
     const numero = Number(mr[1].match(/\br="(\d+)"/)?.[1] ?? linhas.length + 1) - 1
@@ -72,4 +76,26 @@ export function lerXlsx(dados: Uint8Array): Celula[][] {
   }
   for (let i = 0; i < linhas.length; i++) if (!linhas[i]) linhas[i] = []
   return linhas
+}
+
+/** Lê todas as planilhas do arquivo (na ordem do workbook), com o nome de cada uma. */
+export function lerXlsxTodas(dados: Uint8Array): { nome: string; celulas: Celula[][] }[] {
+  const zip = unzipSync(dados)
+  const arquivo = (nome: string) => (zip[nome] ? strFromU8(zip[nome]) : null)
+  const compartilhadas: string[] = []
+  const ss = arquivo('xl/sharedStrings.xml')
+  if (ss) for (const m of ss.matchAll(/<si>([\s\S]*?)<\/si>/g)) compartilhadas.push(textos(m[1]))
+  const wb = arquivo('xl/workbook.xml') ?? ''
+  const rels = arquivo('xl/_rels/workbook.xml.rels') ?? ''
+  const r: { nome: string; celulas: Celula[][] }[] = []
+  for (const m of wb.matchAll(/<sheet\b([^>]*)\/?>/g)) {
+    const nome = decodificar(m[1].match(/\bname="([^"]*)"/)?.[1] ?? '')
+    const rid = m[1].match(/\br:id="([^"]+)"/)?.[1]
+    if (!rid) continue
+    const alvo = rels.match(new RegExp(`<Relationship\\b[^>]*Id="${rid}"[^>]*Target="([^"]+)"`))?.[1] ?? rels.match(new RegExp(`<Relationship\\b[^>]*Target="([^"]+)"[^>]*Id="${rid}"`))?.[1]
+    if (!alvo) continue
+    const xml = arquivo(alvo.startsWith('/') ? alvo.slice(1) : `xl/${alvo.replace(/^\.\//, '')}`)
+    if (xml) r.push({ nome, celulas: linhasDaPlanilha(xml, compartilhadas) })
+  }
+  return r
 }

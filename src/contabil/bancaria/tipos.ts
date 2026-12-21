@@ -67,6 +67,13 @@ export interface Movimento {
   regra_id: string | null
   arquivo: string
   exportado_em: string | null
+  /** Lançado de outra forma no sistema contábil: conta no saldo, mas não é exportado nem fica "sem conta". */
+  desconsiderado: boolean
+  /** O que o cliente disse que é o movimento (link da Movimentação Bancária). */
+  obs_cliente: string
+  obs_cliente_em: string | null
+  /** Veio pelo link do cliente. */
+  link_id: string | null
   /** Notas que este pagamento/recebimento baixou. */
   vinculos: Vinculo[]
 }

@@ -7,9 +7,14 @@ import {
   linhaDoMes,
   resumoDoMes,
   vencimentoDe,
+  montarCondicoes,
+  primeiroMesDevido,
+  resolverCondicao,
+  type PlanoParceiro,
   type ClienteHon,
   type ConfigHon,
   type HonorarioBase,
+  suspensoNoMes,
 } from './calculo'
 import { lerCsv, lerOfx, nomeNaDescricao, sugerir } from './extrato'
 
@@ -246,5 +251,70 @@ describe('tarifa do boleto', () => {
     expect(s[0]).toMatchObject({ nivel: 'ok', confianca: 'alta', tarifa: 2.19 })
     const sem = sugerir([{ id: 'a', data: '2026-10-09', valor: 497.81, descricao: 'BOLETO MARIA STORE' }], ls, new Set())
     expect(sem[0].nivel).toBe('advertencia')
+  })
+})
+
+describe('condições de início (regra do dia 20, plano do parceiro e caução)', () => {
+  const way: PlanoParceiro = { id: 'p3', parceiro_id: 'way', nome: 'Way 3 meses', meses: 3, ativo: true }
+  const nomes = new Map([['way', 'Way Group']])
+
+  it('aberto do dia 20 em diante começa no mês seguinte', () => {
+    expect(primeiroMesDevido('2026-12-19')).toBe('2026-12')
+    expect(primeiroMesDevido('2026-12-20')).toBe('2027-01')
+    expect(primeiroMesDevido('2026-12-31')).toBe('2027-01')
+  })
+
+  it('aberto em 23/12/2026 com 3 meses: parceiro paga jan, fev e mar; cliente a partir de abril', () => {
+    const r = resolverCondicao({ cliente_id: 'c1', plano_id: 'p3', observacao: null }, way, '2026-12-23')!
+    expect(r.primeiroMes).toBe('2027-01')
+    expect(fimPeriodo(r.periodo!)).toBe('2027-03')
+    expect(r.clientePagaDe).toBe('2027-04')
+    const c = cli({ data_abertura: '2026-12-23' })
+    const h = [hon({ vigencia_inicio: '2026-12-01' })]
+    // dezembro não conta
+    expect(linhaDoMes(c, h, null, '2026-12', cfg, '2026-12-15', null, r)).toBeNull()
+    const jan = linhaDoMes(c, h, null, '2027-01', cfg, '2027-01-02', parceiroDoMes([r.periodo!], '2027-01', nomes), r)!
+    expect(jan.parceiro).toMatchObject({ nome: 'Way Group', parcela: 1, total: 3 })
+    expect(parceiroDoMes([r.periodo!], '2027-04', nomes)).toBeNull()
+  })
+
+  it('sem cobertura: o caução é a 1ª mensalidade e a cobrança começa no mês seguinte', () => {
+    const r = resolverCondicao({ cliente_id: 'c1', plano_id: null, observacao: null }, null, '2027-01-10')!
+    expect(r.mesCaucao).toBe('2027-01')
+    expect(r.clientePagaDe).toBe('2027-02')
+    const c = cli({ data_abertura: '2027-01-10' })
+    const h = [hon({ vigencia_inicio: '2027-01-01', valor: 360 })]
+    const jan = linhaDoMes(c, h, null, '2027-01', cfg, '2027-02-20', null, r)!
+    expect(jan).toMatchObject({ situacao: 'caucao', recebido: 360, aberto: 0 })
+    expect(linhaDoMes(c, h, null, '2027-02', cfg, '2027-02-20', null, r)!.situacao).toBe('vencido')
+  })
+
+  it('montarCondicoes junta o período cadastrado à mão (prioridade) com o do plano', () => {
+    const manual = { id: 'm1', cliente_id: 'c1', parceiro_id: 'way', inicio: '2026-10-01', meses: 2, observacao: null }
+    const { porCliente, periodos } = montarCondicoes(
+      [
+        { id: 'c1', data_abertura: '2026-12-23' },
+        { id: 'c2', data_abertura: null },
+      ],
+      [
+        { cliente_id: 'c1', plano_id: 'p3', observacao: null },
+        { cliente_id: 'c2', plano_id: null, observacao: null },
+      ],
+      [way],
+      [manual],
+    )
+    expect(periodos.get('c1')!.map((p) => p.id)).toEqual(['m1', 'cond:c1'])
+    // sem data de abertura não dá para aplicar a regra
+    expect(porCliente.has('c2')).toBe(false)
+  })
+})
+
+describe('cliente suspenso', () => {
+  it('não cobra a partir do mês da suspensão; reativado (sem data) volta a cobrar tudo', () => {
+    const c = { suspenso_em: '2026-07-15' }
+    expect(suspensoNoMes(c, '2026-06')).toBe(false)
+    expect(suspensoNoMes(c, '2026-07')).toBe(true)
+    expect(suspensoNoMes(c, '2026-09')).toBe(true)
+    expect(suspensoNoMes({ suspenso_em: null }, '2026-07')).toBe(false)
   })
 })

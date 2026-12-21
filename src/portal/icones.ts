@@ -13,6 +13,7 @@ import {
   Handshake,
   Landmark,
   LayoutGrid,
+  Lightbulb,
   Package,
   PiggyBank,
   Receipt,
@@ -55,6 +56,7 @@ export const ICONES: Record<string, { icone: LucideIcon; label: string }> = {
   Search: { icone: Search, label: 'Consulta' },
   Send: { icone: Send, label: 'Envio / transmissão' },
   Wrench: { icone: Wrench, label: 'Ferramenta' },
+  Lightbulb: { icone: Lightbulb, label: 'Ideia / melhoria' },
 }
 
 export const iconeDe = (nome: string) => (ICONES[nome] ?? ICONES.LayoutGrid).icone

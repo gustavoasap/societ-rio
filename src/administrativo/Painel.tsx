@@ -1,12 +1,15 @@
 import { useMemo, type ReactNode } from 'react'
-import { AlertTriangle, Archive, ArrowRight, CircleDollarSign, Clock3, ListChecks, Receipt, UserCheck } from 'lucide-react'
+import { AlertTriangle, Archive, ArrowRight, CircleDollarSign, Clock3, ListChecks, Receipt, UserCheck, PauseCircle } from 'lucide-react'
 import { BarrasAgrupadas, BarrasHorizontais } from '../tributario/components/graficos'
 import { Section } from '../components/ui'
 import { ETAPAS, REGIMES, labelDe, moeda, temPendencia, type Cliente, type ParceiroResumo, type Vigente } from './tipos'
 
 const COR_SERIE = '#2449f5' // brand-600: série única nos gráficos
 
-type IrPara = (aba: 'painel' | 'ativos' | 'inativos', filtros?: { status?: string; pendencia?: string; parceiro?: string; honorario?: string }) => void
+type IrPara = (
+  aba: 'painel' | 'ativos' | 'suspensos' | 'inativos',
+  filtros?: { status?: string; pendencia?: string; parceiro?: string; honorario?: string },
+) => void
 
 function Kpi({
   icone: I,
@@ -58,6 +61,7 @@ export function Painel({
     const assinados = clientes.filter((c) => c.status === 'assinado')
     const pendentes = clientes.filter((c) => c.status === 'pendente')
     const inativos = clientes.filter((c) => c.status === 'encerrado')
+    const suspensos = clientes.filter((c) => c.status !== 'encerrado' && c.suspenso_em)
     const valor = (c: Cliente) => vigentes.get(c.id)?.valor ?? 0
     const soma = (l: Cliente[]) => l.reduce((s, c) => s + valor(c), 0)
     const comHonorario = assinados.filter((c) => vigentes.has(c.id))
@@ -120,6 +124,7 @@ export function Painel({
 
     const semDia = [...vigentes.values()].filter((v) => !v.dia_vencimento).length
     return {
+      suspensos,
       assinados,
       pendentes,
       inativos,
@@ -150,7 +155,7 @@ export function Painel({
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6">
         <Kpi
           icone={UserCheck}
           rotulo="Clientes ativos"
@@ -167,6 +172,7 @@ export function Painel({
           detalhe={`${moeda(r.potencial)}/mês a entrar`}
           onClick={() => irPara('ativos', { status: 'pendente' })}
         />
+        <Kpi icone={PauseCircle} rotulo="Suspensos" valor={String(r.suspensos.length)} detalhe="atendimento suspenso" onClick={() => irPara('suspensos')} />
         <Kpi icone={Archive} rotulo="Inativos" valor={String(r.inativos.length)} detalhe="clientes encerrados" onClick={() => irPara('inativos')} />
       </div>
 
