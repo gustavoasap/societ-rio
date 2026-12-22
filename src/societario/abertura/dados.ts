@@ -13,7 +13,7 @@ function certo<T>(r: { data: T; error: { message: string } | null }): T {
 // ---------- escritório ----------
 
 export async function carregarFormularios() {
-  return (certo(await supabase.from('soc_formularios').select('*').order('created_at')) as Formulario[] | null) ?? []
+  return (certo(await supabase.from('soc_formularios').select('*').order('created_at').order('nome')) as Formulario[] | null) ?? []
 }
 
 export async function salvarFormulario(f: { id?: string; nome: string; descricao: string; estrutura: Estrutura }) {
