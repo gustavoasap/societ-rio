@@ -62,7 +62,7 @@ export interface EnderecoFixo {
   bairro: string
   cidade: string
   uf: string
-  /** Nome da opção mostrada ao cliente (ex.: "Endereço WAY"). */
+  /** Nome da opção mostrada ao cliente (ex.: "Endereço - PrepCenter Link"). */
   rotulo: string
   /** Pergunta do complemento (ex.: "Box"). */
   rotuloComplemento: string
@@ -87,7 +87,7 @@ export interface Pergunta {
   papel?: Papel | null
   min?: number | null
   max?: number | null
-  /** Endereço: mostra o campo do número do IPTU. */
+  /** Endereço: pede o número do IPTU (obrigatório, exceto no endereço pré-definido). */
   iptu?: boolean
   /** Endereço: endereço pronto que o cliente pode escolher, informando só o complemento. */
   enderecoFixo?: EnderecoFixo | null

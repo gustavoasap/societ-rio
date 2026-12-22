@@ -12,6 +12,18 @@ const normal = (t: string) =>
 /** Expressões comuns → subclasse. A ordem importa: a primeira que combina vale. */
 export const COMUNS: [RegExp, string[]][] = [
   [/impressao 3d/, []],
+  // Estas vêm antes porque contêm palavras de expressões mais genéricas abaixo
+  [/instalac.*telefon/, []],
+  [/call ?center|telemarketing|tele ?atendimento|atendimento telefonico/, ['8220200']],
+  [/(operadora|servicos?).*(telefonia movel|celular)/, ['6120501']],
+  [/(produtos?|materia(l|is)|artigos?) (de|para) limpeza/, ['4789005']],
+  [/cadeiras? de rodas/, ['4773300']],
+  [/guarda[- ]roupas?/, ['4754701']],
+  [/marcenaria|moveis (planejados|sob medida)/, ['3101200']],
+  [/(alug|loca[cr]).*(roupas?|vestidos?|trajes?|fantasias?)/, ['7723300']],
+  [/costureir|alfaiat/, ['1412602']],
+  [/peixes? ornamenta|alimentos? para animais/, ['4789004']],
+  [/cameras? fotografica|artigos? fotografico/, ['4789008']],
   [/estetica automotiva/, ['4520005']],
   [/(loca|alugue).*(carros?|veiculos?|automove)/, ['7711000']],
   [/(vend|loja|revend|comerci).*(carros?|veiculos?|automove\w+) usad|(carros?|veiculos?) (semi ?novos|usados)/, ['4511102']],
@@ -30,7 +42,7 @@ export const COMUNS: [RegExp, string[]][] = [
   [/mini ?mercado|mercearia|mercadinho/, ['4712100']],
   [/barbearia|barbeiro|cabeleireir|salao de beleza|manicure|pedicure/, ['9602501']],
   [/estetic|depilac|design(er)? de sobrancelha|micropigmentac/, ['9602502']],
-  [/academia|crossfit|pilates/, ['9313100']],
+  [/academia|crossfit|pilates|musculacao/, ['9313100']],
   [/personal trainer/, ['8591100']],
   [/marketing digital|trafego pago|redes sociais|social media|gestao de trafego/, ['7319003']],
   [/agencia de publicidade|publicidade e propaganda/, ['7311400']],
@@ -40,11 +52,11 @@ export const COMUNS: [RegExp, string[]][] = [
   [/suporte (tecnico )?(em|de) (ti\b|informatica)/, ['6209100']],
   [/(consertos?|manutenc(ao|oes)|assistencia tecnica|reparos?).*(celular|telefone)/, ['9512600']],
   [/(consertos?|manutenc(ao|oes)|assistencia tecnica|reparos?).*(computador|notebook|informatica)/, ['9511800']],
-  [/capinhas?|celular|smartphone|telefonia/, ['4752100']],
-  [/eletronicos?|eletrodomestic|caixas? de som|fones? de ouvido/, ['4753900']],
-  [/computador|notebook|informatica|perifericos?/, ['4751201']],
+  [/capinhas?|celular|smartphone|telefon|iphone/, ['4752100']],
+  [/eletronicos?|eletrodomestic|caixas? de som|fones? de ouvido|televis(ao|or|oes)|\btvs?\b|geladeira|refrigerador|\bfog(ao|oes)\b|maquinas? de lavar|micro-?ondas|air ?fryer|liquidificador|ventilador/, ['4753900']],
+  [/computador|notebook|informatica|perifericos?|\btablets?\b|impressoras?/, ['4751201']],
   [/(confecc(ao|oes)|fabric(a|acao)|produc(ao|oes)).*(roupa|vestuario|camiseta)/, ['1412601']],
-  [/roupas?|vestuario|moda (feminina|masculina|infantil|praia)|camisetas?|boutique|brecho/, ['4781400']],
+  [/roupas?|vestuario|moda (feminina|masculina|infantil|praia)|camisetas?|boutique|brecho|lingerie|\bcamisas?\b|\bcalcas?\b|bermudas?|vestidos?\b|\bbones?\b|jaquetas?/, ['4781400']],
   [/calcados?|sapatos?|tenis\b|sandalias?/, ['4782201']],
   [/bolsas?\b|malas?\b|mochilas?/, ['4782202']],
   [/oculos|\botica\b/, ['4774100']],
@@ -57,13 +69,16 @@ export const COMUNS: [RegExp, string[]][] = [
   [/bicicletas?/, ['4763603']],
   [/papelaria/, ['4761003']],
   [/livraria|livros?\b/, ['4761001']],
-  [/moveis\b/, ['4754701']],
+  [/moveis\b|\bsofas?\b|\bcadeiras?\b|poltronas?/, ['4754701']],
+  [/colch(ao|oes)\b/, ['4754702']],
+  [/lampadas?|luminarias?|lustres?/, ['4754703']],
+  [/tapetes?|persianas?|cortinas?/, ['4759801']],
   [/cama,? mesa e banho|enxoval/, ['4755503']],
-  [/utilidades? domesticas?|artigos? para (casa|o lar)|decorac(ao|oes)/, ['4759899']],
+  [/utilidades? domesticas?|artigos? para (casa|o lar)|panelas?|decorac(ao|oes)/, ['4759899']],
   [/variedades|importados|presentes|loja de 1,99/, ['4713002']],
   [/materia(l|is) de construc/, ['4744099']],
   [/ferragens?|ferramentas?/, ['4744001']],
-  [/farmacia|drogaria/, ['4771701']],
+  [/farmacia|drogaria|remedios?|medicamentos?/, ['4771701']],
   [/flores|floricultura|plantas?\b/, ['4789002']],
   [/\bferias|agencia de viage/, ['7911200']],
   [/transporte.*(escolar)/, ['4924800']],
@@ -76,6 +91,9 @@ export const COMUNS: [RegExp, string[]][] = [
   [/oficina mecanica|mecanica (de )?(carros?|veiculos?|automo)/, ['4520001']],
   [/auto ?pecas|pecas (para|de) (carros?|veiculos?|automo)/, ['4530703']],
   [/pecas (para|de) motos?|pecas.*motocicleta/, ['4541206']],
+  [/\b(motos?|motocicletas?) usad/, ['4541204']],
+  [/(vend|loja|revend|comerci).*\b(motos?|motocicletas?)\b/, ['4541203']],
+  [/\bpneus?\b/, ['4530705']],
   [/corretor(a)? de imoveis|imobiliaria|intermediac.*imoveis/, ['6821801']],
   [/corretor(a)? de seguros/, ['6622300']],
   [/pedreiro|obras? de alvenaria/, ['4399103']],
@@ -103,6 +121,19 @@ export const COMUNS: [RegExp, string[]][] = [
   [/representa(cao|nte) comercial/, ['4619200']],
   [/holding|participac(ao|oes) em (outras )?empresas/, ['6462000']],
   [/grafica\b|impressao de/, ['1813099']],
+  [/peixaria|\bpeixes?\b|pescados?|frutos do mar/, ['4722902']],
+  [/horti ?fruti|\bfrutas?\b|verduras?|legumes?/, ['4724500']],
+  [/sorveteria/, ['5611203']],
+  [/(vend|loja|revend|comerci).*(\balimentos?\b|alimenticio|\bcafe\b|sorvetes?)/, ['4729699']],
+  [/cigarros?|charutos?|narguile/, ['4729601']],
+  [/gasolina|posto de combustive/, ['4731800']],
+  [/\bcamping\b/, ['4763604']],
+  [/dedetiza|desinsetiza|controle de pragas/, ['8122200']],
+  [/jardinagem|jardineiro|paisagis/, ['8130300']],
+  [/\bgesseiro|\bgesso\b/, ['4330403']],
+  [/produtora de videos?|produc(ao|oes) de videos?/, ['5911199']],
+  [/design(er)? grafico/, ['7410299']],
+  [/co-?working/, ['8211300']],
   [/apoio administrativo|servicos? administrativos?|digitac/, ['8219999']],
 ]
 
@@ -114,6 +145,7 @@ const PARADAS = new Set(
 
 function radical(p: string) {
   let t = p.replace(/oes$/, 'ao').replace(/ais$/, 'al').replace(/eis$/, 'el').replace(/ns$/, 'm').replace(/res$/, 'r').replace(/s$/, '')
+  if (t.startsWith('telefon')) return 'telefon' // telefone, telefonia, telefônico
   if (t.length > 4) t = t.replace(/[aeo]$/, '')
   return t
 }
@@ -176,10 +208,11 @@ export function sugerirCnaes(texto: string, tabela: Map<string, string>, jaInclu
   if (CAMA.test(texto)) incluir('4755503')
   for (const trecho of separarAtividades(texto.replace(CAMA, ' '))) {
     const n = normal(trecho)
-    const achada = /atacad|distribuidor/.test(n) ? undefined : COMUNS.find(([re]) => re.test(n))
     // "conserto de…", "locação de…", "fabricação de…" não são comércio: não usa um CNAE de loja (45 a 47)
-    const naoComercio = /consert|manutenc|reparo|\bloca|alug|fabric|industri|instalac|limpeza|lavanderia/.test(n)
-    const conhecida = achada && naoComercio && achada[1].some((c) => /^4(7|511|530|541)/.test(c)) ? undefined : achada
+    const naoComercio =
+      /consert|manutenc|reparo|\bloca[cr]|alug|fabric|industri|instalac|limpeza de|lavanderia|desenvolv|operadora|\baulas?\b|\bcursos?\b|transporte/.test(n) || (/\bservicos?\b/.test(n) && !/vend|comerci|loja/.test(n))
+    const deLoja = (cs: string[]) => cs.some((c) => /^4(7|511|530|541)/.test(c))
+    const conhecida = /atacad|distribuidor/.test(n) ? undefined : COMUNS.find(([re, cs]) => re.test(n) && !(naoComercio && deLoja(cs)))
     if (conhecida) conhecida[1].forEach(incluir)
     else {
       const c = porSemelhanca(trecho, indice)
