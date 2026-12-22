@@ -8,6 +8,10 @@ import { Portal } from './portal/Portal'
 const PaginaCliente = lazy(() => import('./contabil/bancaria/PaginaCliente'))
 const TOKEN_CLIENTE = window.location.pathname.match(/^\/movimentacao\/([A-Za-z0-9_-]{20,})\/?$/)?.[1] ?? null
 
+// Formulário de Abertura de Empresa: um link por formulário, igual para todos os clientes, também sem login
+const PaginaFormulario = lazy(() => import('./societario/abertura/PaginaFormulario'))
+const TOKEN_FORMULARIO = window.location.pathname.match(/^\/formulario\/([A-Za-z0-9_-]{20,})\/?$/)?.[1] ?? null
+
 function NovaSenha({ onDone }: { onDone: () => void }) {
   const [senha, setSenha] = useState('')
   const [erro, setErro] = useState<string | null>(null)
@@ -64,6 +68,12 @@ export default function App() {
     return (
       <Suspense fallback={null}>
         <PaginaCliente token={TOKEN_CLIENTE} />
+      </Suspense>
+    )
+  if (TOKEN_FORMULARIO)
+    return (
+      <Suspense fallback={null}>
+        <PaginaFormulario token={TOKEN_FORMULARIO} />
       </Suspense>
     )
   if (!pronto) return null
