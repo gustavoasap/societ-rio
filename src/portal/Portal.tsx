@@ -9,6 +9,7 @@ import { Legalizacao } from '../societario/legalizacao/Legalizacao'
 import { Anotacoes } from '../societario/Anotacoes'
 import { Caucao } from '../societario/caucao/Caucao'
 import { AlteracaoMei } from '../societario/mei/AlteracaoMei'
+import { FormulariosAbertura } from '../societario/abertura/FormulariosAbertura'
 import { Clientes } from '../administrativo/Clientes'
 import { Crm } from '../administrativo/crm/Crm'
 import { Honorarios } from '../administrativo/honorarios/Honorarios'
@@ -41,6 +42,7 @@ const FERRAMENTAS_INTERNAS: Record<string, ComponentType<{ session: Session }>> 
   '/societario/anotacoes': Anotacoes,
   '/societario/caucao': Caucao,
   '/societario/alteracao-mei': AlteracaoMei,
+  '/societario/formulario-abertura': FormulariosAbertura,
   '/administrativo/clientes': Clientes,
   // Espelho no Societário: só leitura, sem honorários e sem consulta à Receita
   '/societario/clientes': (props: { session: Session }) => <Clientes {...props} espelho />,

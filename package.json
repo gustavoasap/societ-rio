@@ -16,6 +16,7 @@
     "@supabase/supabase-js": "^2.117.1",
     "@tesseract.js-data/por": "^1.0.0",
     "fflate": "^0.8.3",
+    "jspdf": "^4.2.1",
     "lucide-react": "^1.48.0",
     "node-forge": "^1.4.3",
     "pdfjs-dist": "^4.10.38",
