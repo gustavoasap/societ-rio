@@ -27,6 +27,7 @@ import {
   type Membro,
   type Oportunidade,
 } from './tipos'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 type Aba = 'funil' | 'lista' | 'tarefas' | 'painel'
 
@@ -233,9 +234,9 @@ export function Crm({ session }: { session: Session }) {
               <Link para="/d/administrativo" className="hover:underline">
                 Administrativo
               </Link>{' '}
-              · CRM
+              · <NomeFerramenta padrao="CRM · Funil de vendas" />
             </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">CRM · Funil de vendas</h1>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="CRM · Funil de vendas" /></h1>
             <p className="mt-1 text-sm text-white/60">Do primeiro contato ao contrato assinado: leads, propostas e follow-ups.</p>
           </div>
           <button className="btn-primary from-brand-500 to-cyan-500 shadow-cyan-500/30" onClick={() => setEditando({ op: null })}>

@@ -99,11 +99,13 @@ export function PaginaDepartamento({
   departamento: d,
   modulos,
   admin,
+  onRenomear,
   onNovaFerramenta,
 }: {
   departamento: Departamento
   modulos: Modulo[]
   admin: boolean
+  onRenomear?: (m: Modulo) => void
   onNovaFerramenta: () => void
 }) {
   const doDep = modulos.filter((m) => m.departamento_id === d.id)
@@ -119,7 +121,7 @@ export function PaginaDepartamento({
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {doDep.map((m) => (
-            <ModuloCard key={m.id} modulo={m} departamento={d} />
+            <ModuloCard key={m.id} modulo={m} departamento={d} onRenomear={onRenomear} />
           ))}
           {admin && (
             <button
@@ -139,7 +141,17 @@ export function PaginaDepartamento({
   )
 }
 
-export function ResultadoBusca({ termo, departamentos, modulos }: { termo: string; departamentos: Departamento[]; modulos: Modulo[] }) {
+export function ResultadoBusca({
+  termo,
+  departamentos,
+  modulos,
+  onRenomear,
+}: {
+  termo: string
+  departamentos: Departamento[]
+  modulos: Modulo[]
+  onRenomear?: (m: Modulo) => void
+}) {
   const t = termo.trim().toLowerCase()
   const achados = modulos.filter((m) => [m.nome, m.descricao].join(' ').toLowerCase().includes(t))
   return (
@@ -150,7 +162,7 @@ export function ResultadoBusca({ termo, departamentos, modulos }: { termo: strin
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {achados.map((m) => (
-            <ModuloCard key={m.id} modulo={m} departamento={departamentos.find((d) => d.id === m.departamento_id)} />
+            <ModuloCard key={m.id} modulo={m} departamento={departamentos.find((d) => d.id === m.departamento_id)} onRenomear={onRenomear} />
           ))}
         </div>
       )}

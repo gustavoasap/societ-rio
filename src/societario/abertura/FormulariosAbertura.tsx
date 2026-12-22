@@ -22,6 +22,7 @@ import {
 import { Editor } from './Editor'
 import { Respostas } from './Respostas'
 import { estruturaVazia, type Formulario } from './tipos'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -107,7 +108,7 @@ export function FormulariosAbertura({ session }: { session: Session }) {
                 Societário
               </Link>
             </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Formulário - Abertura de Empresa</h1>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Formulário - Abertura de Empresa" /></h1>
             <p className="mt-1 text-sm text-white/70">Cada formulário tem um link único, igual para todos os clientes. Um cliente nunca vê a resposta do outro.</p>
           </div>
           <div className="flex flex-wrap gap-2">

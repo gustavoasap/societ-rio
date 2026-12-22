@@ -28,6 +28,7 @@ import {
   type ClienteMei,
   type StatusAlteracaoMei,
 } from './tipos'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 const CORES_SELECT: Record<string, string> = {
   pendente: 'border-amber-200 bg-amber-50 text-amber-700 hover:border-amber-300',
@@ -196,9 +197,9 @@ export function AlteracaoMei({ session }: { session: Session }) {
               <Link para="/d/societario" className="hover:underline">
                 Societário
               </Link>{' '}
-              · Alteração de MEI
+              · <NomeFerramenta padrao="Alteração de MEI" />
             </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Alteração de MEI</h1>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Alteração de MEI" /></h1>
             <p className="mt-1 text-sm text-white/60">Nome, nome fantasia, CNAEs, objeto, endereço e forma de atuação dos MEIs da Base de Clientes.</p>
           </div>
           <div className="flex flex-wrap gap-2">

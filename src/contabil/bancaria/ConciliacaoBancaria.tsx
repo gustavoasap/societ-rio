@@ -87,6 +87,7 @@ import {
   combinaBusca,
 } from './lancamentos'
 import type { ContaBancaria, ContaNota, ContaPlano, Excecao, Historico, Movimento, Nota, Regra, TipoNota } from './tipos'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 interface Empresa {
   id: string
@@ -639,9 +640,9 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
             <Link para="/d/contabil" className="hover:underline">
               Contábil
             </Link>{' '}
-            · Conciliação Bancária
+            · <NomeFerramenta padrao="Conciliação Bancária" />
           </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Conciliação Bancária</h1>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Conciliação Bancária" /></h1>
           <p className="mt-1 text-sm text-white/60">
             Importe o extrato, classifique cada movimento numa conta do plano (entrada no extrato = débito no banco; saída = crédito no banco) e exporte os lançamentos para o sistema contábil.
           </p>

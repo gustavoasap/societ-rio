@@ -8,6 +8,7 @@ import { Link } from '../lib/rotas'
 import { comRetentativa } from '../lib/retentar'
 import { formatarData } from '../lib/format'
 import { Field, Modal, Select } from '../components/ui'
+import { NomeFerramenta } from '../portal/NomeFerramenta'
 
 const BUCKET = 'melhorias'
 
@@ -94,7 +95,7 @@ function Campos({ r, set, modulos }: { r: Rascunho; set: (r: Rascunho) => void; 
   return (
     <div className="grid gap-3 sm:grid-cols-3">
       <Field label="Módulo">
-        <Select value={r.modulo} onChange={(v) => set({ ...r, modulo: v })} opcoes={[...MODULOS_FIXOS, ...modulos]} vazio="Escolha..." />
+        <Select value={r.modulo} onChange={(v) => set({ ...r, modulo: v })} opcoes={[...new Set([...MODULOS_FIXOS, ...modulos, ...(r.modulo ? [r.modulo] : [])])]} vazio="Escolha..." />
       </Field>
       <Field label="Tipo">
         <Select value={r.tipo} onChange={(v) => set({ ...r, tipo: v as Tipo })} opcoes={TIPOS} />
@@ -268,9 +269,9 @@ export function Solicitacoes({ session }: { session: Session }) {
           <Link para="/d/administrativo" className="hover:underline">
             Administrativo
           </Link>{' '}
-          · Solicitações de melhoria
+          · <NomeFerramenta padrao="Solicitações de melhoria" />
         </p>
-        <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Solicitações de melhoria</h1>
+        <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Solicitações de melhoria" /></h1>
         <p className="mt-1 text-sm text-white/60">Peça ajustes, correções e novos módulos do portal. Aprove o que vale fazer e o Claude atende na próxima sessão.</p>
       </div>
     </div>

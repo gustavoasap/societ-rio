@@ -40,6 +40,7 @@ import {
 import { lerXml, planejarImportacao, type ItemXml } from './xml'
 import { br, fmtCnpj, nomeEmpresa, notasDoAno, planilhaMei, type EmpresaRel } from './exportar'
 import { GraficoMei, RelatorioMei, Selo } from './Relatorio'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 interface Empresa {
   id: string
@@ -255,9 +256,9 @@ export function LimiteMei({ session }: { session: Session }) {
             <Link para="/d/fiscal" className="hover:underline">
               Fiscal
             </Link>{' '}
-            · Limite do MEI
+            · <NomeFerramenta padrao="Acompanhamento do limite do MEI" />
           </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Acompanhamento do limite do MEI</h1>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Acompanhamento do limite do MEI" /></h1>
           <p className="mt-1 text-sm text-white/60">
             Marque as empresas MEI da Base de Clientes, importe os XMLs das notas de venda e de serviço e acompanhe o faturamento mês a mês e quanto falta para o limite do ano.
           </p>

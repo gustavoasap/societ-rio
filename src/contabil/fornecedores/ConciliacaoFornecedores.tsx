@@ -37,6 +37,7 @@ import { AbaAjustes, AbaBase, AbaComposicao, AbaEvolucao, AbaNotas, AbaResumo, M
 import { planilhaConciliacao } from './exportar'
 import { RelatorioConciliacao } from './Relatorio'
 import { fmtCnpj, fmtMoeda } from '../cmv/util'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 interface Empresa {
   id: string
@@ -349,9 +350,9 @@ export function ConciliacaoFornecedores({ session }: { session: Session }) {
             <Link para="/d/contabil" className="hover:underline">
               Contábil
             </Link>{' '}
-            · Conciliação de Fornecedores
+            · <NomeFerramenta padrao="Conciliação de Fornecedores" />
           </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Conciliação de Fornecedores</h1>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Conciliação de Fornecedores" /></h1>
           <p className="mt-1 text-sm text-white/60">
             Importe o razão da conta de fornecedores a pagar, vincule os pagamentos às notas (à vista ou parcela a parcela) e registre os ajustes. Tudo fica salvo por empresa.
           </p>

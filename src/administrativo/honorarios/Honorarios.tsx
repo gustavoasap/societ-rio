@@ -62,6 +62,7 @@ import { ImportarInadimplencia } from './ImportarInadimplencia'
 import { ReajusteMassa } from './ReajusteMassa'
 import { MensalidadesParceiro, PeriodosParceiro } from './Parceiros'
 import { marcarSemHonorario } from '../acoes'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 type Aba = 'mes' | 'suspensos' | 'inadimplentes' | 'evolucao'
 
@@ -479,9 +480,9 @@ export function Honorarios({ session }: { session: Session }) {
               <Link para="/d/administrativo" className="hover:underline">
                 Administrativo
               </Link>{' '}
-              · Controle de Honorários
+              · <NomeFerramenta padrao="Controle de Honorários" />
             </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Controle de Honorários</h1>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Controle de Honorários" /></h1>
             <p className="mt-1 text-sm text-white/60">Honorário mensal de cada cliente ativo, com base no valor cadastrado na Base de Clientes.</p>
           </div>
           <div className="flex flex-wrap gap-2">

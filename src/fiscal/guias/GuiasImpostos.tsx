@@ -13,6 +13,7 @@ import { Modal } from '../../components/ui'
 import { competenciaAnterior, formatarCnpj, MODELOS_NOTA, nomeCompetencia, TRIBUTOS_SUGERIDOS, type EmpresaBase, type TipoDoc } from './leitura'
 import { baixarGuia, CAMPOS, excluirGuia, tamanhoArquivo, zipGuias, type Guia } from './dados'
 import { CampoValor, EnviarGuias } from './EnviarGuias'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 interface Empresa extends EmpresaBase {
   status: string | null
@@ -310,9 +311,9 @@ export function GuiasImpostos({ session }: { session: Session }) {
             <Link para="/d/fiscal" className="hover:underline">
               Fiscal
             </Link>{' '}
-            · Guias de Imposto, Apurações e Notas
+            · <NomeFerramenta padrao="Guias de Imposto, Apurações e Notas" />
           </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Guias de Imposto, Apurações e Notas</h1>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Guias de Imposto, Apurações e Notas" /></h1>
           <p className="mt-1 text-sm text-white/60">
             Envie vários PDFs e XMLs de uma vez: o portal lê o CNPJ, identifica a empresa, separa em guias, relatórios de apuração e notas fiscais e guarda no mês. Escolha o cliente e o mês para ver e baixar.
           </p>

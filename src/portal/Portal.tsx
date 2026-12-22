@@ -30,6 +30,8 @@ import { corDe, iconeDe } from './icones'
 import { Inicio, PaginaDepartamento, ResultadoBusca, Vazio } from './Paginas'
 import type { Departamento, Modulo } from './tipos'
 import { usePortal } from './usePortal'
+import { ContextoNome } from './contextoNome'
+import { RenomearFerramenta } from './RenomearFerramenta'
 import { ProjecaoSimples } from '../fiscal/simples/ProjecaoSimples'
 import { LimiteMei } from '../fiscal/mei/LimiteMei'
 import { GuiasImpostos } from '../fiscal/guias/GuiasImpostos'
@@ -75,10 +77,11 @@ function saudacao() {
 
 export function Portal({ session }: { session: Session }) {
   const rota = useRota()
-  const { perfil, departamentos, modulos, carregando, erro, recarregar } = usePortal(session)
+  const { perfil, departamentos, modulos, podeRenomear, carregando, erro, recarregar } = usePortal(session)
   const [busca, setBusca] = useState('')
   const [editDep, setEditDep] = useState<Departamento | 'novo' | null>(null)
   const [editMod, setEditMod] = useState<{ modulo: Modulo | null; departamentoId?: string } | null>(null)
+  const [renomear, setRenomear] = useState<Modulo | null>(null)
 
   if (carregando) return <div className="flex min-h-screen items-center justify-center text-sm text-slate-400">Carregando portal...</div>
 
@@ -86,8 +89,13 @@ export function Portal({ session }: { session: Session }) {
   const Ferramenta = FERRAMENTAS_INTERNAS[rota]
   if (Ferramenta) {
     // O banco já esconde dos demais as ferramentas só dos sócios; a checagem aqui é uma segunda trava
-    const liberada = modulos.some((m) => m.link === rota && (m.status === 'disponivel' || admin) && (!m.somente_socios || admin))
-    if (liberada) return <Ferramenta session={session} />
+    const liberada = modulos.find((m) => m.link === rota && (m.status === 'disponivel' || admin) && (!m.somente_socios || admin))
+    if (liberada)
+      return (
+        <ContextoNome value={liberada.nome}>
+          <Ferramenta session={session} />
+        </ContextoNome>
+      )
   }
 
   const email = session.user.email ?? ''
@@ -98,8 +106,10 @@ export function Portal({ session }: { session: Session }) {
   const slugAtual = rota.startsWith('/d/') ? rota.slice(3) : null
   const depAtual = departamentos.find((d) => d.slug === slugAtual)
 
+  const onRenomear = podeRenomear ? setRenomear : undefined
+
   let conteudo
-  if (busca.trim()) conteudo = <ResultadoBusca termo={busca} departamentos={departamentos} modulos={modulos} />
+  if (busca.trim()) conteudo = <ResultadoBusca termo={busca} departamentos={departamentos} modulos={modulos} onRenomear={onRenomear} />
   else if (rota === '/') conteudo = <Inicio departamentos={departamentos} modulos={modulos} />
   else if (depAtual)
     conteudo = (
@@ -107,6 +117,7 @@ export function Portal({ session }: { session: Session }) {
         departamento={depAtual}
         modulos={modulos}
         admin={admin}
+        onRenomear={onRenomear}
         onNovaFerramenta={() => setEditMod({ modulo: null, departamentoId: depAtual.id })}
       />
     )
@@ -234,11 +245,22 @@ export function Portal({ session }: { session: Session }) {
           }}
         />
       )}
+      {renomear && (
+        <RenomearFerramenta
+          modulo={renomear}
+          onClose={() => setRenomear(null)}
+          onSalvo={() => {
+            setRenomear(null)
+            recarregar()
+          }}
+        />
+      )}
       {editMod && (
         <ModuloForm
           inicial={editMod.modulo}
           departamentoPadrao={editMod.departamentoId}
           departamentos={departamentos}
+          podeRenomear={podeRenomear}
           onClose={() => setEditMod(null)}
           onSalvo={() => {
             setEditMod(null)
