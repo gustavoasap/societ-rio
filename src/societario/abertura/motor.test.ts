@@ -64,6 +64,11 @@ describe('endereço e atividades do formulário Way', () => {
     const r = respostasFinais(way, { empresa: [{ endereco_empresa: { ...vazio, fixo: true, complemento: 'Box 12' } }] })
     expect(r.empresa[0].endereco_empresa).toMatchObject({ cep: '05095-000', logradouro: 'Rua Camacam', numero: '249', complemento: 'Box 12' })
   })
+  it('exige o número do IPTU no endereço da empresa', () => {
+    const completo = { cep: '01001-000', logradouro: 'Praça da Sé', numero: '1', complemento: '', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP', fixo: false }
+    expect(erros({ endereco_empresa: { ...completo, iptu: ' ' } }).endereco_empresa).toBe('Complete o endereço: número do IPTU.')
+    expect(erros({ endereco_empresa: { ...completo, iptu: '123.456' } }).endereco_empresa).toBeUndefined()
+  })
   it('pergunta se deseja acrescentar atividades', () => {
     const a: Atividades = { predefinidas: [{ codigo: '4713002', descricao: 'Lojas de variedades' }], objeto: '', acrescentar: '', texto: '', cnaes: [] }
     expect(erros({ atividades: a }).atividades).toMatch(/acrescentar/)

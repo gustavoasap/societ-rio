@@ -180,6 +180,7 @@ export function erroDaPergunta(e: Estrutura, r: Respostas, p: Pergunta, v: Valor
       !x.bairro.trim() && 'bairro',
       !x.cidade.trim() && 'cidade',
       !x.uf && 'estado',
+      p.iptu && !x.iptu?.trim() && 'número do IPTU',
     ].filter(Boolean)
     return faltam.length ? `Complete o endereço: ${faltam.join(', ')}.` : null
   }

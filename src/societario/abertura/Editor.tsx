@@ -365,7 +365,7 @@ function EditorPergunta({
             <div className="space-y-3 sm:col-span-2">
               <label className={caixa}>
                 <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={!!p.iptu} onChange={(e) => onChange({ ...p, iptu: e.target.checked })} />
-                Pedir o número do IPTU
+                Pedir o número do IPTU (obrigatório)
               </label>
               <label className={caixa}>
                 <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={!!fixo} onChange={(e) => onChange({ ...p, enderecoFixo: e.target.checked ? FIXO_VAZIO : null })} />

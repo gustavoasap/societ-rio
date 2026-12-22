@@ -212,7 +212,7 @@ function CampoEndereco({ id, p, valor, onChange }: { id: string; p: Pergunta; va
             <span className="mb-1 block text-xs font-medium text-slate-600">Estado</span>
             <Select value={valor.uf} vazio="UF" opcoes={UFS} onChange={(uf) => onChange({ ...valor, uf })} />
           </label>
-          {p.iptu && campo('iptu', 'Número do IPTU (opcional)', 'col-span-2 sm:col-span-6')}
+          {p.iptu && campo('iptu', 'Número do IPTU', 'col-span-2 sm:col-span-6')}
           {aviso && <p className="col-span-full text-xs font-medium text-amber-700">{aviso}</p>}
         </div>
       )}
@@ -263,6 +263,13 @@ function CampoAtividades({ id, bloco, valor, onChange }: { id: string; bloco?: B
     const codigos = [bloco.cnae_principal, ...bloco.cnaes_secundarios].filter((c): c is string => !!c).map((c) => c.replace(/\D/g, ''))
     if (codigos.length) mudar.current({ ...(valor ?? atividadesVazias()), predefinidas: codigos.map((codigo) => ({ codigo, descricao: tabela.get(codigo) ?? '' })), objeto: bloco.objeto ?? '' })
   }, [tabela, bloco, valor])
+
+  // Quem escreveu antes de a tabela carregar também recebe as sugestões
+  useEffect(() => {
+    if (!tabela?.size || !valor?.texto || valor.cnaes.length || retirados.current.size) return
+    const cnaes = sugerirCnaes(valor.texto, tabela, valor.predefinidas.map((c) => c.codigo))
+    if (cnaes.length) mudar.current({ ...valor, cnaes })
+  }, [tabela, valor])
 
   function escrever(texto: string) {
     const prontos = a.predefinidas.map((c) => c.codigo)

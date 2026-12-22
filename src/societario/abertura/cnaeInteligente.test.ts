@@ -16,9 +16,20 @@ describe('sugestão de CNAEs pelo texto do cliente', () => {
     expect(codigos('loja de tintas')).toEqual(['4741500'])
     expect(codigos('fabricação de móveis de madeira')).toEqual(['3101200'])
   })
+  it('reconhece telefone em todas as formas', () => {
+    for (const t of ['comercio de telefone', 'Comércio de telefones', 'venda de aparelhos telefônicos', 'loja de celular', 'vendo iphone']) expect(codigos(t), t).toEqual(['4752100'])
+    expect(codigos('atacado de telefones')).toEqual(['4652400'])
+    expect(codigos('fabricação de telefones')).toEqual(['2632900'])
+    expect(codigos('manutenção de telefone')).toEqual(['9512600'])
+  })
+  it('reconhece mercadorias comuns', () => {
+    const casos: [string, string][] = [['tv', '4753900'], ['sofá', '4754701'], ['pneus', '4530705'], ['frutas', '4724500'], ['remédios', '4771701'], ['alimentos', '4729699'], ['produtos de limpeza', '4789005'], ['camisas', '4781400'], ['motos', '4541203']]
+    for (const [t, c] of casos) expect(codigos(`comércio de ${t}`), t).toEqual([c])
+  })
   it('não confunde serviço com comércio nem palavras parecidas', () => {
     expect(codigos('conserto de eletrodomésticos')).not.toContain('4753900')
     expect(codigos('locação de carros')).toEqual(['7711000'])
+    expect(codigos('limpeza de sofá')).toEqual(['8121400'])
     expect(codigos('robótica')).not.toContain('4774100')
     expect(codigos('decoração')).not.toContain('4789004')
   })
