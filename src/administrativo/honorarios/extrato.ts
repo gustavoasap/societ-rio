@@ -274,3 +274,156 @@ export function vencidosSemCredito(abertos: Linha[], sugestoes: Sugestao[], de: 
   const pagos = new Set(sugestoes.map((s) => s.chave).filter(Boolean))
   return abertos.filter((l) => l.vencimento >= de && l.vencimento <= ate && l.vencimento < hoje && !pagos.has(chaveDe(l)))
 }
+
+// ---------------------------------------------------------------------------
+// Inconsistências da importação, detalhadas por empresa, lançamento e data
+// ---------------------------------------------------------------------------
+
+export type TipoInconsistencia = 'duplicado' | 'erro' | 'ja_recebido' | 'valor' | 'confirmar' | 'sem_cliente' | 'ja_importado'
+
+export const TIPOS_INCONSISTENCIA: Record<TipoInconsistencia, { titulo: string; grave: boolean }> = {
+  duplicado: { titulo: 'Dois ou mais créditos para o mesmo honorário', grave: true },
+  erro: { titulo: 'Erro', grave: true },
+  ja_recebido: { titulo: 'Honorário já recebido (pagamento em duplicidade ou adiantado?)', grave: false },
+  valor: { titulo: 'Valor diferente do honorário', grave: false },
+  confirmar: { titulo: 'Pagador não identificado (sugerido só pelo valor)', grave: false },
+  sem_cliente: { titulo: 'Pagador não encontrado na Base', grave: false },
+  ja_importado: { titulo: 'Crédito já importado antes', grave: false },
+}
+
+export interface ItemConciliacao {
+  lancamento: Lancamento
+  cliente: ClienteRef | null
+  /** chaveMensal do honorário escolhido ('' = nenhum) */
+  chave: string
+  marcado: boolean
+  nivel: Nivel
+  motivo: string
+}
+
+export interface Inconsistencia {
+  tipo: TipoInconsistencia
+  cliente: ClienteRef | null
+  /** AAAA-MM do honorário envolvido */
+  competencia: string | null
+  /** Índices dos itens (lançamentos) envolvidos */
+  indices: number[]
+  detalhe: string
+}
+
+const moeda = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+const dataBr = (iso: string) => iso.split('-').reverse().join('/')
+const MESES_CURTOS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+const mesTxt = (m: string) => `${MESES_CURTOS[Number(m.slice(5, 7)) - 1]}/${m.slice(2, 4)}`
+
+/**
+ * Tudo o que precisa de correção na conciliação do extrato, com a empresa, o lançamento e a data:
+ * dois créditos marcados para o mesmo honorário, erros, crédito de cliente sem honorário em aberto
+ * (mostra o que já foi recebido e o outro crédito do extrato), valor diferente, pagador não encontrado
+ * e crédito já importado antes (mostra onde foi registrado).
+ */
+export function inconsistencias(
+  itens: ItemConciliacao[],
+  { porChave, recebidos }: { porChave: Map<string, Linha>; recebidos: Linha[] },
+): Inconsistencia[] {
+  const r: Inconsistencia[] = []
+  const porExtrato = new Map(recebidos.filter((l) => l.mensal?.extrato_id).map((l) => [l.mensal!.extrato_id!, l]))
+  const recebidosPorCliente = new Map<string, Linha[]>()
+  for (const l of [...recebidos].sort((a, b) => b.competencia.localeCompare(a.competencia)))
+    recebidosPorCliente.set(l.cliente.id, [...(recebidosPorCliente.get(l.cliente.id) ?? []), l])
+  const desc = (l: Lancamento) => `${dataBr(l.data)} · ${moeda(l.valor)}${l.descricao ? ` · ${l.descricao}` : ''}`
+
+  // Dois ou mais créditos marcados para o mesmo honorário
+  const porHonorario = new Map<string, number[]>()
+  itens.forEach((it, i) => {
+    if (it.marcado && it.chave) porHonorario.set(it.chave, [...(porHonorario.get(it.chave) ?? []), i])
+  })
+  const duplicados = new Set<number>()
+  for (const [chave, idx] of porHonorario) {
+    if (idx.length < 2) continue
+    idx.forEach((i) => duplicados.add(i))
+    const l = porChave.get(chave)
+    const total = idx.reduce((s, i) => s + itens[i].lancamento.valor, 0)
+    r.push({
+      tipo: 'duplicado',
+      cliente: l?.cliente ?? itens[idx[0]].cliente,
+      competencia: l?.competencia ?? null,
+      indices: idx,
+      detalhe: `${idx.length} créditos (${moeda(total)}) para o honorário de ${l ? `${mesTxt(l.competencia)} (${moeda(l.aberto)} em aberto)` : 'um mesmo mês'}: ${idx
+        .map((i) => desc(itens[i].lancamento))
+        .join(' | ')}. Deixe marcado só um ou escolha outra competência para os demais.`,
+    })
+  }
+
+  itens.forEach((it, i) => {
+    if (duplicados.has(i)) return
+    const l = it.chave ? porChave.get(it.chave) : undefined
+    const cli = it.cliente ?? l?.cliente ?? null
+    if (it.motivo === 'Já importado antes') {
+      const ja = porExtrato.get(it.lancamento.id)
+      r.push({
+        tipo: 'ja_importado',
+        cliente: ja?.cliente ?? cli,
+        competencia: ja?.competencia ?? null,
+        indices: [i],
+        detalhe: ja
+          ? `Já registrado como recebimento de ${ja.cliente.razao_social}, honorário de ${mesTxt(ja.competencia)}, recebido em ${dataBr(ja.mensal!.recebido_em!)}.`
+          : 'Este crédito já foi usado numa importação anterior.',
+      })
+      return
+    }
+    if (it.nivel === 'info' || it.nivel === 'ok') return
+    if (it.nivel === 'erro') {
+      r.push({ tipo: 'erro', cliente: cli, competencia: l?.competencia ?? null, indices: [i], detalhe: it.motivo })
+      return
+    }
+    // Advertências
+    if (!l && it.cliente) {
+      const outros = itens
+        .map((x, j) => ({ x, j }))
+        .filter(({ x, j }) => j !== i && x.chave && porChave.get(x.chave)?.cliente.id === it.cliente!.id)
+      const pagos = (recebidosPorCliente.get(it.cliente.id) ?? []).slice(0, 3)
+      const partes: string[] = []
+      if (outros.length)
+        partes.push(
+          `Neste extrato, ${outros
+            .map(({ x }) => `o crédito de ${desc(x.lancamento)} já vai para o honorário de ${mesTxt(porChave.get(x.chave)!.competencia)}`)
+            .join('; ')}`,
+        )
+      if (pagos.length)
+        partes.push(
+          `Já recebidos: ${pagos
+            .map((p) => `${mesTxt(p.competencia)} em ${dataBr(p.mensal!.recebido_em!)} (${moeda(p.recebido)}${p.mensal?.extrato_descricao ? ` · ${p.mensal.extrato_descricao}` : ''})`)
+            .join('; ')}`,
+        )
+      if (!partes.length) partes.push('O cliente não tem honorário em aberto no controle.')
+      r.push({ tipo: 'ja_recebido', cliente: it.cliente, competencia: null, indices: [i], detalhe: `${partes.join('. ')}.` })
+      return
+    }
+    if (l && it.cliente) {
+      const dif = Math.round((it.lancamento.valor - l.aberto) * 100) / 100
+      r.push({
+        tipo: 'valor',
+        cliente: l.cliente,
+        competencia: l.competencia,
+        indices: [i],
+        detalhe: `Crédito de ${moeda(it.lancamento.valor)} para o honorário de ${mesTxt(l.competencia)} com ${moeda(l.aberto)} em aberto (diferença de ${moeda(dif)}).`,
+      })
+      return
+    }
+    if (l) {
+      r.push({
+        tipo: 'confirmar',
+        cliente: l.cliente,
+        competencia: l.competencia,
+        indices: [i],
+        detalhe: `O nome do pagador não bate com nenhum cliente; o valor confere com o honorário de ${mesTxt(l.competencia)} de ${l.cliente.razao_social}. Confirme antes de marcar.`,
+      })
+      return
+    }
+    r.push({ tipo: 'sem_cliente', cliente: null, competencia: null, indices: [i], detalhe: it.motivo })
+  })
+
+  const ordem = Object.keys(TIPOS_INCONSISTENCIA) as TipoInconsistencia[]
+  return r.sort((a, b) => ordem.indexOf(a.tipo) - ordem.indexOf(b.tipo) || itens[a.indices[0]].lancamento.data.localeCompare(itens[b.indices[0]].lancamento.data))
+}

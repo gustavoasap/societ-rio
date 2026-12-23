@@ -387,6 +387,7 @@ export function Honorarios({ session }: { session: Session }) {
   const evolucao = useMemo(() => mesesEntre(inicio, mesHoje()).map((m) => resumoDoMes(todas, m, hoje)), [todas, inicio, hoje])
   const usados = useMemo(() => new Set([...mensais.values()].map((m) => m.extrato_id).filter((x): x is string => !!x)), [mensais])
   const abertos = useMemo(() => todas.filter((l) => l.aberto > 0), [todas])
+  const recebidosLinhas = useMemo(() => todas.filter((l) => !!l.mensal?.recebido_em), [todas])
 
   const linhas = useMemo(() => {
     const t = busca.trim().toLowerCase()
@@ -1302,6 +1303,7 @@ export function Honorarios({ session }: { session: Session }) {
       {importando && (
         <ImportarExtrato
           abertos={abertos}
+          recebidos={recebidosLinhas}
           usados={usados}
           clientes={clientes}
           comHonorario={new Set(hons.map((h) => h.cliente_id))}
