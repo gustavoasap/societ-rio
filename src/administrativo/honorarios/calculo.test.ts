@@ -14,6 +14,7 @@ import {
   type ClienteHon,
   type ConfigHon,
   type HonorarioBase,
+  type Mensal,
   suspensoNoMes,
   sugestoesSuspensao,
   ultimoDiaDoMes,
@@ -186,6 +187,36 @@ describe('cliente inativo', () => {
     expect(linhaDoMes(c, hs, null, '2026-11', cfg, '2026-12-23')?.valor).toBe(500)
     expect(linhaDoMes(c, hs, null, '2026-12', cfg, '2026-12-23')).toBeNull()
     expect(linhaDoMes(cli({ status: 'encerrado', data_encerramento: null }), hs, null, '2026-10', cfg, '2026-12-23')).toBeNull()
+  })
+})
+
+describe('perda', () => {
+  const mensal = (x: Partial<Mensal>): Mensal => ({
+    cliente_id: 'c1',
+    competencia: '2026-09-01',
+    valor_ajustado: null,
+    motivo_ajuste: null,
+    recebido_em: null,
+    valor_recebido: null,
+    origem: null,
+    extrato_id: null,
+    extrato_descricao: null,
+    observacao: null,
+    ...x,
+  })
+  it('honorário lançado como perda sai do em aberto e da inadimplência', () => {
+    const l = linhaDoMes(cli(), [hon()], mensal({ perda_em: '2026-12-20', perda_motivo: 'encerrou' }), '2026-09', cfg, '2026-12-23')!
+    expect(l).toMatchObject({ situacao: 'perda', aberto: 0, perda: 500, recebido: 0 })
+    expect(inadimplentes([l], '2026-12-23')).toHaveLength(0)
+    expect(resumoDoMes([l], '2026-09', '2026-12-23')).toMatchObject({ aberto: 0, atrasado: 0, perda: 500 })
+  })
+  it('recebido em parte: a perda é só o que faltava', () => {
+    const l = linhaDoMes(cli(), [hon()], mensal({ recebido_em: '2026-09-10', valor_recebido: 200, perda_em: '2026-12-20' }), '2026-09', cfg, '2026-12-23')!
+    expect(l).toMatchObject({ situacao: 'perda', recebido: 200, perda: 300, aberto: 0 })
+  })
+  it('recebido inteiro: a marca de perda não tem efeito', () => {
+    const l = linhaDoMes(cli(), [hon()], mensal({ recebido_em: '2026-09-10', valor_recebido: 500, perda_em: '2026-12-20' }), '2026-09', cfg, '2026-12-23')!
+    expect(l).toMatchObject({ situacao: 'recebido', perda: 0 })
   })
 })
 

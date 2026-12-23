@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, RotateCcw, Settings } from 'lucide-react'
+import { Ban, Check, RotateCcw, Settings } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { formatarData, formatarMoeda, lerNumeroBR, moedaDigitada } from '../../lib/format'
 import { CampoData, CampoMes } from '../../components/CampoData'
@@ -303,3 +303,99 @@ export function AlterarVencimento({ linha, onClose, onSalvo }: { linha: Linha; o
     </Modal>
   )
 }
+
+/** Lança honorários não recebidos como perda (saem do em aberto e da inadimplência, mas ficam registrados). */
+export function MarcarPerda({ linhas, onClose, onSalvo }: { linhas: Linha[]; onClose: () => void; onSalvo: () => void }) {
+  const [data, setData] = useState(hojeIso())
+  const [motivo, setMotivo] = useState('')
+  const [marcadas, setMarcadas] = useState<Set<string>>(() => new Set(linhas.map(chaveLinha)))
+  const [erro, setErro] = useState<string | null>(null)
+  const [salvando, setSalvando] = useState(false)
+  const escolhidas = linhas.filter((l) => marcadas.has(chaveLinha(l)))
+  const total = escolhidas.reduce((s, l) => s + l.aberto, 0)
+  const varios = linhas.length > 1
+
+  async function salvar() {
+    if (!data) return setErro('Informe a data da perda.')
+    if (!escolhidas.length) return setErro('Selecione ao menos um mês.')
+    setSalvando(true)
+    const r = await Promise.all(
+      escolhidas.map((l) =>
+        salvarMensal(l.cliente.id, l.competencia, { perda_em: data, perda_motivo: motivo.trim() || null }).then((x) => ({ l, error: x.error })),
+      ),
+    )
+    setSalvando(false)
+    const falhas = r.filter((x) => x.error)
+    if (falhas.length)
+      return setErro(falhas.map((x) => `${x.l.cliente.razao_social} ${nomeMes(x.l.competencia)}: ${x.error!.message}`).join('; '))
+    onSalvo()
+  }
+
+  const uma = !varios ? linhas[0] : null
+  return (
+    <Modal
+      title={uma ? `Lançar como perda · ${uma.cliente.razao_social}` : `Lançar ${linhas.length} honorários como perda`}
+      subtitulo={uma ? `Competência ${nomeMes(uma.competencia)} · em aberto ${valorTexto(uma.aberto)}` : `Total ${valorTexto(total)}`}
+      onClose={onClose}
+      largura="max-w-lg"
+      footer={
+        <>
+          <button className="btn-secondary" onClick={onClose}>
+            Cancelar
+          </button>
+          <button className="btn-primary from-slate-600 to-slate-800" onClick={salvar} disabled={salvando || !escolhidas.length}>
+            <Ban className="h-4 w-4" />
+            {salvando ? 'Salvando...' : `Lançar perda de ${valorTexto(total)}`}
+          </button>
+        </>
+      }
+    >
+      {erro && <p className="rounded-xl bg-rose-50 px-4 py-3 text-sm font-medium text-rose-600">{erro}</p>}
+      <p className="rounded-xl bg-slate-50 px-4 py-3 text-xs text-slate-600 ring-1 ring-slate-200">
+        O valor em aberto sai da Diferença, do Vencido e dos Inadimplentes, mas fica registrado como perda. Dá para desfazer depois (ex.: se o
+        cliente pagar).
+      </p>
+      <div className="grid gap-4 rounded-2xl bg-white p-4 ring-1 ring-slate-200/70 sm:grid-cols-2">
+        <Field label="Data da perda *">
+          <CampoData id="data-perda" className="input" value={data} onChange={setData} />
+        </Field>
+        <Field label="Motivo">
+          <input className="input" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: cliente encerrou sem pagar" />
+        </Field>
+      </div>
+      {varios && (
+        <ul className="max-h-60 divide-y divide-slate-100 overflow-y-auto rounded-2xl bg-white px-4 text-sm ring-1 ring-slate-200/70">
+          {linhas.map((l) => {
+            const k = chaveLinha(l)
+            return (
+              <li key={k}>
+                <label className="flex cursor-pointer items-center gap-3 py-2">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-slate-700"
+                    checked={marcadas.has(k)}
+                    onChange={() =>
+                      setMarcadas((s) => {
+                        const n = new Set(s)
+                        if (n.has(k)) n.delete(k)
+                        else n.add(k)
+                        return n
+                      })
+                    }
+                  />
+                  <span className="min-w-0 flex-1 truncate">
+                    <span className="font-mono text-xs text-slate-400">{String(l.cliente.codigo).padStart(3, '0')}</span> {l.cliente.razao_social}
+                    <span className="text-slate-500"> · {nomeMes(l.competencia)}</span>
+                  </span>
+                  <span className="font-semibold whitespace-nowrap tabular-nums">{valorTexto(l.aberto)}</span>
+                </label>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </Modal>
+  )
+}
+
+const chaveLinha = (l: Linha) => `${l.cliente.id}|${l.competencia}`

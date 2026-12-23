@@ -42,6 +42,9 @@ export interface Mensal {
   extrato_id: string | null
   extrato_descricao: string | null
   observacao: string | null
+  /** Lançado como perda (não será recebido): sai do em aberto e da inadimplência */
+  perda_em?: string | null
+  perda_motivo?: string | null
 }
 
 export interface ConfigHon {
@@ -54,7 +57,7 @@ export interface ConfigHon {
   inadimplencia_desde: string
 }
 
-export type Situacao = 'recebido' | 'parcial' | 'vencido' | 'a_vencer' | 'isento' | 'caucao'
+export type Situacao = 'recebido' | 'parcial' | 'vencido' | 'a_vencer' | 'isento' | 'caucao' | 'perda'
 
 export const SITUACOES: Record<Situacao, { label: string; pill: string }> = {
   recebido: { label: 'Recebido', pill: 'border-emerald-200 bg-emerald-50 text-emerald-700' },
@@ -63,6 +66,7 @@ export const SITUACOES: Record<Situacao, { label: string; pill: string }> = {
   a_vencer: { label: 'A vencer', pill: 'border-amber-200 bg-amber-50 text-amber-700' },
   isento: { label: 'Sem cobrança', pill: 'border-slate-200 bg-slate-100 text-slate-600' },
   caucao: { label: 'Pago pelo caução', pill: 'border-sky-200 bg-sky-50 text-sky-700' },
+  perda: { label: 'Perda', pill: 'border-slate-300 bg-slate-200 text-slate-700' },
 }
 
 export interface Linha {
@@ -80,6 +84,8 @@ export interface Linha {
   mensal: Mensal | null
   recebido: number
   aberto: number
+  /** Valor lançado como perda (o que faltava receber quando foi marcado) */
+  perda: number
   situacao: Situacao
 }
 
@@ -295,14 +301,17 @@ export function linhaDoMes(
   // Sem cobertura: o caução pago na abertura é a 1ª mensalidade
   const peloCaucao = !!condicao?.mesCaucao && condicao.mesCaucao === mes && !mensal?.recebido_em && valor > 0
   const recebido = mensal?.recebido_em ? centavos(mensal.valor_recebido !== null ? Number(mensal.valor_recebido) : valor) : peloCaucao ? valor : 0
-  const aberto = centavos(Math.max(0, valor - recebido))
+  const falta = centavos(Math.max(0, valor - recebido))
+  const perda = mensal?.perda_em && falta > 0 ? falta : 0
+  const aberto = perda ? 0 : falta
   const vencimento = vencimentoDe(mes, h?.dia_vencimento ?? cfg.dia_vencimento, cfg.vence_mes_seguinte)
   let situacao: Situacao
-  if (mensal?.recebido_em) situacao = aberto > 0 ? 'parcial' : 'recebido'
+  if (perda) situacao = 'perda'
+  else if (mensal?.recebido_em) situacao = aberto > 0 ? 'parcial' : 'recebido'
   else if (peloCaucao) situacao = 'caucao'
   else if (valor === 0) situacao = 'isento'
   else situacao = vencimento < hoje ? 'vencido' : 'a_vencer'
-  return { cliente: c, competencia: mes, base, valor, ajustado, parceiro, vencimento, mensal, recebido, aberto, situacao }
+  return { cliente: c, competencia: mes, base, valor, ajustado, parceiro, vencimento, mensal, recebido, aberto, perda, situacao }
 }
 
 /** Em atraso: tem valor em aberto e o vencimento já passou. */
@@ -345,18 +354,28 @@ export interface ResumoMes {
   recebido: number
   aberto: number
   atrasado: number
+  /** Lançado como perda no mês */
+  perda: number
 }
 
 export function resumoDoMes(linhas: Linha[], mes: string, hoje: string): ResumoMes {
-  const r = { competencia: mes, previsto: 0, recebido: 0, aberto: 0, atrasado: 0 }
+  const r = { competencia: mes, previsto: 0, recebido: 0, aberto: 0, atrasado: 0, perda: 0 }
   for (const l of linhas) {
     if (l.competencia !== mes) continue
     r.previsto += l.valor
     r.recebido += l.recebido
     r.aberto += l.aberto
+    r.perda += l.perda
     if (emAtraso(l, hoje)) r.atrasado += l.aberto
   }
-  return { competencia: mes, previsto: centavos(r.previsto), recebido: centavos(r.recebido), aberto: centavos(r.aberto), atrasado: centavos(r.atrasado) }
+  return {
+    competencia: mes,
+    previsto: centavos(r.previsto),
+    recebido: centavos(r.recebido),
+    aberto: centavos(r.aberto),
+    atrasado: centavos(r.atrasado),
+    perda: centavos(r.perda),
+  }
 }
 
 /** Honorário em aberto importado da planilha do sistema (antes do controle automático). */
