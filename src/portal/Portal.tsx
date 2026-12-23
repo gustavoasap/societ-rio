@@ -31,6 +31,7 @@ import { Inicio, PaginaDepartamento, ResultadoBusca, Vazio } from './Paginas'
 import type { Departamento, Modulo } from './tipos'
 import { usePortal } from './usePortal'
 import { ContextoNome } from './contextoNome'
+import { OrganizarFerramentas } from './OrganizarFerramentas'
 import { RenomearFerramenta } from './RenomearFerramenta'
 import { ProjecaoSimples } from '../fiscal/simples/ProjecaoSimples'
 import { LimiteMei } from '../fiscal/mei/LimiteMei'
@@ -77,10 +78,11 @@ function saudacao() {
 
 export function Portal({ session }: { session: Session }) {
   const rota = useRota()
-  const { perfil, departamentos, modulos, podeRenomear, carregando, erro, recarregar } = usePortal(session)
+  const { perfil, departamentos, modulos, podeOrganizar, carregando, erro, recarregar } = usePortal(session)
   const [busca, setBusca] = useState('')
   const [editDep, setEditDep] = useState<Departamento | 'novo' | null>(null)
   const [editMod, setEditMod] = useState<{ modulo: Modulo | null; departamentoId?: string } | null>(null)
+  const [organizar, setOrganizar] = useState<Departamento | null>(null)
   const [renomear, setRenomear] = useState<Modulo | null>(null)
 
   if (carregando) return <div className="flex min-h-screen items-center justify-center text-sm text-slate-400">Carregando portal...</div>
@@ -106,7 +108,7 @@ export function Portal({ session }: { session: Session }) {
   const slugAtual = rota.startsWith('/d/') ? rota.slice(3) : null
   const depAtual = departamentos.find((d) => d.slug === slugAtual)
 
-  const onRenomear = podeRenomear ? setRenomear : undefined
+  const onRenomear = podeOrganizar ? setRenomear : undefined
 
   let conteudo
   if (busca.trim()) conteudo = <ResultadoBusca termo={busca} departamentos={departamentos} modulos={modulos} onRenomear={onRenomear} />
@@ -118,6 +120,7 @@ export function Portal({ session }: { session: Session }) {
         modulos={modulos}
         admin={admin}
         onRenomear={onRenomear}
+        onOrganizar={podeOrganizar ? () => setOrganizar(depAtual) : undefined}
         onNovaFerramenta={() => setEditMod({ modulo: null, departamentoId: depAtual.id })}
       />
     )
@@ -245,6 +248,17 @@ export function Portal({ session }: { session: Session }) {
           }}
         />
       )}
+      {organizar && (
+        <OrganizarFerramentas
+          departamento={organizar}
+          modulos={modulos.filter((m) => m.departamento_id === organizar.id)}
+          onClose={() => setOrganizar(null)}
+          onSalvo={() => {
+            setOrganizar(null)
+            recarregar()
+          }}
+        />
+      )}
       {renomear && (
         <RenomearFerramenta
           modulo={renomear}
@@ -260,7 +274,7 @@ export function Portal({ session }: { session: Session }) {
           inicial={editMod.modulo}
           departamentoPadrao={editMod.departamentoId}
           departamentos={departamentos}
-          podeRenomear={podeRenomear}
+          podeOrganizar={podeOrganizar}
           onClose={() => setEditMod(null)}
           onSalvo={() => {
             setEditMod(null)

@@ -119,14 +119,14 @@ export function ModuloForm({
   inicial,
   departamentos,
   departamentoPadrao,
-  podeRenomear,
+  podeOrganizar,
   onClose,
   onSalvo,
 }: {
   inicial: Modulo | null
   departamentos: Departamento[]
   departamentoPadrao?: string
-  podeRenomear: boolean
+  podeOrganizar: boolean
   onClose: () => void
   onSalvo: () => void
 }) {
@@ -140,7 +140,7 @@ export function ModuloForm({
   const [ordem, setOrdem] = useState(String(inicial?.ordem ?? 10))
   const [erro, setErro] = useState<string | null>(null)
   const [salvando, setSalvando] = useState(false)
-  const nomeTravado = !!inicial && !podeRenomear
+  const travado = !!inicial && !podeOrganizar
   const cor = departamentos.find((d) => d.id === departamentoId)?.cor ?? 'brand'
 
   async function salvar(e: FormEvent) {
@@ -159,10 +159,10 @@ export function ModuloForm({
       ordem: Number(ordem) || 0,
       somente_socios: socios,
     }
-    // Sem permissão para renomear, o nome nem vai no envio
-    const { nome: _nome, ...semNome } = dados
+    // Sem permissão para organizar, o nome e a ordem nem vão no envio
+    const { nome: _nome, ordem: _ordem, ...liberados } = dados
     const { error } = inicial
-      ? await supabase.from('portal_modulos').update(nomeTravado ? semNome : dados).eq('id', inicial.id)
+      ? await supabase.from('portal_modulos').update(travado ? liberados : dados).eq('id', inicial.id)
       : await supabase.from('portal_modulos').insert(dados)
     setSalvando(false)
     if (error) return setErro(error.message)
@@ -187,11 +187,11 @@ export function ModuloForm({
         </div>
         <div className="grid gap-4 sm:grid-cols-[1fr_6.875rem]">
           <Field label="Nome">
-            <input className="input" value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Conciliação bancária" required disabled={nomeTravado} />
-            {nomeTravado && <span className="mt-1 block text-xs text-slate-400">Só o Gustavo pode mudar o nome.</span>}
+            <input className="input" value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Conciliação bancária" required disabled={travado} />
+            {travado && <span className="mt-1 block text-xs text-slate-400">Só o Gustavo pode mudar o nome e a ordem.</span>}
           </Field>
           <Field label="Ordem">
-            <input className="input" type="number" value={ordem} onChange={(e) => setOrdem(e.target.value)} />
+            <input className="input" type="number" value={ordem} onChange={(e) => setOrdem(e.target.value)} disabled={travado} />
           </Field>
         </div>
         <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">

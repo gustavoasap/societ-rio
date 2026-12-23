@@ -1,4 +1,4 @@
-import { ArrowRight, Plus, SearchX } from 'lucide-react'
+import { ArrowDownUp, ArrowRight, Plus, SearchX } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from '../lib/rotas'
 import { corDe, iconeDe } from './icones'
@@ -100,12 +100,14 @@ export function PaginaDepartamento({
   modulos,
   admin,
   onRenomear,
+  onOrganizar,
   onNovaFerramenta,
 }: {
   departamento: Departamento
   modulos: Modulo[]
   admin: boolean
   onRenomear?: (m: Modulo) => void
+  onOrganizar?: () => void
   onNovaFerramenta: () => void
 }) {
   const doDep = modulos.filter((m) => m.departamento_id === d.id)
@@ -115,6 +117,15 @@ export function PaginaDepartamento({
         trilha={<Trilha itens={[{ label: 'Página inicial', para: '/' }, { label: 'Departamentos' }]} />}
         titulo={`Departamento ${d.nome}`}
         descricao={d.descricao}
+        acoes={
+          onOrganizar &&
+          doDep.length > 1 && (
+            <button className="btn-secondary" onClick={onOrganizar}>
+              <ArrowDownUp className="h-4 w-4" />
+              Organizar
+            </button>
+          )
+        }
       />
       {doDep.length === 0 && !admin ? (
         <Vazio>Este departamento ainda não tem ferramentas.</Vazio>
