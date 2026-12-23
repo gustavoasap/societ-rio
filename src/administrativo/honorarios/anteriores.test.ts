@@ -1,0 +1,186 @@
+import { describe, expect, it } from 'vitest'
+import type { ClienteHon, ConfigHon, HonorarioBase, Mensal, PeriodoParceiro } from './calculo'
+import { lerNfseHonorarios, lerRazaoHonorarios, montarEstado, novoInicio, planejar } from './anteriores'
+import type { ItemXml } from '../../fiscal/mei/xml'
+
+const cfg: ConfigHon = { inicio: '2026-10-01', dia_vencimento: 10, vence_mes_seguinte: false, tarifa_boleto: 2.5, inadimplencia_desde: '2026-11-01' }
+const cli = (o: Partial<ClienteHon>): ClienteHon => ({
+  id: 'c1',
+  codigo: 1,
+  razao_social: 'MARIA STORE COMERCIO LTDA',
+  nome_fantasia: null,
+  cnpj: '65013172000145',
+  responsavel: null,
+  status: 'assinado',
+  data_inicio_servicos: null,
+  carencia_meses: null,
+  sem_honorario: false,
+  sem_honorario_motivo: null,
+  ...o,
+})
+const hon = (cliente_id: string, valor = 500): HonorarioBase => ({ cliente_id, valor, vigencia_inicio: '2025-01-01', vigencia_fim: null, dia_vencimento: null })
+
+const clientes = [
+  cli({ id: 'c1' }),
+  // Aberta em 22/05/2026: o 1º mês devido é junho (regra do dia 20)
+  cli({ id: 'c2', codigo: 2, razao_social: 'JOAO PADARIA LTDA', cnpj: '11222333000181', data_abertura: '2026-05-22' }),
+  // Way Group paga de jun a ago/2026
+  cli({ id: 'c3', codigo: 3, razao_social: 'BETA SERVICOS LTDA', cnpj: '22333444000190' }),
+]
+const periodos = new Map<string, PeriodoParceiro[]>([['c3', [{ id: 'p', cliente_id: 'c3', parceiro_id: 'w', inicio: '2026-06-01', meses: 3, observacao: null }]]])
+const estado = (mensais = new Map<string, Mensal>()) =>
+  montarEstado({
+    clientes: new Map(clientes.map((c) => [c.id, c])),
+    hons: new Map(clientes.map((c) => [c.id, [hon(c.id)]])),
+    mensais,
+    periodos,
+    condicoes: new Map(),
+    nomesParceiros: new Map([['w', 'Way Group']]),
+    cfg,
+    hoje: '2026-12-23',
+  })
+const nome = (id: string) => clientes.find((c) => c.id === id)?.razao_social ?? id
+
+describe('estado do mês', () => {
+  it('aplica parceiro, regra do dia 20 e mês futuro', () => {
+    const e = estado()
+    expect(e('c1', '2026-05')).toMatchObject({ motivo: null, base: 500, valor: 500, recebido: 0 })
+    expect(e('c2', '2026-05').motivo).toMatch(/dia 20/)
+    expect(e('c2', '2026-04').motivo).toMatch(/Antes do 1º mês/)
+    expect(e('c2', '2026-06').motivo).toBeNull()
+    expect(e('c3', '2026-07').motivo).toMatch(/Way Group \(parcela 2 de 3\)/)
+    expect(e('c3', '2026-09').motivo).toBeNull()
+    expect(e('c1', '2027-01').motivo).toBe('Mês futuro')
+    expect(e('x', '2026-05').motivo).toBe('Cliente inativo')
+  })
+})
+
+describe('planejar', () => {
+  it('faturado vira o valor do mês e o fora da regra é ignorado', () => {
+    const p = planejar({
+      faturados: [
+        { clienteId: 'c1', mes: '2026-06', valor: 650, ref: 'NFS-e 1' },
+        { clienteId: 'c1', mes: '2026-07', valor: 500, ref: 'NFS-e 2' },
+        { clienteId: 'c3', mes: '2026-07', valor: 500, ref: 'NFS-e 3' },
+        { clienteId: 'c2', mes: '2026-05', valor: 500, ref: 'NFS-e 4' },
+      ],
+      recebidos: [],
+      estado: estado(),
+      deMes: '2026-06',
+      ateMes: '2026-12',
+      nomeCliente: nome,
+    })
+    expect(p.itens.map((i) => [i.clienteId, i.mes, i.valorAjustado, i.valor])).toEqual([
+      ['c1', '2026-06', 650, 650],
+      ['c1', '2026-07', null, 500],
+    ])
+    expect(p.ignorados.map((i) => i.ref)).toEqual(['NFS-e 3', 'NFS-e 4'])
+  })
+
+  it('recebimento paga o mais antigo em aberto, com tolerância da tarifa', () => {
+    const p = planejar({
+      faturados: [],
+      recebidos: [
+        { clienteId: 'c1', data: '2026-07-10', valor: 1000, ref: 'r1' },
+        { clienteId: 'c1', data: '2026-08-10', valor: 497.5, ref: 'r2' },
+      ],
+      estado: estado(),
+      deMes: '2026-06',
+      ateMes: '2026-12',
+      nomeCliente: nome,
+      tolerancia: 2.5,
+    })
+    expect(p.itens.map((i) => [i.mes, i.valorRecebido, i.recebidoEm])).toEqual([
+      ['2026-06', 500, '2026-07-10'],
+      ['2026-07', 500, '2026-07-10'],
+      ['2026-08', 500, '2026-08-10'],
+    ])
+    expect(p.ignorados).toEqual([])
+  })
+
+  it('não paga mês do parceiro nem mês já recebido; sobra vira ignorado', () => {
+    const mensais = new Map<string, Mensal>([
+      [
+        'c3|2026-09',
+        { cliente_id: 'c3', competencia: '2026-09-01', valor_ajustado: null, motivo_ajuste: null, recebido_em: '2026-09-10', valor_recebido: 500, origem: 'manual', extrato_id: null, extrato_descricao: null, observacao: null },
+      ],
+    ])
+    const p = planejar({
+      faturados: [],
+      recebidos: [{ clienteId: 'c3', data: '2026-09-15', valor: 500, ref: 'r' }],
+      estado: estado(mensais),
+      deMes: '2026-06',
+      ateMes: '2026-09',
+      nomeCliente: nome,
+    })
+    // jun-ago: parceiro; set: já recebido; out: adiantamento
+    expect(p.itens.map((i) => [i.mes, i.valorRecebido])).toEqual([['2026-10', 500]])
+  })
+
+  it('NFS-e recebida na emissão paga o próprio mês', () => {
+    const p = planejar({
+      faturados: [{ clienteId: 'c1', mes: '2026-06', valor: 500, ref: 'NFS-e 9' }],
+      recebidos: [{ clienteId: 'c1', data: '2026-06-28', valor: 500, ref: 'NFS-e 9', mes: '2026-06' }],
+      estado: estado(),
+      deMes: '2026-06',
+      ateMes: '2026-12',
+      nomeCliente: nome,
+    })
+    expect(p.itens).toHaveLength(1)
+    expect(p.itens[0]).toMatchObject({ mes: '2026-06', valorRecebido: 500, recebidoEm: '2026-06-28', refs: ['NFS-e 9'] })
+  })
+})
+
+describe('fontes', () => {
+  const refs = clientes.map((c) => ({ ...c, status: c.status as string }))
+  it('razão de clientes: subconta identifica o cliente, D = faturado e C = recebido', () => {
+    const r = lerRazaoHonorarios(
+      {
+        lancs: [
+          { data: '2026-06-01', hist: 'Honorários 06/2026', d: 500, c: 0, nf: '', forn: '', parc: '', lote: '', conta: '1.1.2.01.003 JOAO PADARIA LTDA' },
+          { data: '2026-06-12', hist: 'Recebimento', d: 0, c: 500, nf: '', forn: '', parc: '', lote: '', conta: '1.1.2.01.003 JOAO PADARIA LTDA' },
+          { data: '2026-06-12', hist: 'Recebimento FULANO DESCONHECIDO', d: 0, c: 300, nf: '', forn: '', parc: '', lote: '', conta: '' },
+        ],
+        saldoAnterior: null,
+        saldoFinal: null,
+        contas: [],
+        avisos: [],
+        periodo: null,
+      },
+      'clientes',
+      refs,
+    )
+    expect(r.faturados).toMatchObject([{ clienteId: 'c2', mes: '2026-06', valor: 500 }])
+    expect(r.recebidos).toMatchObject([{ clienteId: 'c2', data: '2026-06-12', valor: 500 }])
+    expect(r.ignorados).toHaveLength(1)
+  })
+
+  it('NFS-e: tomador pelo CNPJ, canceladas e repetidas ficam de fora', () => {
+    const nf = (n: string, doc: string, o: Partial<Extract<ItemXml, { k: 'nfse' }>> = {}): ItemXml => ({
+      k: 'nfse',
+      arquivo: `${n}.xml`,
+      chave: `K${n}`,
+      n,
+      d: '2026-07-05',
+      emit: { cnpj: '1', nome: 'ASAP' },
+      tomador: 'NOME QUALQUER',
+      tomadorDoc: doc,
+      v: 500,
+      cancelada: false,
+      ...o,
+    })
+    const r = lerNfseHonorarios([nf('1', '65013172000145'), nf('1', '65013172000145'), nf('2', '99999999000199'), nf('3', '11222333000181', { cancelada: true })], refs, {
+      mesDaNota: 'anterior',
+      recebidaNaEmissao: true,
+    })
+    expect(r.faturados).toMatchObject([{ clienteId: 'c1', mes: '2026-06', valor: 500 }])
+    expect(r.recebidos).toMatchObject([{ clienteId: 'c1', mes: '2026-06', data: '2026-07-05' }])
+    expect(r.ignorados.map((i) => i.motivo)).toEqual(['Tomador não é cliente ativo da Base', 'Nota cancelada'])
+  })
+
+  it('novo início quando há mês anterior ao controle', () => {
+    expect(novoInicio(['2026-08', '2026-06'], '2026-10-01', '2026-11-01')).toEqual({ inicio: '2026-06-01', inadimplencia_desde: '2026-06-01' })
+    expect(novoInicio(['2026-10'], '2026-10-01', '2026-11-01')).toEqual({ inadimplencia_desde: '2026-10-01' })
+    expect(novoInicio(['2026-11'], '2026-10-01', '2026-11-01')).toBeNull()
+  })
+})

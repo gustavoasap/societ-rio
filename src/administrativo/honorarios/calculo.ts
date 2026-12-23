@@ -279,7 +279,9 @@ export function linhaDoMes(
   const ajustado = mensal?.valor_ajustado !== null && mensal?.valor_ajustado !== undefined
   if (!h && !ajustado && !mensal?.recebido_em) return null
   // Antes do 1º mês devido (aberto do dia 20 em diante: o mês de abertura não conta) não há mensalidade
-  if (condicao && mes < condicao.primeiroMes && !ajustado && !mensal?.recebido_em) return null
+  // Sem condição cadastrada, vale a regra do dia 20 sobre a data de abertura
+  const primeiro = condicao?.primeiroMes ?? (c.data_abertura ? primeiroMesDevido(c.data_abertura) : null)
+  if (primeiro && mes < primeiro && !ajustado && !mensal?.recebido_em) return null
   const base = h ? Number(h.valor) : null
   const valor = centavos(ajustado ? Number(mensal!.valor_ajustado) : (base ?? 0))
   // Sem cobertura: o caução pago na abertura é a 1ª mensalidade
