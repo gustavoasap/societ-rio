@@ -4,7 +4,7 @@ import { supabase } from '../../lib/supabase'
 import { formatarData, formatarMoeda, lerNumeroBR, moedaDigitada } from '../../lib/format'
 import { CampoData, CampoMes } from '../../components/CampoData'
 import { Field, Modal } from '../../components/ui'
-import { competenciaDe, hojeIso, type ConfigHon, type Linha } from './calculo'
+import { competenciaDe, hojeIso, ultimoDiaDoMes, type ConfigHon, type Linha } from './calculo'
 import { nomeMes, salvarMensal, valorTexto } from './util'
 import { alterarDiaVencimento } from '../acoes'
 
@@ -306,7 +306,9 @@ export function AlterarVencimento({ linha, onClose, onSalvo }: { linha: Linha; o
 
 /** Lança honorários não recebidos como perda (saem do em aberto e da inadimplência, mas ficam registrados). */
 export function MarcarPerda({ linhas, onClose, onSalvo }: { linhas: Linha[]; onClose: () => void; onSalvo: () => void }) {
-  const [data, setData] = useState(hojeIso())
+  // Data padrão: último dia da competência (julho → 31/07). Com meses diferentes, campo em branco = último dia de cada um.
+  const meses = [...new Set(linhas.map((l) => l.competencia))]
+  const [data, setData] = useState(meses.length === 1 ? ultimoDiaDoMes(meses[0]) : '')
   const [motivo, setMotivo] = useState('')
   const [marcadas, setMarcadas] = useState<Set<string>>(() => new Set(linhas.map(chaveLinha)))
   const [erro, setErro] = useState<string | null>(null)
@@ -316,12 +318,14 @@ export function MarcarPerda({ linhas, onClose, onSalvo }: { linhas: Linha[]; onC
   const varios = linhas.length > 1
 
   async function salvar() {
-    if (!data) return setErro('Informe a data da perda.')
+    if (!data && meses.length === 1) return setErro('Informe a data da perda.')
     if (!escolhidas.length) return setErro('Selecione ao menos um mês.')
     setSalvando(true)
     const r = await Promise.all(
       escolhidas.map((l) =>
-        salvarMensal(l.cliente.id, l.competencia, { perda_em: data, perda_motivo: motivo.trim() || null }).then((x) => ({ l, error: x.error })),
+        salvarMensal(l.cliente.id, l.competencia, { perda_em: data || ultimoDiaDoMes(l.competencia), perda_motivo: motivo.trim() || null }).then(
+          (x) => ({ l, error: x.error }),
+        ),
       ),
     )
     setSalvando(false)
@@ -356,8 +360,9 @@ export function MarcarPerda({ linhas, onClose, onSalvo }: { linhas: Linha[]; onC
         cliente pagar).
       </p>
       <div className="grid gap-4 rounded-2xl bg-white p-4 ring-1 ring-slate-200/70 sm:grid-cols-2">
-        <Field label="Data da perda *">
+        <Field label={meses.length === 1 ? 'Data da perda *' : 'Data da perda'}>
           <CampoData id="data-perda" className="input" value={data} onChange={setData} />
+          {meses.length > 1 && !data && <span className="mt-1 block text-[0.6875rem] text-slate-500">Em branco: último dia de cada competência</span>}
         </Field>
         <Field label="Motivo">
           <input className="input" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: cliente encerrou sem pagar" />
@@ -385,7 +390,10 @@ export function MarcarPerda({ linhas, onClose, onSalvo }: { linhas: Linha[]; onC
                   />
                   <span className="min-w-0 flex-1 truncate">
                     <span className="font-mono text-xs text-slate-400">{String(l.cliente.codigo).padStart(3, '0')}</span> {l.cliente.razao_social}
-                    <span className="text-slate-500"> · {nomeMes(l.competencia)}</span>
+                    <span className="text-slate-500">
+                      {' '}
+                      · {nomeMes(l.competencia)} · perda em {formatarData(data || ultimoDiaDoMes(l.competencia))}
+                    </span>
                   </span>
                   <span className="font-semibold whitespace-nowrap tabular-nums">{valorTexto(l.aberto)}</span>
                 </label>

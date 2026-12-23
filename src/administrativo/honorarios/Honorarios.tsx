@@ -364,7 +364,16 @@ export function Honorarios({ session }: { session: Session }) {
     carregar()
   }
   // Inadimplência automática só a partir da competência configurada; antes disso, a planilha importada do sistema
-  const listaInad = useMemo(() => inadimplentes(todas, hoje, desdeInad), [todas, hoje, desdeInad])
+  // "Considerar as perdas?": os meses lançados como perda também aparecem nos Inadimplentes
+  const [considerarPerdas, setConsiderarPerdas] = useState(() => localStorage.getItem('hon.inadPerdas') === '1')
+  const alternarPerdas = (v: boolean) => {
+    localStorage.setItem('hon.inadPerdas', v ? '1' : '0')
+    setConsiderarPerdas(v)
+  }
+  const listaInad = useMemo(() => inadimplentes(todas, hoje, desdeInad, considerarPerdas), [todas, hoje, desdeInad, considerarPerdas])
+  // Sugestão de suspensão só pelo que está em aberto (sem as perdas)
+  const inadEmAberto = useMemo(() => inadimplentes(todas, hoje, desdeInad), [todas, hoje, desdeInad])
+  const perdaInad = listaInad.reduce((s, i) => s + i.perda, 0)
   const totalAuto = listaInad.reduce((s, i) => s + i.total, 0)
   const porIdCliente = useMemo(() => new Map(clientes.map((c) => [c.id, c])), [clientes])
   const importadasPorCliente = useMemo(() => {
@@ -382,13 +391,13 @@ export function Honorarios({ session }: { session: Session }) {
   // 2+ meses em atraso (sem o mês atual): botão "Inativar/Suspender". Fora: já suspensos e clientes
   // cuja mensalidade é responsabilidade de parceiro (ex.: Way Group).
   const sugestoes = useMemo(() => {
-    const r = sugestoesSuspensao(listaInad, importadas, mesHoje())
+    const r = sugestoesSuspensao(inadEmAberto, importadas, mesHoje())
     for (const id of [...r.keys()]) {
       const c = porIdCliente.get(id)
       if (!c || c.suspenso_em || (periodosPorCliente.get(id) ?? []).length) r.delete(id)
     }
     return r
-  }, [listaInad, importadas, porIdCliente, periodosPorCliente])
+  }, [inadEmAberto, importadas, porIdCliente, periodosPorCliente])
 
   /** Suspende o cliente na Base de Clientes no último dia do último mês em atraso (o mês atual não conta). */
   async function suspenderPorAtraso(c: ClienteHon, s: SugestaoSuspensao) {
@@ -570,7 +579,7 @@ export function Honorarios({ session }: { session: Session }) {
           String(i.cliente.codigo).padStart(3, '0'),
           i.cliente.razao_social,
           i.cliente.responsavel,
-          i.linhas.map((l) => mesCurto(l.competencia)).join(', '),
+          i.linhas.map((l) => mesCurto(l.competencia) + (l.situacao === 'perda' ? ' (perda)' : '')).join(', '),
           i.maisAntigo,
           i.diasAtraso,
           { valor: i.total, destaque: 'negativo' },
@@ -1236,9 +1245,22 @@ export function Honorarios({ session }: { session: Session }) {
                 <div className="text-xs text-slate-500">
                   Automático a partir de {nomeMes(desdeInad.slice(0, 7))}: {valorTexto(totalAuto)} ({listaInad.length} cliente(s)) · Até{' '}
                   {mesCurto(somarMes(desdeInad.slice(0, 7), -1))}, planilha do sistema: {valorTexto(totalImportado)} ({importadasPorCliente.length} cliente(s))
+                  {considerarPerdas && perdaInad > 0 && <> · inclui {valorTexto(perdaInad)} lançados como perda</>}
                 </div>
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <label
+                  className={`flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold ring-1 ${considerarPerdas ? 'bg-slate-800 text-white ring-slate-800' : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'}`}
+                  title="Mostrar também os meses lançados como perda"
+                >
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-slate-600"
+                    checked={considerarPerdas}
+                    onChange={(e) => alternarPerdas(e.target.checked)}
+                  />
+                  Considerar as perdas?
+                </label>
                 <button className="btn-secondary" onClick={() => setImportandoInad(true)}>
                   <FileUp className="h-4 w-4" />
                   Importar planilha do sistema (até {mesCurto(somarMes(desdeInad.slice(0, 7), -1))})
@@ -1280,16 +1302,27 @@ export function Honorarios({ session }: { session: Session }) {
                         <td className="px-2 py-2.5 text-xs text-slate-600">{i.cliente.responsavel ?? '—'}</td>
                         <td className="px-2 py-2.5">
                           <div className="flex flex-wrap gap-1">
-                            {i.linhas.map((l) => (
-                              <button
-                                key={l.competencia}
-                                className="cursor-pointer rounded-md bg-rose-50 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100"
-                                title="Marcar como recebido"
-                                onClick={() => setRecebendo([l])}
-                              >
-                                {mesCurto(l.competencia)} · {valorTexto(l.aberto)}
-                              </button>
-                            ))}
+                            {i.linhas.map((l) =>
+                              l.situacao === 'perda' ? (
+                                <button
+                                  key={l.competencia}
+                                  className="cursor-pointer rounded-md bg-slate-200 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-slate-700 ring-1 ring-slate-300 hover:bg-slate-300"
+                                  title={`Perda lançada em ${formatarData(l.mensal?.perda_em ?? null)}${l.mensal?.perda_motivo ? ` (${l.mensal.perda_motivo})` : ''}. Clique para desfazer a perda.`}
+                                  onClick={() => desfazerPerda(l)}
+                                >
+                                  {mesCurto(l.competencia)} · {valorTexto(l.perda)} · perda
+                                </button>
+                              ) : (
+                                <button
+                                  key={l.competencia}
+                                  className="cursor-pointer rounded-md bg-rose-50 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100"
+                                  title="Marcar como recebido"
+                                  onClick={() => setRecebendo([l])}
+                                >
+                                  {mesCurto(l.competencia)} · {valorTexto(l.aberto)}
+                                </button>
+                              ),
+                            )}
                           </div>
                         </td>
                         <td className="px-2 py-2.5 whitespace-nowrap text-slate-600">{formatarData(i.maisAntigo)}</td>
@@ -1301,7 +1334,8 @@ export function Honorarios({ session }: { session: Session }) {
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               className="btn-secondary btn-sm"
-                              onClick={() => setPerdendo(i.linhas)}
+                              disabled={!i.linhas.some((l) => l.aberto > 0)}
+                              onClick={() => setPerdendo(i.linhas.filter((l) => l.aberto > 0))}
                               title="Lançar os meses em atraso como perda (não serão recebidos)"
                             >
                               <Ban className="h-3.5 w-3.5" />
