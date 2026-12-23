@@ -81,8 +81,19 @@ const SERIES = [
 ]
 
 export function Honorarios({ session }: { session: Session }) {
-  const [aba, setAba] = useState<Aba>('mes')
-  const [mes, setMes] = useState(mesHoje)
+  // Aba e mês ficam guardados na aba do navegador: o F5 volta para onde estava (uma aba nova começa no mês atual)
+  const [aba, setAba] = useState<Aba>(() => {
+    const a = sessionStorage.getItem('hon.aba')
+    return a === 'suspensos' || a === 'inadimplentes' || a === 'evolucao' ? a : 'mes'
+  })
+  const [mes, setMes] = useState(() => {
+    const m = sessionStorage.getItem('hon.mes')
+    return m && /^\d{4}-\d{2}$/.test(m) ? m : mesHoje()
+  })
+  useEffect(() => {
+    sessionStorage.setItem('hon.mes', mes)
+    sessionStorage.setItem('hon.aba', aba)
+  }, [mes, aba])
   const [cfg, setCfg] = useState<ConfigHon>({
     inicio: '2026-10-01',
     dia_vencimento: 10,
