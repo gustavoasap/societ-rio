@@ -20,7 +20,7 @@ export type ItemXml =
       cfops: string
       cancelada: boolean
     }
-  | { k: 'nfse'; arquivo: string; chave: string; n: string; d: string; emit: { cnpj: string; nome: string }; tomador: string; v: number; cancelada: boolean }
+  | { k: 'nfse'; arquivo: string; chave: string; n: string; d: string; emit: { cnpj: string; nome: string }; tomador: string; /** CNPJ/CPF do tomador (só dígitos) */ tomadorDoc?: string; v: number; cancelada: boolean }
 
 const soDig = (s: string | null | undefined) => (s ?? '').replace(/\D/g, '')
 const num = (s: string) => {
@@ -124,6 +124,7 @@ export function lerXml(doc: Document, arquivo: string): ItemXml[] {
       d: (txt(inf, 'dCompet') || txt(inf, 'dhEmi') || txt(inf, 'dhProc')).slice(0, 10),
       emit: { cnpj, nome: txt(emit, 'xNome') },
       tomador: txt(toma, 'xNome'),
+      tomadorDoc: soDig(txt(toma, 'CNPJ') || txt(toma, 'CPF')),
       v: r2(v),
       cancelada: false,
     })
@@ -158,6 +159,7 @@ export function lerXml(doc: Document, arquivo: string): ItemXml[] {
       d: (txt(inf, 'Competencia') || txt(inf, 'DataEmissao')).slice(0, 10),
       emit: { cnpj, nome: txt(prest, 'RazaoSocial') },
       tomador: txt(toma, 'RazaoSocial'),
+      tomadorDoc: soDig(txt(toma, 'Cnpj') || txt(toma, 'Cpf')),
       v: r2(v),
       cancelada,
     })

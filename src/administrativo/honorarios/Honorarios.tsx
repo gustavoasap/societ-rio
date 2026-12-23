@@ -8,6 +8,7 @@ import {
   FileSpreadsheet,
   FileUp,
   Handshake,
+  History,
   House,
   LineChart,
   ListChecks,
@@ -62,6 +63,8 @@ import { AjustarValor, AlterarVencimento, ConfigHonorarios, MarcarRecebido } fro
 import { mesCurto, nomeMes, salvarMensal, valorTexto } from './util'
 import { ImportarExtrato } from './ImportarExtrato'
 import { ImportarInadimplencia } from './ImportarInadimplencia'
+import { MesesAnteriores } from './MesesAnteriores'
+import { montarEstado } from './anteriores'
 import { ReajusteMassa } from './ReajusteMassa'
 import { MensalidadesParceiro, PeriodosParceiro } from './Parceiros'
 import { marcarSemHonorario } from '../acoes'
@@ -91,7 +94,7 @@ export function Honorarios({ session }: { session: Session }) {
   const [planos, setPlanos] = useState<PlanoParceiro[]>([])
   const [condicoes, setCondicoes] = useState<CondicaoCliente[]>([])
   const [detalhando, setDetalhando] = useState(false)
-  const [importadas, setImportadas] = useState<InadImportada[]>([])
+  const [importadasTodas, setImportadas] = useState<InadImportada[]>([])
   const [importandoInad, setImportandoInad] = useState(false)
   const [parceiros, setParceiros] = useState<{ id: string; nome: string }[]>([])
   const [verParceiro, setVerParceiro] = useState<string | null>(null)
@@ -104,12 +107,23 @@ export function Honorarios({ session }: { session: Session }) {
   const [recebendo, setRecebendo] = useState<Linha[] | null>(null)
   const [ajustando, setAjustando] = useState<Linha | null>(null)
   const [importando, setImportando] = useState(false)
+  const [informandoAnteriores, setInformandoAnteriores] = useState(false)
   const [configurando, setConfigurando] = useState(false)
   const [verSemHonorario, setVerSemHonorario] = useState(false)
   const [reajustando, setReajustando] = useState(false)
   const [vencendo, setVencendo] = useState<Linha | null>(null)
 
   const carregar = useCallback(async () => {
+    // Em páginas de 1000 (limite do servidor): com os meses anteriores a tabela passa disso
+    const todosMensais = async () => {
+      const r: Mensal[] = []
+      for (let de = 0; ; de += 1000) {
+        const { data, error } = await supabase.from('adm_hon_mensal').select('*').order('cliente_id').order('competencia').range(de, de + 999)
+        if (error) return { data: null, error }
+        r.push(...((data as Mensal[]) ?? []))
+        if (!data || data.length < 1000) return { data: r, error: null }
+      }
+    }
     const [c, cl, h, m, pp, pa, ii, pl, co] = await comRetentativa(() =>
       Promise.all([
         supabase.from('adm_hon_config').select('inicio, dia_vencimento, vence_mes_seguinte, tarifa_boleto, inadimplencia_desde').eq('id', 1).maybeSingle(),
@@ -121,7 +135,7 @@ export function Honorarios({ session }: { session: Session }) {
           .neq('status', 'encerrado')
           .order('codigo'),
         supabase.from('adm_honorarios').select('cliente_id, valor, vigencia_inicio, vigencia_fim, dia_vencimento'),
-        supabase.from('adm_hon_mensal').select('*').range(0, 19999),
+        todosMensais(),
         supabase.from('adm_hon_parceiro').select('id, cliente_id, parceiro_id, inicio, meses, observacao'),
         supabase.from('soc_parceiros').select('id, nome').order('nome'),
         supabase.from('adm_hon_inad_importada').select('id, cliente_id, vencimento, competencia, valor, descricao').is('recebido_em', null).range(0, 9999),
@@ -148,6 +162,11 @@ export function Honorarios({ session }: { session: Session }) {
 
   const hoje = hojeIso()
   const desdeInad = cfg.inadimplencia_desde ?? '2026-11-01'
+  // Planilha do sistema só vale antes da inadimplência automática (que recua quando se informam meses anteriores)
+  const importadas = useMemo(
+    () => importadasTodas.filter((x) => !(x.competencia ?? x.vencimento) || mesDe((x.competencia ?? x.vencimento)!) < mesDe(desdeInad)),
+    [importadasTodas, desdeInad],
+  )
   const inicio = mesDe(cfg.inicio)
   const ultimo = mesHoje() > mes ? mesHoje() : mes
   const honsPorCliente = useMemo(() => {
@@ -161,6 +180,22 @@ export function Honorarios({ session }: { session: Session }) {
   const { periodos: periodosPorCliente, porCliente: condPorCliente } = useMemo(
     () => montarCondicoes(clientes, condicoes, planos, periodos),
     [clientes, condicoes, planos, periodos],
+  )
+
+  // Situação de cada cliente/mês pelas regras (parceiro, dia 20, suspensão), para informar meses anteriores
+  const estadoDoMes = useMemo(
+    () =>
+      montarEstado({
+        clientes: new Map(clientes.map((c) => [c.id, c])),
+        hons: honsPorCliente,
+        mensais,
+        periodos: periodosPorCliente,
+        condicoes: condPorCliente,
+        nomesParceiros,
+        cfg,
+        hoje,
+      }),
+    [clientes, honsPorCliente, mensais, periodosPorCliente, condPorCliente, nomesParceiros, cfg, hoje],
   )
 
   // Todas as linhas do início do controle até o mês atual (ou o mês escolhido, se for depois).
@@ -544,6 +579,14 @@ export function Honorarios({ session }: { session: Session }) {
             <button className="btn btn-sm bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20" onClick={() => setReajustando(true)}>
               <TrendingUp className="h-4 w-4" />
               Reajuste em massa
+            </button>
+            <button
+              className="btn btn-sm bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20"
+              onClick={() => setInformandoAnteriores(true)}
+              title="Faturado e recebido de meses anteriores: Razão contábil, XML das NFS-e ou manual"
+            >
+              <History className="h-4 w-4" />
+              Meses anteriores
             </button>
             <button className="btn-primary from-brand-500 to-cyan-500 shadow-cyan-500/30" onClick={() => setImportando(true)}>
               <FileUp className="h-4 w-4" />
@@ -1245,6 +1288,16 @@ export function Honorarios({ session }: { session: Session }) {
       )}
       {importandoInad && (
         <ImportarInadimplencia desde={desdeInad} honorarioNoMes={honorarioNoMes} onClose={() => setImportandoInad(false)} onSalvo={carregar} />
+      )}
+      {informandoAnteriores && (
+        <MesesAnteriores
+          clientes={clientes}
+          estado={estadoDoMes}
+          cfg={cfg}
+          hoje={hoje}
+          onClose={() => setInformandoAnteriores(false)}
+          onSalvo={carregar}
+        />
       )}
       {importando && (
         <ImportarExtrato
