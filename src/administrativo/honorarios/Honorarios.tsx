@@ -53,6 +53,9 @@ import {
   type PlanoParceiro,
   type Situacao,
   suspensoNoMes,
+  sugestoesSuspensao,
+  MESES_PARA_SUSPENDER,
+  type SugestaoSuspensao,
 } from './calculo'
 import { DetalharCondicoes, type ItemParceiro } from './Condicoes'
 import { AjustarValor, AlterarVencimento, ConfigHonorarios, MarcarRecebido } from './Modais'
@@ -284,6 +287,46 @@ export function Honorarios({ session }: { session: Session }) {
       .sort((a, b) => b.total - a.total)
   }, [importadas])
   const totalImportado = importadas.reduce((s, x) => s + Number(x.valor), 0)
+  // 2+ meses em atraso (sem o mês atual): botão "Inativar/Suspender". Fora: já suspensos e clientes
+  // cuja mensalidade é responsabilidade de parceiro (ex.: Way Group).
+  const sugestoes = useMemo(() => {
+    const r = sugestoesSuspensao(listaInad, importadas, mesHoje())
+    for (const id of [...r.keys()]) {
+      const c = porIdCliente.get(id)
+      if (!c || c.suspenso_em || (periodosPorCliente.get(id) ?? []).length) r.delete(id)
+    }
+    return r
+  }, [listaInad, importadas, porIdCliente, periodosPorCliente])
+
+  /** Suspende o cliente na Base de Clientes no último dia do último mês em atraso (o mês atual não conta). */
+  async function suspenderPorAtraso(c: ClienteHon, s: SugestaoSuspensao) {
+    const ok = confirm(
+      `Inativar/Suspender ${c.razao_social}?\n\n` +
+        `Meses em atraso: ${s.meses.map(mesCurto).join(', ')}\n` +
+        `Suspensão em ${formatarData(s.data)} (último dia de ${nomeMes(s.ultimoMes)}).\n\n` +
+        `Os meses em atraso continuam cobrados na lista de inadimplentes. Do mês seguinte em diante o cliente sai do ` +
+        `controle de honorários do mês e vai para a aba Suspensos (e para Suspensos na Base de Clientes). ` +
+        `Se for reativado, esses meses voltam a ser cobrados.`,
+    )
+    if (!ok) return
+    const { error } = await supabase.from('adm_clientes').update({ suspenso_em: s.data, suspenso_motivo: 'Falta de pagamento' }).eq('id', c.id)
+    if (error) return setErro(error.message)
+    carregar()
+  }
+  const botaoSuspender = (c: ClienteHon | undefined) => {
+    const s = c && sugestoes.get(c.id)
+    if (!c || !s) return null
+    return (
+      <button
+        className="btn-secondary btn-sm whitespace-nowrap hover:text-orange-700"
+        title={`${s.meses.length} meses em atraso (sem contar o mês atual). Suspende em ${formatarData(s.data)}.`}
+        onClick={() => suspenderPorAtraso(c, s)}
+      >
+        <PauseCircle className="h-3.5 w-3.5" />
+        Inativar/Suspender
+      </button>
+    )
+  }
   const totalInad = totalAuto + totalImportado
   const honorarioNoMes = useCallback(
     (clienteId: string, m: string) => {
@@ -546,7 +589,7 @@ export function Honorarios({ session }: { session: Session }) {
         ) : aba === 'suspensos' ? (
           <>
             <p className="rounded-2xl bg-orange-50 px-4 py-3 text-sm text-orange-800 ring-1 ring-orange-200">
-              Cliente <b>suspenso</b> não gera honorário a partir do mês da suspensão. Se for <b>reativado</b> na Base de Clientes, os meses suspensos voltam a
+              Cliente <b>suspenso</b> não gera honorário a partir do mês da suspensão (suspenso no último dia do mês, esse mês ainda é cobrado e para a partir do seguinte). Se for <b>reativado</b> na Base de Clientes, os meses suspensos voltam a
               ser cobrados (ex.: suspenso em julho e reativado em setembro → julho, agosto e setembro entram no controle). Meses anteriores à suspensão
               continuam cobrados normalmente.
             </p>
@@ -968,7 +1011,10 @@ export function Honorarios({ session }: { session: Session }) {
                       <th className="px-2 py-3">Meses em atraso</th>
                       <th className="px-2 py-3">Mais antigo</th>
                       <th className="px-2 py-3 text-right">Dias</th>
-                      <th className="py-3 pr-5 pl-2 text-right">Total em aberto</th>
+                      <th className="px-2 py-3 text-right">Total em aberto</th>
+                      <th className="py-3 pr-5 pl-2 text-right" title={`Clientes com ${MESES_PARA_SUSPENDER} meses ou mais em atraso, sem contar o mês atual`}>
+                        Ação
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1002,7 +1048,8 @@ export function Honorarios({ session }: { session: Session }) {
                         <td className={`px-2 py-2.5 text-right font-semibold tabular-nums ${i.diasAtraso > 30 ? 'text-rose-600' : 'text-amber-700'}`}>
                           {i.diasAtraso}
                         </td>
-                        <td className="py-2.5 pr-5 pl-2 text-right font-bold whitespace-nowrap text-rose-600 tabular-nums">{valorTexto(i.total)}</td>
+                        <td className="px-2 py-2.5 text-right font-bold whitespace-nowrap text-rose-600 tabular-nums">{valorTexto(i.total)}</td>
+                        <td className="py-2.5 pr-5 pl-2 text-right">{botaoSuspender(i.cliente)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1042,7 +1089,8 @@ export function Honorarios({ session }: { session: Session }) {
                                 ))}
                               </div>
                             </td>
-                            <td className="py-2.5 pr-5 pl-2 text-right font-bold whitespace-nowrap text-rose-600 tabular-nums">{valorTexto(g.total)}</td>
+                            <td className="px-2 py-2.5 text-right font-bold whitespace-nowrap text-rose-600 tabular-nums">{valorTexto(g.total)}</td>
+                            <td className="py-2.5 pr-5 pl-2 text-right">{botaoSuspender(c)}</td>
                           </tr>
                         )
                       })}

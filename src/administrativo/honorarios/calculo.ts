@@ -83,9 +83,25 @@ export interface Linha {
 
 export const mesDe = (iso: string) => iso.slice(0, 7)
 
-/** Cliente suspenso não gera honorário a partir do mês da suspensão; ao reativar, esses meses voltam a ser cobrados. */
-export const suspensoNoMes = (c: Pick<ClienteHon, 'suspenso_em'>, mes: string) => !!c.suspenso_em && mes >= mesDe(c.suspenso_em)
 export const competenciaDe = (mes: string) => `${mes}-01`
+
+/** Último dia do mês (AAAA-MM-DD). */
+export function ultimoDiaDoMes(mes: string) {
+  const [a, m] = mes.split('-').map(Number)
+  return `${mes}-${String(new Date(a, m, 0).getDate()).padStart(2, '0')}`
+}
+
+/**
+ * 1º mês sem honorário de um cliente suspenso: o mês da suspensão; suspenso no último dia do mês,
+ * o mês ainda é cobrado e a suspensão vale a partir do seguinte (ex.: suspenso em 30/11 → para de cobrar em dezembro).
+ */
+export function mesInicioSuspensao(suspensoEm: string) {
+  const mes = mesDe(suspensoEm)
+  return suspensoEm.slice(0, 10) === ultimoDiaDoMes(mes) ? somarMes(mes, 1) : mes
+}
+
+/** Cliente suspenso não gera honorário a partir do mês da suspensão; ao reativar, esses meses voltam a ser cobrados. */
+export const suspensoNoMes = (c: Pick<ClienteHon, 'suspenso_em'>, mes: string) => !!c.suspenso_em && mes >= mesInicioSuspensao(c.suspenso_em)
 export const chaveMensal = (clienteId: string, mes: string) => `${clienteId}|${mes}`
 
 export function somarMes(mes: string, n: number) {
@@ -341,4 +357,50 @@ export interface InadImportada {
   competencia: string | null
   valor: number
   descricao: string | null
+}
+
+/** Meses de atraso mínimos (sem contar o mês atual) para sugerir a suspensão do cliente. */
+export const MESES_PARA_SUSPENDER = 2
+
+export interface SugestaoSuspensao {
+  clienteId: string
+  /** Meses em atraso (AAAA-MM), sem o mês atual: controle automático + planilha importada */
+  meses: string[]
+  /** Último mês em atraso (sem o atual) */
+  ultimoMes: string
+  /** Data da suspensão: último dia do último mês em atraso */
+  data: string
+}
+
+/**
+ * Clientes com 2 meses ou mais em atraso, sem contar o mês atual (junta o controle automático e a
+ * planilha importada). A suspensão sugerida é o último dia do último mês em atraso: esse mês continua
+ * devido e, do mês seguinte em diante, o cliente sai do controle de honorários do mês.
+ */
+export function sugestoesSuspensao(
+  inad: Inadimplente[],
+  importadas: Pick<InadImportada, 'cliente_id' | 'competencia' | 'vencimento'>[],
+  mesAtual: string,
+  minimo = MESES_PARA_SUSPENDER,
+): Map<string, SugestaoSuspensao> {
+  const meses = new Map<string, Set<string>>()
+  const add = (id: string, mes: string) => {
+    if (mes >= mesAtual) return
+    const s = meses.get(id) ?? new Set<string>()
+    s.add(mes)
+    meses.set(id, s)
+  }
+  for (const i of inad) for (const l of i.linhas) add(i.cliente.id, l.competencia)
+  for (const x of importadas) {
+    const ref = x.competencia ?? x.vencimento
+    if (ref) add(x.cliente_id, mesDe(ref))
+  }
+  const r = new Map<string, SugestaoSuspensao>()
+  for (const [id, s] of meses) {
+    if (s.size < minimo) continue
+    const ms = [...s].sort()
+    const ultimoMes = ms[ms.length - 1]
+    r.set(id, { clienteId: id, meses: ms, ultimoMes, data: ultimoDiaDoMes(ultimoMes) })
+  }
+  return r
 }
