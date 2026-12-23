@@ -16,6 +16,7 @@ import {
 } from './cofre'
 import { problemaSenhaMestra } from './cofreCripto'
 import { apagarSenhasTxtDrive, lerSenhasTxtDrive, type SenhaTxt } from './drive'
+import { extrairSenhaTxt } from './senhaTxt'
 import type { Cliente } from './tipos'
 
 const cod = (n: number) => String(n).padStart(3, '0')
@@ -399,6 +400,8 @@ function TrocarSenhaMestra({ onClose }: { onClose: () => void }) {
 interface LinhaTxt extends SenhaTxt {
   cliente: Cliente | null
   jaTem: boolean
+  /** O arquivo tinha mais texto além do rótulo e da senha */
+  conferir: boolean
   marcado: boolean
   status: 'novo' | 'ok' | 'erro'
   msg: string | null
@@ -421,7 +424,10 @@ function ImportarSenhasDrive({ clientes, onClose, onFeito }: { clientes: Cliente
             .map((i) => {
               const cliente = porCodigo.get(i.codigo) ?? null
               const jaTem = !!cliente && tem.has(cliente.id)
-              return { ...i, cliente, jaTem, marcado: !i.padrao && !!cliente && !jaTem, status: 'novo' as const, msg: null }
+              // Só a senha: tira o rótulo "Senha certificado:" (a senha pode estar na mesma linha ou na de baixo)
+              const { senha, conferir } = extrairSenhaTxt(i.conteudo)
+              const padrao = i.padrao || !senha
+              return { ...i, conteudo: senha, conferir, padrao, cliente, jaTem, marcado: !padrao && !!cliente && !jaTem, status: 'novo' as const, msg: null }
             })
             .sort((a, b) => Number(a.padrao) - Number(b.padrao) || a.codigo - b.codigo),
         )
@@ -563,6 +569,8 @@ function ImportarSenhasDrive({ clientes, onClose, onFeito }: { clientes: Cliente
                         <span>Nada a importar</span>
                       ) : !l.cliente ? (
                         <span className="text-amber-700">Pasta sem cliente correspondente</span>
+                      ) : l.conferir ? (
+                        <span className="text-amber-700">Arquivo com texto a mais: confira a senha antes de guardar</span>
                       ) : (
                         <span className="text-slate-500">Pronto para guardar</span>
                       )}
