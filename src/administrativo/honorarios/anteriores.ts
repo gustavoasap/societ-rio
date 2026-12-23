@@ -7,6 +7,7 @@ import type { RazaoLido } from '../../contabil/fornecedores/razao'
 import type { ItemXml } from '../../fiscal/mei/xml'
 import { identificarCliente, type ClienteRef } from './extrato'
 import {
+  ativoNoMes,
   linhaDoMes,
   mesDe,
   parceiroDoMes,
@@ -70,7 +71,9 @@ export function montarEstado({
   return (clienteId, mes) => {
     const fora = (motivo: string): EstadoMes => ({ motivo, base: null, valor: 0, recebido: 0, recebidoEm: null })
     const c = clientes.get(clienteId)
-    if (!c || c.status === 'encerrado') return fora('Cliente inativo')
+    if (!c) return fora('Cliente não encontrado')
+    if (!ativoNoMes(c, mes))
+      return fora(c.data_encerramento ? `Cliente inativo: baixa em ${c.data_encerramento.split('-').reverse().join('/')}` : 'Cliente inativo')
     if (mes > mesAtual) return fora('Mês futuro')
     if (c.sem_honorario) return fora('Cliente sem honorário')
     if (suspensoNoMes(c, mes)) return fora('Cliente suspenso neste mês')
