@@ -238,6 +238,8 @@ async function postarScript<T>(corpo: Record<string, unknown>, erroVersao: strin
   } catch {
     throw new Error(erroVersao)
   }
+  // Script antigo não conhece a ação e cai no envio de arquivo, que reclama do código do cliente
+  if (!j.ok && j.erro === 'Código do cliente inválido.') throw new Error(erroVersao)
   if (!j.ok) throw new Error(j.erro ?? 'O script do Drive respondeu com erro.')
   return j
 }
