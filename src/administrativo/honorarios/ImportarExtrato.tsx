@@ -1,12 +1,23 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, Check, CircleCheck, FileSpreadsheet, FileUp, XCircle } from 'lucide-react'
+import { AlertTriangle, Check, CircleCheck, FileSpreadsheet, FileUp, ListFilter, XCircle } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { formatarData } from '../../lib/format'
 import { baixarArquivo, gerarXlsxAbas, TIPO_XLSX } from '../../lib/planilha'
 import { Modal } from '../../components/ui'
 import { BuscaCliente } from '../../components/BuscaCliente'
 import { chaveMensal, hojeIso, type ClienteHon, type Linha } from './calculo'
-import { decodificar, lerExtrato, sugerir, vencidosSemCredito, type ClienteRef, type Confianca, type Lancamento, type Nivel } from './extrato'
+import {
+  decodificar,
+  inconsistencias,
+  lerExtrato,
+  sugerir,
+  TIPOS_INCONSISTENCIA,
+  vencidosSemCredito,
+  type ClienteRef,
+  type Confianca,
+  type Lancamento,
+  type Nivel,
+} from './extrato'
 import { lerPdf } from './extratoPdf'
 import { mesCurto, salvarMensal, valorTexto } from './util'
 
@@ -35,6 +46,7 @@ interface Item {
  */
 export function ImportarExtrato({
   abertos,
+  recebidos,
   usados,
   clientes,
   comHonorario,
@@ -43,6 +55,8 @@ export function ImportarExtrato({
   onSalvo,
 }: {
   abertos: Linha[]
+  /** Honorários já recebidos (para detalhar duplicidades e créditos já importados) */
+  recebidos: Linha[]
   usados: Set<string>
   clientes: ClienteHon[]
   comHonorario: Set<string>
@@ -57,6 +71,8 @@ export function ImportarExtrato({
   const [ignorados, setIgnorados] = useState(0)
   const [vencidos, setVencidos] = useState<Linha[]>([])
   const [filtro, setFiltro] = useState<Nivel | ''>('')
+  /** Itens da inconsistência clicada (filtra a tabela) */
+  const [foco, setFoco] = useState<number[] | null>(null)
   const [inativos, setInativos] = useState<ClienteRef[]>([])
   const [erro, setErro] = useState<string | null>(null)
   const [salvando, setSalvando] = useState(false)
@@ -79,10 +95,17 @@ export function ImportarExtrato({
     return m
   }, [abertos])
   const clientesComAberto = useMemo(() => [...abertosPorCliente.values()].map((ls) => ls[0].cliente), [abertosPorCliente])
-  /** Honorário do cliente no mês do crédito; se já estiver pago, o mais antigo em aberto. */
-  const linhaParaCredito = (clienteId: string, data: string) => {
+  /** Honorários já escolhidos por outros créditos marcados deste extrato. */
+  const usadosPorOutros = (i: number) => new Set(itens.filter((x, j) => j !== i && x.marcado && x.chave).map((x) => x.chave))
+  /**
+   * Honorário do cliente no mês do crédito; se já estiver pago ou escolhido por outro crédito deste extrato,
+   * o mais antigo livre (se todos estiverem escolhidos, fica o do mês e a duplicidade aparece nas inconsistências).
+   */
+  const linhaParaCredito = (clienteId: string, data: string, i: number) => {
     const ls = abertosPorCliente.get(clienteId) ?? []
-    return ls.find((l) => l.competencia === data.slice(0, 7)) ?? ls[0]
+    const usadas = usadosPorOutros(i)
+    const livre = (l: Linha) => !usadas.has(chaveMensal(l.cliente.id, l.competencia))
+    return ls.find((l) => l.competencia === data.slice(0, 7) && livre(l)) ?? ls.find(livre) ?? ls.find((l) => l.competencia === data.slice(0, 7)) ?? ls[0]
   }
 
   async function ler(f: File) {
@@ -132,13 +155,27 @@ export function ImportarExtrato({
   }
   const alterar = (i: number, m: Partial<Item>) => setItens((l) => l.map((x, j) => (j === i ? { ...x, ...m } : x)))
   const marcados = itens.filter((i) => i.marcado && i.chave)
-  const repetidos = new Set(marcados.map((i) => i.chave)).size !== marcados.length
+  const incs = useMemo(() => inconsistencias(itens, { porChave, recebidos }), [itens, porChave, recebidos])
+  const duplicados = useMemo(() => new Set(incs.filter((x) => x.tipo === 'duplicado').flatMap((x) => x.indices)), [incs])
   const conta = (n: Nivel) => itens.filter((i) => i.nivel === n).length
   const soma = (l: Item[]) => l.reduce((s, i) => s + i.lancamento.valor, 0)
-  const visiveis = itens.map((it, i) => ({ it, i })).filter(({ it }) => !filtro || it.nivel === filtro)
+  const visiveis = itens
+    .map((it, i) => ({ it, i }))
+    .filter(({ it, i }) => (foco ? foco.includes(i) : !filtro || it.nivel === filtro))
+  const cod = (c: { codigo: number } | null | undefined) => (c ? String(c.codigo).padStart(3, '0') : '---')
+  const lancTexto = (l: Lancamento) => `${formatarData(l.data)} · ${valorTexto(l.valor)} · ${l.descricao || 'sem descrição'}`
 
   async function aplicar() {
-    if (repetidos) return setErro('Há dois créditos marcados para o mesmo honorário. Ajuste antes de confirmar.')
+    const dup = incs.filter((x) => x.tipo === 'duplicado')
+    if (dup.length) {
+      setFoco(dup.flatMap((x) => x.indices))
+      return setErro(
+        `Há crédito(s) marcados para o mesmo honorário. Corrija antes de confirmar:\n${dup
+          .map((x) => `• ${cod(x.cliente)} ${x.cliente?.razao_social ?? ''}${x.competencia ? ` (${mesCurto(x.competencia)})` : ''}: ${x.indices.map((i) => lancTexto(itens[i].lancamento)).join(' | ')}`)
+          .join('\n')}`,
+      )
+    }
+    setErro(null)
     setSalvando(true)
     const r = await Promise.all(
       marcados.map((i) => {
@@ -155,15 +192,51 @@ export function ImportarExtrato({
       }),
     )
     setSalvando(false)
-    const falha = r.find((x) => x.error)
-    if (falha?.error) return setErro(falha.error.code === '23505' ? 'Algum crédito deste extrato já tinha sido importado.' : falha.error.message)
+    // Cada falha com a empresa, o lançamento e a data
+    const falhas = r
+      .map((x, k) => ({ x, it: marcados[k] }))
+      .filter(({ x }) => x.error)
+      .map(({ x, it }) => {
+        const l = porChave.get(it.chave)!
+        const motivo = x.error!.code === '23505' ? 'este crédito já tinha sido importado para outro honorário' : x.error!.message
+        return `• ${cod(l.cliente)} ${l.cliente.razao_social} (${mesCurto(l.competencia)}) — ${lancTexto(it.lancamento)}: ${motivo}`
+      })
+    if (falhas.length) {
+      setErro(`${marcados.length - falhas.length} de ${marcados.length} honorário(s) marcado(s). Não foi possível marcar:\n${falhas.join('\n')}`)
+      onSalvo()
+      return
+    }
     setFeito(marcados.length)
     onSalvo()
   }
 
   function relatorio() {
-    const cod = (c: { codigo: number } | null | undefined) => (c ? String(c.codigo).padStart(3, '0') : '')
     const arq = gerarXlsxAbas([
+      {
+        aba: 'Inconsistências',
+        colunas: [
+          { titulo: 'Problema', largura: 34 },
+          { titulo: 'Cód.', largura: 7 },
+          { titulo: 'Empresa', largura: 40 },
+          { titulo: 'Honorário', largura: 11 },
+          { titulo: 'Data', tipo: 'data', largura: 12 },
+          { titulo: 'Lançamento no extrato', largura: 50 },
+          { titulo: 'Valor', tipo: 'moeda', largura: 14 },
+          { titulo: 'Detalhe', largura: 80 },
+        ],
+        linhas: incs.flatMap((x) =>
+          x.indices.map((i) => [
+            { valor: TIPOS_INCONSISTENCIA[x.tipo].titulo, destaque: TIPOS_INCONSISTENCIA[x.tipo].grave ? ('negativo' as const) : undefined },
+            x.cliente ? cod(x.cliente) : '',
+            x.cliente?.razao_social ?? '',
+            x.competencia ? mesCurto(x.competencia) : '',
+            itens[i].lancamento.data,
+            itens[i].lancamento.descricao,
+            itens[i].lancamento.valor,
+            x.detalhe,
+          ]),
+        ),
+      },
       {
         aba: 'Conciliação',
         colunas: [
@@ -184,7 +257,7 @@ export function ImportarExtrato({
             i.lancamento.valor,
             { valor: ROTULO[i.nivel], destaque: i.nivel === 'erro' ? 'negativo' : i.nivel === 'ok' ? 'positivo' : undefined },
             i.motivo,
-            cod(i.cliente ?? l?.cliente),
+            i.cliente ?? l?.cliente ? cod(i.cliente ?? l?.cliente) : '',
             (i.cliente ?? l?.cliente)?.razao_social ?? '',
             l ? `${mesCurto(l.competencia)} · ${valorTexto(l.aberto)}` : '',
           ]
@@ -238,7 +311,7 @@ export function ImportarExtrato({
         </>
       }
     >
-      {erro && <p className="rounded-xl bg-rose-50 px-4 py-3 text-sm font-medium text-rose-600">{erro}</p>}
+      {erro && <p className="rounded-xl bg-rose-50 px-4 py-3 text-sm font-medium whitespace-pre-line text-rose-600">{erro}</p>}
       {feito !== null && (
         <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-700">
           {feito} honorário(s) marcado(s) como recebido(s) com a data do crédito.
@@ -268,7 +341,10 @@ export function ImportarExtrato({
             {cartoes.map((c) => (
               <button
                 key={c.rotulo}
-                onClick={() => setFiltro(c.n)}
+                onClick={() => {
+                  setFiltro(c.n)
+                  setFoco(null)
+                }}
                 className={`cursor-pointer rounded-2xl bg-white p-4 text-left ring-1 transition ${filtro === c.n ? 'ring-2 ring-brand-500' : 'ring-slate-200/70 hover:ring-slate-300'}`}
               >
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
@@ -281,6 +357,86 @@ export function ImportarExtrato({
             ))}
           </div>
           {ignorados > 0 && <p className="text-xs text-slate-400">{ignorados} débito(s) do extrato ignorado(s).</p>}
+
+          {incs.length > 0 && (
+            <div className="rounded-2xl bg-white ring-1 ring-rose-200">
+              <div className="flex flex-wrap items-center gap-2 border-b border-rose-100 px-4 py-2.5">
+                <AlertTriangle className="h-4 w-4 text-rose-600" />
+                <h3 className="text-sm font-bold text-rose-800">Inconsistências para corrigir ({incs.length})</h3>
+                <span className="text-xs text-slate-500">Clique numa linha para ver só esse(s) lançamento(s) na conciliação abaixo.</span>
+                {foco && (
+                  <button className="btn-secondary btn-sm ml-auto" onClick={() => setFoco(null)}>
+                    <ListFilter className="h-3.5 w-3.5" />
+                    Mostrar todos
+                  </button>
+                )}
+              </div>
+              <div className="max-h-[32vh] overflow-auto">
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 bg-white text-left text-[0.6875rem] font-bold tracking-wide text-slate-400 uppercase">
+                    <tr className="border-b border-slate-100">
+                      <th className="px-3 py-2">Problema</th>
+                      <th className="px-2 py-2">Empresa</th>
+                      <th className="px-2 py-2">Data</th>
+                      <th className="px-2 py-2">Lançamento no extrato</th>
+                      <th className="px-2 py-2 text-right">Valor</th>
+                      <th className="px-2 py-2">Detalhe</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {incs.map((x, k) => {
+                      const t = TIPOS_INCONSISTENCIA[x.tipo]
+                      const ativo = !!foco && foco.length === x.indices.length && x.indices.every((i) => foco.includes(i))
+                      return (
+                        <tr
+                          key={k}
+                          className={`cursor-pointer align-top hover:bg-slate-50 ${ativo ? 'bg-brand-50/60' : ''}`}
+                          onClick={() => setFoco(ativo ? null : x.indices)}
+                        >
+                          <td className="px-3 py-2">
+                            <span
+                              className={`inline-block rounded-full px-2 py-0.5 text-[0.6875rem] font-bold ring-1 ${t.grave ? 'bg-rose-50 text-rose-700 ring-rose-200' : 'bg-amber-50 text-amber-700 ring-amber-200'}`}
+                            >
+                              {t.titulo}
+                            </span>
+                          </td>
+                          <td className="px-2 py-2">
+                            {x.cliente ? (
+                              <>
+                                <span className="font-mono text-slate-400">{cod(x.cliente)}</span>{' '}
+                                <span className="font-semibold text-slate-800">{x.cliente.razao_social}</span>
+                                {x.competencia && <span className="block text-slate-500">Honorário de {mesCurto(x.competencia)}</span>}
+                              </>
+                            ) : (
+                              <span className="text-slate-400">Não identificada</span>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 whitespace-nowrap">
+                            {x.indices.map((i) => (
+                              <div key={i}>{formatarData(itens[i].lancamento.data)}</div>
+                            ))}
+                          </td>
+                          <td className="max-w-64 px-2 py-2 text-slate-600">
+                            {x.indices.map((i) => (
+                              <div key={i} className="truncate" title={itens[i].lancamento.descricao}>
+                                {itens[i].lancamento.descricao || '—'}
+                              </div>
+                            ))}
+                          </td>
+                          <td className="px-2 py-2 text-right font-semibold whitespace-nowrap tabular-nums">
+                            {x.indices.map((i) => (
+                              <div key={i}>{valorTexto(itens[i].lancamento.valor)}</div>
+                            ))}
+                          </td>
+                          <td className="min-w-72 px-2 py-2 text-slate-600">{x.detalhe}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           <div className="rounded-2xl bg-white ring-1 ring-slate-200/70">
             <div className="max-h-[50vh] overflow-auto">
@@ -298,7 +454,7 @@ export function ImportarExtrato({
                   {visiveis.map(({ it, i }) => {
                     const l = it.chave ? porChave.get(it.chave) : undefined
                     return (
-                      <tr key={it.lancamento.id + i} className={it.marcado ? 'bg-emerald-50/40' : ''}>
+                      <tr key={it.lancamento.id + i} className={duplicados.has(i) ? 'bg-rose-50/60' : it.marcado ? 'bg-emerald-50/40' : ''}>
                         <td className="px-3 py-2 align-top">
                           <input
                             type="checkbox"
@@ -315,6 +471,11 @@ export function ImportarExtrato({
                         <td className="min-w-96 px-2 py-2">
                           <div className="mb-1 flex flex-wrap items-center gap-1.5">
                             <span className={`rounded-full px-2 py-0.5 text-[0.6875rem] font-bold ring-1 ${COR[it.nivel]}`}>{ROTULO[it.nivel]}</span>
+                            {duplicados.has(i) && (
+                              <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[0.6875rem] font-bold text-rose-700 ring-1 ring-rose-200">
+                                Mesmo honorário de outro crédito
+                              </span>
+                            )}
                             <span className="text-xs text-slate-600">{it.motivo}</span>
                           </div>
                           {it.cliente && !l && (
@@ -329,7 +490,7 @@ export function ImportarExtrato({
                               value={l?.cliente.id ?? ''}
                               vazio="Não é honorário / não marcar"
                               onChange={(id) => {
-                                const linha = id ? linhaParaCredito(id, it.lancamento.data) : undefined
+                                const linha = id ? linhaParaCredito(id, it.lancamento.data, i) : undefined
                                 const chave = linha ? chaveMensal(linha.cliente.id, linha.competencia) : ''
                                 alterar(i, {
                                   chave,
@@ -348,11 +509,15 @@ export function ImportarExtrato({
                                 title="Competência do honorário"
                                 onChange={(e) => alterar(i, { chave: e.target.value, tarifa: tarifaManual(e.target.value, it.lancamento.valor) })}
                               >
-                                {(abertosPorCliente.get(l.cliente.id) ?? []).map((x) => (
-                                  <option key={x.competencia} value={chaveMensal(x.cliente.id, x.competencia)}>
-                                    {mesCurto(x.competencia)} · {valorTexto(x.aberto)}
-                                  </option>
-                                ))}
+                                {(abertosPorCliente.get(l.cliente.id) ?? []).map((x) => {
+                                  const k = chaveMensal(x.cliente.id, x.competencia)
+                                  return (
+                                    <option key={x.competencia} value={k}>
+                                      {mesCurto(x.competencia)} · {valorTexto(x.aberto)}
+                                      {k !== it.chave && usadosPorOutros(i).has(k) ? ' · já escolhido por outro crédito' : ''}
+                                    </option>
+                                  )
+                                })}
                               </select>
                             )}
                           </div>

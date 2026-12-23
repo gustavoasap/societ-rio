@@ -18,7 +18,7 @@ import {
   sugestoesSuspensao,
   ultimoDiaDoMes,
 } from './calculo'
-import { lerCsv, lerOfx, nomeNaDescricao, sugerir } from './extrato'
+import { inconsistencias, lerCsv, lerOfx, nomeNaDescricao, sugerir } from './extrato'
 
 const cfg: ConfigHon = { inicio: '2026-10-01', dia_vencimento: 10, vence_mes_seguinte: false, tarifa_boleto: 0, inadimplencia_desde: '2026-10-01' }
 const cli = (o: Partial<ClienteHon> = {}): ClienteHon => ({
@@ -175,6 +175,51 @@ describe('extrato', () => {
     expect(s[1]).toMatchObject({ chave: 'c1|2026-11', confianca: 'alta' })
     expect(s[2]).toMatchObject({ chave: 'c2|2026-10', confianca: 'baixa' })
     expect(s[3].chave).toBeNull()
+  })
+})
+
+describe('inconsistências do extrato', () => {
+  const hoje = '2026-11-12'
+  const nov = linhaDoMes(cli(), [hon()], null, '2026-11', cfg, hoje)!
+  const out = linhaDoMes(
+    cli(),
+    [hon()],
+    { cliente_id: 'c1', competencia: '2026-10-01', valor_ajustado: null, motivo_ajuste: null, recebido_em: '2026-10-09', valor_recebido: 500, origem: 'extrato', extrato_id: 'x0', extrato_descricao: 'PIX MARIA STORE', observacao: null },
+    '2026-10',
+    cfg,
+    hoje,
+  )!
+  const porChave = new Map([['c1|2026-11', nov]])
+  const lanc = (id: string, data: string, valor = 500) => ({ id, data, valor, descricao: `PIX MARIA STORE ${id}` })
+  const c = { ...cli(), status: 'assinado' }
+  it('dois créditos marcados para o mesmo honorário, com empresa, data e lançamento', () => {
+    const r = inconsistencias(
+      [
+        { lancamento: lanc('a', '2026-11-05'), cliente: c, chave: 'c1|2026-11', marcado: true, nivel: 'ok', motivo: 'Cliente e valor conferem' },
+        { lancamento: lanc('b', '2026-11-09'), cliente: c, chave: 'c1|2026-11', marcado: true, nivel: 'ok', motivo: 'Escolhido à mão' },
+      ],
+      { porChave, recebidos: [out] },
+    )
+    expect(r).toHaveLength(1)
+    expect(r[0]).toMatchObject({ tipo: 'duplicado', competencia: '2026-11', indices: [0, 1] })
+    expect(r[0].cliente?.razao_social).toBe('MARIA STORE COMERCIO LTDA')
+    expect(r[0].detalhe).toContain('05/11/2026')
+    expect(r[0].detalhe).toContain('09/11/2026')
+  })
+  it('crédito sem honorário em aberto mostra o outro crédito e o já recebido; já importado mostra onde', () => {
+    const r = inconsistencias(
+      [
+        { lancamento: lanc('a', '2026-11-05'), cliente: c, chave: 'c1|2026-11', marcado: true, nivel: 'ok', motivo: '' },
+        { lancamento: lanc('b', '2026-11-09'), cliente: c, chave: '', marcado: false, nivel: 'advertencia', motivo: 'Cliente sem honorário em aberto' },
+        { lancamento: lanc('x0', '2026-10-09'), cliente: null, chave: '', marcado: false, nivel: 'info', motivo: 'Já importado antes' },
+        { lancamento: lanc('z', '2026-11-09', 77), cliente: null, chave: '', marcado: false, nivel: 'advertencia', motivo: 'Pagador não encontrado na base de clientes' },
+      ],
+      { porChave, recebidos: [out] },
+    )
+    expect(r.map((x) => x.tipo)).toEqual(['ja_recebido', 'sem_cliente', 'ja_importado'])
+    expect(r[0].detalhe).toMatch(/05\/11\/2026.*honorário de nov\/26/)
+    expect(r[0].detalhe).toMatch(/out\/26 em 09\/10\/2026/)
+    expect(r[2].detalhe).toMatch(/MARIA STORE COMERCIO LTDA, honorário de out\/26, recebido em 09\/10\/2026/)
   })
 })
 
