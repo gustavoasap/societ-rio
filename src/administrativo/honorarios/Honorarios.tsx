@@ -107,6 +107,13 @@ export function Honorarios({ session }: { session: Session }) {
   const [erro, setErro] = useState<string | null>(null)
   const [busca, setBusca] = useState('')
   const [filtro, setFiltro] = useState('')
+  // Avisos (sem honorário, inativos sem baixa...) ficam ocultos até clicar no botão "Avisos"
+  const [verAvisos, setVerAvisos] = useState(() => localStorage.getItem('hon.verAvisos') === '1')
+  const alternarAvisos = () =>
+    setVerAvisos((v) => {
+      localStorage.setItem('hon.verAvisos', v ? '0' : '1')
+      return !v
+    })
   const [selecao, setSelecao] = useState<Set<string>>(new Set())
   const [recebendo, setRecebendo] = useState<Linha[] | null>(null)
   const [recebendoLote, setRecebendoLote] = useState(false)
@@ -310,6 +317,7 @@ export function Honorarios({ session }: { session: Session }) {
   // Inativo sem data de baixa: o controle não sabe até quando cobrar, então fica fora
   const inativosSemBaixa = useMemo(() => todosClientes.filter((c) => c.status === 'encerrado' && !c.data_encerramento && !c.sem_honorario), [todosClientes])
   const [verSemBaixa, setVerSemBaixa] = useState(false)
+  const nAvisos = semHonorario.length + inativosSemBaixa.length
 
   /** Recua o início do controle (e da inadimplência automática) para o mês escolhido. */
   async function incluirNoControle(m: string) {
@@ -759,12 +767,30 @@ export function Honorarios({ session }: { session: Session }) {
                 onChange={setFiltro}
                 vazio="Todas as situações"
                 opcoes={[
-                  { value: 'aberto', label: 'Em aberto' },
+                  { value: 'aberto', label: 'Não recebidos (em aberto)' },
                   ...(Object.keys(SITUACOES) as Situacao[]).map((s) => ({ value: s, label: SITUACOES[s].label })),
                   { value: 'ajustado', label: 'Valor ajustado no mês' },
                 ]}
                 className="input w-auto"
               />
+              <button
+                className={`btn ${filtro === 'aberto' ? 'bg-amber-500 text-white hover:bg-amber-600' : 'btn-secondary'}`}
+                onClick={() => setFiltro((f) => (f === 'aberto' ? '' : 'aberto'))}
+                title="Mostrar só os honorários ainda não recebidos (em aberto ou parcial)"
+              >
+                <Wallet className="h-4 w-4" />
+                Só não recebidos
+              </button>
+              {(nAvisos > 0 || confirmadosSem.length > 0) && (
+                <button
+                  className={`btn ${verAvisos ? 'bg-rose-600 text-white hover:bg-rose-700' : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100'}`}
+                  onClick={alternarAvisos}
+                  title={verAvisos ? 'Ocultar os avisos' : 'Mostrar os avisos'}
+                >
+                  <AlertTriangle className="h-4 w-4" />
+                  Avisos ({nAvisos})
+                </button>
+              )}
               <button className="btn-primary from-emerald-500 to-emerald-600 shadow-emerald-500/20" onClick={exportarMes} disabled={!linhas.length}>
                 <FileSpreadsheet className="h-4 w-4" />
                 Excel
@@ -820,7 +846,7 @@ export function Honorarios({ session }: { session: Session }) {
               </div>
             )}
 
-            {semHonorario.length > 0 && (
+            {verAvisos && semHonorario.length > 0 && (
               <div className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-800 ring-1 ring-rose-200">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span>
@@ -861,7 +887,7 @@ export function Honorarios({ session }: { session: Session }) {
               </div>
             )}
 
-            {inativosSemBaixa.length > 0 && (
+            {verAvisos && inativosSemBaixa.length > 0 && (
               <div className="rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span>
@@ -891,7 +917,7 @@ export function Honorarios({ session }: { session: Session }) {
               </div>
             )}
 
-            {confirmadosSem.length > 0 && (
+            {verAvisos && confirmadosSem.length > 0 && (
               <details className="rounded-2xl bg-white px-4 py-3 text-sm text-slate-600 ring-1 ring-slate-200/70">
                 <summary className="cursor-pointer font-semibold">{confirmadosSem.length} cliente(s) com “sem honorário” confirmado</summary>
                 <ul className="mt-2 grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
