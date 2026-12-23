@@ -33,6 +33,7 @@ import { usePortal } from './usePortal'
 import { ProjecaoSimples } from '../fiscal/simples/ProjecaoSimples'
 import { LimiteMei } from '../fiscal/mei/LimiteMei'
 import { GuiasImpostos } from '../fiscal/guias/GuiasImpostos'
+import { AntecipacaoIcms } from '../fiscal/antecipacao/AntecipacaoIcms'
 
 // Ferramentas que rodam dentro do portal. O link cadastrado na ferramenta aponta para cá.
 const FERRAMENTAS_INTERNAS: Record<string, ComponentType<{ session: Session }>> = {
@@ -66,6 +67,7 @@ const FERRAMENTAS_INTERNAS: Record<string, ComponentType<{ session: Session }>> 
   '/fiscal/projecao-simples': ProjecaoSimples,
   '/fiscal/limite-mei': LimiteMei,
   '/fiscal/guias-impostos': GuiasImpostos,
+  '/fiscal/antecipacao-icms': AntecipacaoIcms,
 }
 
 function saudacao() {
