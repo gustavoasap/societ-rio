@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
   AlertTriangle,
+  BookOpen,
   CalendarRange,
   ChevronLeft,
   ChevronRight,
@@ -64,7 +65,7 @@ import { mesCurto, nomeMes, salvarMensal, valorTexto } from './util'
 import { ImportarExtrato } from './ImportarExtrato'
 import { ImportarInadimplencia } from './ImportarInadimplencia'
 import { MesesAnteriores } from './MesesAnteriores'
-import { montarEstado } from './anteriores'
+import { montarEstado, novoInicio } from './anteriores'
 import { ReajusteMassa } from './ReajusteMassa'
 import { MensalidadesParceiro, PeriodosParceiro } from './Parceiros'
 import { marcarSemHonorario } from '../acoes'
@@ -169,6 +170,10 @@ export function Honorarios({ session }: { session: Session }) {
   )
   const inicio = mesDe(cfg.inicio)
   const ultimo = mesHoje() > mes ? mesHoje() : mes
+  // Mês escolhido antes do início do controle: as linhas são calculadas desde ele (com as mesmas regras),
+  // mas só entram na inadimplência e na evolução depois de "Incluir no controle"
+  const primeiroMes = mes < inicio ? mes : inicio
+  const mesMinimo = somarMes(mesHoje(), -36)
   const honsPorCliente = useMemo(() => {
     const m = new Map<string, HonorarioBase[]>()
     for (const h of hons) m.set(h.cliente_id, [...(m.get(h.cliente_id) ?? []), h])
@@ -204,7 +209,7 @@ export function Honorarios({ session }: { session: Session }) {
   const { todas, pausadas } = useMemo(() => {
     const r: Linha[] = []
     const p: Linha[] = []
-    for (const m of mesesEntre(inicio, ultimo))
+    for (const m of mesesEntre(primeiroMes, ultimo))
       for (const c of clientes) {
         const par = parceiroDoMes(periodosPorCliente.get(c.id) ?? [], m, nomesParceiros)
         const l = linhaDoMes(c, honsPorCliente.get(c.id) ?? [], mensais.get(chaveMensal(c.id, m)) ?? null, m, cfg, hoje, par, condPorCliente.get(c.id))
@@ -213,7 +218,7 @@ export function Honorarios({ session }: { session: Session }) {
         else r.push(l)
       }
     return { todas: r, pausadas: p }
-  }, [inicio, ultimo, clientes, honsPorCliente, mensais, cfg, hoje, periodosPorCliente, nomesParceiros, condPorCliente])
+  }, [primeiroMes, ultimo, clientes, honsPorCliente, mensais, cfg, hoje, periodosPorCliente, nomesParceiros, condPorCliente])
 
   /** Mensalidades que o parceiro deve pagar nos meses pedidos (também meses futuros), para o relatório do boleto. */
   const itensParceiro = useCallback(
@@ -294,6 +299,26 @@ export function Honorarios({ session }: { session: Session }) {
   const nSuspensos = suspensos.length
   const semHonorario = useMemo(() => clientes.filter((c) => !(honsPorCliente.get(c.id) ?? []).length && !c.sem_honorario), [clientes, honsPorCliente])
   const confirmadosSem = useMemo(() => clientes.filter((c) => !(honsPorCliente.get(c.id) ?? []).length && c.sem_honorario), [clientes, honsPorCliente])
+
+  /** Recua o início do controle (e da inadimplência automática) para o mês escolhido. */
+  async function incluirNoControle(m: string) {
+    const ini = novoInicio([m], cfg.inicio, desdeInad)
+    if (!ini) return
+    const ok = confirm(
+      `Incluir ${nomeMes(m)} no Controle de Honorários?\n\n` +
+        `O controle passa a começar em ${nomeMes(m)} para todos os clientes com honorário na Base. ` +
+        (ini.inadimplencia_desde
+          ? `Os meses em aberto desde ${nomeMes(m)} entram na lista de Inadimplentes, e a planilha importada do sistema deixa de valer para esses meses.`
+          : ''),
+    )
+    if (!ok) return
+    const { error } = await supabase
+      .from('adm_hon_config')
+      .update({ ...ini, updated_at: new Date().toISOString() })
+      .eq('id', 1)
+    if (error) return setErro(error.message)
+    carregar()
+  }
 
   async function confirmarSem(c: ClienteHon, sem: boolean) {
     let motivo: string | null = null
@@ -584,10 +609,10 @@ export function Honorarios({ session }: { session: Session }) {
             <button
               className="btn btn-sm bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20"
               onClick={() => setInformandoAnteriores(true)}
-              title="Faturado e recebido de meses anteriores: Razão contábil, XML das NFS-e ou manual"
+              title="Faturado e recebido de vários meses de uma vez, pelo Razão contábil ou pelos XMLs das NFS-e"
             >
-              <History className="h-4 w-4" />
-              Meses anteriores
+              <BookOpen className="h-4 w-4" />
+              Importar Razão / NFS-e
             </button>
             <button className="btn-primary from-brand-500 to-cyan-500 shadow-cyan-500/30" onClick={() => setImportando(true)}>
               <FileUp className="h-4 w-4" />
@@ -695,13 +720,13 @@ export function Honorarios({ session }: { session: Session }) {
                 <button
                   className="btn-secondary px-2.5"
                   onClick={() => setMes((m) => somarMes(m, -1))}
-                  disabled={mes <= inicio}
+                  disabled={mes <= mesMinimo}
                   aria-label="Mês anterior"
                   title="Mês anterior"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
-                <CampoMes value={mes} onChange={(m) => setMes(m < inicio ? inicio : m)} />
+                <CampoMes value={mes} onChange={(m) => setMes(m < mesMinimo ? mesMinimo : m)} />
                 <button className="btn-secondary px-2.5" onClick={() => setMes((m) => somarMes(m, 1))} aria-label="Próximo mês" title="Próximo mês">
                   <ChevronRight className="h-4 w-4" />
                 </button>
@@ -727,6 +752,19 @@ export function Honorarios({ session }: { session: Session }) {
               </button>
             </div>
 
+            {mes < inicio && (
+              <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+                <History className="h-5 w-5 text-amber-600" />
+                <span className="min-w-72 flex-1">
+                  <b>{nomeMes(mes)}</b> é anterior ao início do controle ({nomeMes(inicio)}). Os honorários vêm da Base com as mesmas regras (parceiro, dia 20,
+                  suspensão) e você já pode marcar recebidos, ajustar valores e importar o extrato. Para os meses em aberto contarem nos Inadimplentes e na
+                  Evolução, inclua no controle.
+                </span>
+                <button className="btn-primary btn-sm" onClick={() => incluirNoControle(mes)}>
+                  Incluir a partir de {mesCurto(mes)}
+                </button>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               {kpis.map((k) => (
                 <div key={k.r} className="min-w-0 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70 sm:p-5">
@@ -1295,7 +1333,6 @@ export function Honorarios({ session }: { session: Session }) {
           clientes={clientes}
           estado={estadoDoMes}
           cfg={cfg}
-          hoje={hoje}
           onClose={() => setInformandoAnteriores(false)}
           onSalvo={carregar}
         />
