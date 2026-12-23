@@ -450,6 +450,8 @@ export function Honorarios({ session }: { session: Session }) {
 
   const pct = resumo.previsto ? Math.round((resumo.recebido / resumo.previsto) * 100) : 0
   const selecionadas = linhas.filter((l) => selecao.has(l.cliente.id) && l.aberto > 0 && !l.mensal?.recebido_em)
+  // Recebidos selecionados: dá para desfazer em lote (corrigir data ou valor lançados errado)
+  const selRecebidas = linhas.filter((l) => selecao.has(l.cliente.id) && !!l.mensal?.recebido_em)
 
   /** Mês "sem mensalidade": valor zerado, ninguém paga (nem parceiro, nem cliente) e não entra em inadimplência. */
   const semMensalidade = (l: Linha) => l.valor === 0 && !l.mensal?.recebido_em && !!l.mensal?.motivo_ajuste?.startsWith('Sem mensalidade')
@@ -479,6 +481,21 @@ export function Honorarios({ session }: { session: Session }) {
       extrato_descricao: null,
     })
     if (error) setErro(error.message)
+    carregar()
+  }
+
+  async function desfazerLote(ls: Linha[]) {
+    if (!confirm(`Desfazer o recebimento de ${ls.length} honorário(s) de ${nomeMes(mes)}? Eles voltam a ficar em aberto.`)) return
+    const r = await Promise.all(
+      ls.map((l) =>
+        salvarMensal(l.cliente.id, l.competencia, { recebido_em: null, valor_recebido: null, origem: null, extrato_id: null, extrato_descricao: null }).then(
+          (x) => ({ l, error: x.error }),
+        ),
+      ),
+    )
+    const falhas = r.filter((x) => x.error)
+    if (falhas.length) setErro(`Não foi possível desfazer: ${falhas.map((x) => `${x.l.cliente.razao_social} (${x.error!.message})`).join('; ')}`)
+    setSelecao(new Set())
     carregar()
   }
 
@@ -951,23 +968,35 @@ export function Honorarios({ session }: { session: Session }) {
               </details>
             )}
 
-            {selecionadas.length > 0 && (
+            {selecionadas.length + selRecebidas.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800 ring-1 ring-emerald-200">
                 <span>
-                  {selecionadas.length} selecionado(s) · {valorTexto(selecionadas.reduce((s, l) => s + l.valor, 0))}
+                  {selecionadas.length > 0 && `${selecionadas.length} em aberto · ${valorTexto(selecionadas.reduce((s, l) => s + l.valor, 0))}`}
+                  {selecionadas.length > 0 && selRecebidas.length > 0 && ' · '}
+                  {selRecebidas.length > 0 && `${selRecebidas.length} recebido(s) · ${valorTexto(selRecebidas.reduce((s, l) => s + l.recebido, 0))}`}
                 </span>
                 <div className="flex gap-2">
                   <button className="btn-secondary btn-sm" onClick={() => setSelecao(new Set())}>
                     Limpar
                   </button>
-                  <button className="btn-secondary btn-sm" onClick={() => setPerdendo(selecionadas)} title="Não serão recebidos">
-                    <Ban className="h-3.5 w-3.5" />
-                    Lançar como perda
-                  </button>
-                  <button className="btn-primary btn-sm from-emerald-500 to-emerald-600" onClick={() => setRecebendo(selecionadas)}>
-                    <Wallet className="h-3.5 w-3.5" />
-                    Marcar como recebidos
-                  </button>
+                  {selRecebidas.length > 0 && (
+                    <button className="btn-secondary btn-sm" onClick={() => desfazerLote(selRecebidas)} title="Volta para em aberto, para corrigir">
+                      <Undo2 className="h-3.5 w-3.5" />
+                      Desfazer {selRecebidas.length} recebimento(s)
+                    </button>
+                  )}
+                  {selecionadas.length > 0 && (
+                    <>
+                      <button className="btn-secondary btn-sm" onClick={() => setPerdendo(selecionadas)} title="Não serão recebidos">
+                        <Ban className="h-3.5 w-3.5" />
+                        Lançar como perda
+                      </button>
+                      <button className="btn-primary btn-sm from-emerald-500 to-emerald-600" onClick={() => setRecebendo(selecionadas)}>
+                        <Wallet className="h-3.5 w-3.5" />
+                        Marcar como recebidos
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             )}
@@ -1001,7 +1030,7 @@ export function Honorarios({ session }: { session: Session }) {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {linhas.map((l) => {
-                      const podeMarcar = l.aberto > 0 && !l.mensal?.recebido_em
+                      const podeMarcar = (l.aberto > 0 && !l.mensal?.recebido_em) || !!l.mensal?.recebido_em
                       return (
                         <tr key={l.cliente.id} className="hover:bg-slate-50/70">
                           <td className="py-2.5 pl-4">
