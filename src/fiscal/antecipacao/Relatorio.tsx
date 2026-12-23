@@ -2,7 +2,7 @@
 // Feito para o cliente: resumo em destaque, explicação do cálculo em linguagem simples, tabela por NF e base legal.
 import { Fragment, useState } from 'react'
 import { ArrowLeft, FileDown } from 'lucide-react'
-import { BASE_LEGAL, calcularItem, fmtNcm, memoria, porNota, r2, totalizar, type Item, type ItemCalculado } from './calculo'
+import { BASE_LEGAL, calcularItem, faixaPercentual, fmtNcm, frasePara, memoria, porNota, r2, totalizar, type Item, type ItemCalculado } from './calculo'
 import { fmtCnpj, mesAno, nomeEmpresa, type EmpresaExp } from './exportar'
 
 const moeda = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -27,8 +27,9 @@ export function RelatorioAntecipacao(props: Props) {
   const t = totalizar(calc)
   const notas = porNota(calc)
   const temSt = calc.some((c) => c.item.st)
-  const exemplo = calc.find((c) => c.completo && c.item.st) ?? calc.find((c) => c.completo)
-  const exemploSemSt = temSt ? calc.find((c) => c.completo && !c.item.st) : undefined
+  const faixa = faixaPercentual(calc)
+  const exemplo = calc.find((c) => c.completo && c.item.st) ?? calc.find((c) => c.temPercentual && c.item.st) ?? calc.find((c) => c.completo) ?? calc.find((c) => c.temPercentual)
+  const exemploSemSt = exemplo?.item.st ? (calc.find((c) => c.completo && !c.item.st) ?? calc.find((c) => c.temPercentual && !c.item.st)) : undefined
   const tituloDoc = apuracao ? 'Apuração da antecipação de ICMS' : 'Projeção da antecipação de ICMS'
   const sub = props.modo === 'apuracao' ? `Competência ${mesAno(props.competencia)}` : props.titulo || 'Simulação para cotação'
 
@@ -100,7 +101,9 @@ export function RelatorioAntecipacao(props: Props) {
           {[
             { r: apuracao ? 'Valor das compras' : 'Valor da compra', v: moeda(t.valorTotal) },
             { r: 'ICMS já destacado pelo fornecedor', v: moeda(t.icmsInter) },
-            { r: apuracao ? 'Antecipação de ICMS a recolher' : 'Antecipação de ICMS estimada', v: moeda(t.antecipacao), forte: true },
+            apuracao || t.completos
+              ? { r: apuracao ? 'Antecipação de ICMS a recolher' : 'Antecipação de ICMS estimada', v: moeda(t.antecipacao), forte: true }
+              : { r: '% de antecipação', v: faixa ? (faixa.min === faixa.max ? pct(faixa.min) : `${pct(faixa.min)} a ${pct(faixa.max)}`) : '—', forte: true },
             apuracao
               ? { r: 'Peso sobre as compras', v: `${pct(t.percentualMedio)} — R$ ${(t.percentualMedio * 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} a cada R$ 100,00` }
               : { r: 'Custo da compra com a antecipação', v: moeda(r2(t.valorTotal + t.antecipacao)) },
@@ -142,16 +145,35 @@ export function RelatorioAntecipacao(props: Props) {
           </ul>
           {exemplo && (
             <p className="mt-1.5 text-slate-700">
-              <b>Exemplo{exemplo.item.produto ? ` (${exemplo.item.produto.slice(0, 60)})` : ''}:</b> {memoria(exemplo, true)} por unidade
-              {exemplo.item.quantidade && exemplo.item.quantidade !== 1 ? ` × ${qtd(exemplo.item.quantidade)} unidades = ${moeda(exemplo.antecipacaoTotal)}` : ''}.
+              <b>Exemplo{exemplo.item.produto ? ` (${exemplo.item.produto.slice(0, 60)})` : ''}:</b> {exemplo.completo ? (
+                <>
+                  {memoria(exemplo, true)} por unidade
+                  {exemplo.item.quantidade && exemplo.item.quantidade !== 1 ? ` × ${qtd(exemplo.item.quantidade)} unidades = ${moeda(exemplo.antecipacaoTotal)}` : ''}.
+                </>
+              ) : (
+                memoria(exemplo)
+              )}
             </p>
           )}
           {exemploSemSt && (
             <p className="text-slate-700">
-              <b>Exemplo sem ST:</b> {memoria(exemploSemSt, true)} por unidade.
+              <b>Exemplo sem ST:</b> {exemploSemSt.completo ? `${memoria(exemploSemSt, true)} por unidade.` : memoria(exemploSemSt)}
             </p>
           )}
         </section>
+
+        {!apuracao && calc.some((c) => c.temPercentual) && (
+          <section className="relatorio-bloco rounded-lg border border-slate-200 p-3">
+            {titulo('Para considerar na compra')}
+            <ul className="list-disc space-y-0.5 pl-5">
+              {calc
+                .filter((c) => c.temPercentual)
+                .map((c) => (
+                  <li key={c.item.id}>{frasePara(c)}</li>
+                ))}
+            </ul>
+          </section>
+        )}
 
         {apuracao ? (
           <section>
@@ -235,11 +257,11 @@ function TabelaItens({ notas, apuracao }: { notas: { nf: string; itens: ItemCalc
           <th className={th}>Qtd.</th>
           <th className={th}>Valor unit.</th>
           <th className={th}>Valor total</th>
-          {apuracao && temSt && <th className={th}>ST · MVA orig. → ajust.</th>}
+          {temSt && <th className={th}>ST · MVA orig. → ajust.</th>}
           <th className={th}>Alíq. inter.</th>
-          <th className={th}>ICMS inter.</th>
+          {apuracao && <th className={th}>ICMS inter.</th>}
           <th className={th}>Alíq. interna</th>
-          <th className={th}>ICMS interno</th>
+          {apuracao && <th className={th}>ICMS interno</th>}
           <th className={th}>% antecip.</th>
           <th className={th}>Antecip. unit.</th>
           <th className={th}>Antecip. total</th>
@@ -250,7 +272,7 @@ function TabelaItens({ notas, apuracao }: { notas: { nf: string; itens: ItemCalc
         {notas.map((g) => (
           <Fragment key={g.nf}>
             {g.itens.map((c) => (
-              <tr key={c.item.id} className={`break-inside-avoid ${c.completo ? '' : 'text-slate-400'}`}>
+              <tr key={c.item.id} className={`break-inside-avoid ${c.completo || (!apuracao && c.temPercentual) ? '' : 'text-slate-400'}`}>
                 {apuracao && <td className={tdL}>{c.item.nf}</td>}
                 <td className={`${tdL} whitespace-nowrap`}>
                   {c.item.ufOrigem} → {c.item.ufDestino}
@@ -259,16 +281,16 @@ function TabelaItens({ notas, apuracao }: { notas: { nf: string; itens: ItemCalc
                 <td className={`${tdL} min-w-[12rem]`}>{c.item.produto}</td>
                 <td className={td}>{qtd(c.item.quantidade)}</td>
                 <td className={td}>{c.item.valorUnit === null ? '—' : moeda(c.item.valorUnit)}</td>
-                <td className={td}>{moeda(c.valorTotal)}</td>
-                {apuracao && temSt && <td className={td}>{c.item.st ? `${pct(c.item.mva)} → ${pct(c.mvaAjustada)}` : 'Não'}</td>}
+                <td className={td}>{c.item.valorUnit !== null && c.item.quantidade !== null ? moeda(c.valorTotal) : '—'}</td>
+                {temSt && <td className={td}>{c.item.st ? `${pct(c.item.mva)} → ${pct(c.mvaAjustada)}` : 'Não'}</td>}
                 <td className={td}>{pct(c.item.aliqInter, 0)}</td>
-                <td className={td}>{moeda(c.icmsInterTotal)}</td>
+                {apuracao && <td className={td}>{moeda(c.icmsInterTotal)}</td>}
                 <td className={td}>{pct(c.item.aliqInterna)}</td>
-                <td className={td}>{moeda(c.icmsInternoTotal)}</td>
-                <td className={td}>{c.completo ? pct(c.percentual) : '—'}</td>
-                <td className={td}>{c.completo ? moeda(c.antecipacaoUnit) : '—'}</td>
-                <td className={`${td} font-semibold`}>{c.completo ? moeda(c.antecipacaoTotal) : `falta ${c.pendencias.join(', ')}`}</td>
-                {!apuracao && <td className={td}>{c.completo ? moeda((c.item.valorUnit ?? 0) + c.antecipacaoUnit) : '—'}</td>}
+                {apuracao && <td className={td}>{moeda(c.icmsInternoTotal)}</td>}
+                <td className={`${td} font-semibold`}>{c.temPercentual ? pct(c.percentual) : '—'}</td>
+                <td className={td}>{c.temUnitario ? moeda(c.antecipacaoUnit) : '—'}</td>
+                <td className={`${td} font-semibold`}>{c.completo ? moeda(c.antecipacaoTotal) : c.temPercentual ? '—' : `falta ${c.pendencias.join(', ')}`}</td>
+                {!apuracao && <td className={td}>{c.temUnitario ? moeda((c.item.valorUnit ?? 0) + c.antecipacaoUnit) : '—'}</td>}
               </tr>
             ))}
             {apuracao && notas.length > 1 && (
@@ -293,12 +315,12 @@ function TabelaItens({ notas, apuracao }: { notas: { nf: string; itens: ItemCalc
             Total
           </td>
           <td className={td}>{moeda(geral.valorTotal)}</td>
-          {apuracao && temSt && <td className={td} />}
+          {temSt && <td className={td} />}
           <td className={td} />
-          <td className={td}>{moeda(geral.icmsInter)}</td>
+          {apuracao && <td className={td}>{moeda(geral.icmsInter)}</td>}
           <td className={td} />
-          <td className={td}>{moeda(geral.icmsInterno)}</td>
-          <td className={td}>{pct(geral.percentualMedio)}</td>
+          {apuracao && <td className={td}>{moeda(geral.icmsInterno)}</td>}
+          <td className={td}>{geral.completos && geral.completos === notas.reduce((n, g) => n + g.itens.filter((c) => c.temPercentual).length, 0) ? pct(geral.percentualMedio) : ''}</td>
           <td className={td} />
           <td className={td}>{moeda(geral.antecipacao)}</td>
           {!apuracao && <td className={td} />}

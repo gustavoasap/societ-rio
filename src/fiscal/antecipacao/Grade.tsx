@@ -236,7 +236,7 @@ export function Grade({
 
   function importar(texto: string) {
     const lidos = lerColagem(texto, lerNumeroBR).map((i) => {
-      const r = apuracao ? i : { ...i, nf: '', st: false, mva: null }
+      const r = apuracao ? i : { ...i, nf: '' }
       return r.aliqInterna === null ? aplicarRegras(null, r, mem.mapa) : r
     })
     if (!lidos.length) return alert('Não encontrei linhas válidas. Copie as colunas na ordem da planilha (NF, Estado origem, Estado destino, NCM, Produto, Valor unitário, Quantidade...).')
@@ -264,13 +264,11 @@ export function Grade({
               <th className={th}>Valor unit.</th>
               <th className={th}>Qtd.</th>
               <th className={th}>Valor total</th>
-              {apuracao && <th className={`${th} text-center`}>Incide ST?</th>}
-              {apuracao && (
-                <th className={th}>
-                  MVA-ST
-                  <span className="block font-normal normal-case">original → ajustada</span>
-                </th>
-              )}
+              <th className={`${th} text-center`}>Incide ST?</th>
+              <th className={th}>
+                MVA-ST
+                <span className="block font-normal normal-case">original → ajustada</span>
+              </th>
               <th className={th}>Alíq. inter.</th>
               <th className={th}>
                 ICMS inter.
@@ -325,31 +323,27 @@ export function Grade({
                   <td className={td}>
                     <CampoNum col="qtd" valor={i.quantidade} onChange={(v) => atualizar(i.id, { quantidade: v })} fmt={fmtQtd} ler={lerNumeroBR} className="w-20" />
                   </td>
-                  <td className={tdC}>{moeda(c.valorTotal)}</td>
-                  {apuracao && (
-                    <td className={`${td} text-center`}>
-                      <select
-                        className={`input h-8 w-[4.4rem] cursor-pointer px-1.5 py-1 text-sm ${i.st ? 'font-semibold text-brand-700' : ''}`}
-                        value={i.st ? 'S' : 'N'}
-                        onChange={(e) => atualizar(i.id, { st: e.target.value === 'S' })}
-                      >
-                        <option value="N">Não</option>
-                        <option value="S">Sim</option>
-                      </select>
-                    </td>
-                  )}
-                  {apuracao && (
-                    <td className={`${td} whitespace-nowrap`}>
-                      {i.st ? (
-                        <div className="flex items-center justify-end gap-1">
-                          <CampoNum col="mva" valor={i.mva} onChange={(v) => atualizar(i.id, { mva: v })} fmt={fmtPct} ler={lerPercentual} className="w-[4.6rem]" placeholder="%" title="MVA-ST original, em % (ex.: 72,15)" />
-                          <span className="text-xs text-slate-500 tabular-nums">→ {pct(c.mvaAjustada)}</span>
-                        </div>
-                      ) : (
-                        <span className="block pt-1.5 text-right text-xs text-slate-400">—</span>
-                      )}
-                    </td>
-                  )}
+                  <td className={tdC}>{i.valorUnit !== null && i.quantidade !== null ? moeda(c.valorTotal) : '—'}</td>
+                  <td className={`${td} text-center`}>
+                    <select
+                      className={`input h-8 w-[4.4rem] cursor-pointer px-1.5 py-1 text-sm ${i.st ? 'font-semibold text-brand-700' : ''}`}
+                      value={i.st ? 'S' : 'N'}
+                      onChange={(e) => atualizar(i.id, { st: e.target.value === 'S' })}
+                    >
+                      <option value="N">Não</option>
+                      <option value="S">Sim</option>
+                    </select>
+                  </td>
+                  <td className={`${td} whitespace-nowrap`}>
+                    {i.st ? (
+                      <div className="flex items-center justify-end gap-1">
+                        <CampoNum col="mva" valor={i.mva} onChange={(v) => atualizar(i.id, { mva: v })} fmt={fmtPct} ler={lerPercentual} className="w-[4.6rem]" placeholder="%" title="MVA-ST original, em % (ex.: 72,15)" />
+                        <span className="text-xs text-slate-500 tabular-nums">→ {pct(c.mvaAjustada)}</span>
+                      </div>
+                    ) : (
+                      <span className="block pt-1.5 text-right text-xs text-slate-400">—</span>
+                    )}
+                  </td>
                   <td className={td}>
                     <select
                       className="input h-8 w-[4.6rem] cursor-pointer px-1.5 py-1 text-right text-sm"
@@ -366,8 +360,8 @@ export function Grade({
                     </select>
                   </td>
                   <td className={tdC}>
-                    {moeda(c.icmsInterTotal)}
-                    <span className="block text-[0.68rem] text-slate-400">{moeda(c.icmsInterUnit)}</span>
+                    {i.valorUnit !== null && i.quantidade !== null ? moeda(c.icmsInterTotal) : '—'}
+                    {i.valorUnit !== null && <span className="block text-[0.68rem] text-slate-400">{moeda(c.icmsInterUnit)}</span>}
                   </td>
                   <td className={`${td} whitespace-nowrap`}>
                     <div className="flex items-center justify-end gap-1">
@@ -380,15 +374,23 @@ export function Grade({
                     </div>
                   </td>
                   <td className={tdC}>
-                    {moeda(c.icmsInternoTotal)}
-                    <span className="block text-[0.68rem] text-slate-400">{moeda(c.icmsInternoUnit)}</span>
+                    {i.valorUnit !== null && i.quantidade !== null ? moeda(c.icmsInternoTotal) : '—'}
+                    {i.valorUnit !== null && <span className="block text-[0.68rem] text-slate-400">{moeda(c.icmsInternoUnit)}</span>}
                   </td>
-                  <td className={`${tdC} font-semibold`}>{c.completo ? pct(c.percentual) : '—'}</td>
-                  <td className={tdC}>{c.completo ? moeda(c.antecipacaoUnit) : '—'}</td>
+                  <td className={`${tdC} font-semibold ${c.temPercentual ? 'text-brand-700' : ''}`} title={memoria(c)}>
+                    {c.temPercentual ? pct(c.percentual) : '—'}
+                  </td>
+                  <td className={tdC}>{c.temUnitario ? moeda(c.antecipacaoUnit) : '—'}</td>
                   <td className={`${tdC} font-bold text-slate-900`} title={memoria(c)}>
-                    {c.completo ? moeda(c.antecipacaoTotal) : <span className="text-xs font-normal text-amber-600">falta {c.pendencias.join(', ')}</span>}
+                    {c.completo ? (
+                      moeda(c.antecipacaoTotal)
+                    ) : (
+                      <span className={`text-xs font-normal ${c.temPercentual ? 'text-slate-500' : 'text-amber-600'}`}>
+                        {c.temPercentual ? `sem ${c.pendencias.map((p) => (p === 'valor unitário' ? 'valor' : 'qtd.')).join(' e ')}` : `falta ${c.pendencias.join(', ')}`}
+                      </span>
+                    )}
                   </td>
-                  {!apuracao && <td className={tdC}>{c.completo ? moeda((i.valorUnit ?? 0) + c.antecipacaoUnit) : '—'}</td>}
+                  {!apuracao && <td className={tdC}>{c.temUnitario ? moeda((i.valorUnit ?? 0) + c.antecipacaoUnit) : '—'}</td>}
                   <td className={`${td} whitespace-nowrap`}>
                     <button className="icon-btn" title="Duplicar linha (ex.: outro produto da mesma NF)" onClick={() => novaLinha(i)}>
                       <Copy className="h-4 w-4" />
@@ -436,7 +438,7 @@ function ModalColar({ apuracao, onFechar, onImportar }: { apuracao: boolean; onF
           <b>
             NF, Estado origem, Estado destino, NCM, Produto, Valor unitário, Quantidade, [Valor total], Incide ST?, MVA-ST original, [MVA ajustada], Alíq. interestadual, ..., Alíq. interna
           </b>
-          . Também aceita só as 11 colunas de entrada (sem as calculadas).{!apuracao && ' Na projeção, NF e ST são ignorados.'} As alíquotas internas coladas ficam na memória.
+          . Também aceita só as 11 colunas de entrada (sem as calculadas).{!apuracao && ' Na projeção, a NF é ignorada.'} As alíquotas internas coladas ficam na memória.
         </p>
         <textarea className="input mt-3 h-56 font-mono text-xs" autoFocus value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Cole aqui (Ctrl+V)" />
         <div className="mt-3 flex justify-end gap-2">

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { lerNumeroBR } from '../../lib/format'
-import { calcularItem, itemVazio, lerColagem, lerPercentual, mvaAjustada, porNota, sugerirAliqInter, totalizar } from './calculo'
+import { calcularItem, faixaPercentual, itemVazio, lerColagem, lerPercentual, memoria, mvaAjustada, porNota, sugerirAliqInter, totalizar } from './calculo'
 
 // Linhas da planilha do escritório (06.2026 e 11.2026)
 const semSt4 = itemVazio({ nf: '2568403', ufOrigem: 'GO', ufDestino: 'SP', ncm: '85163100', valorUnit: 155.2, quantidade: 70, mva: 0.77, aliqInter: 0.04, aliqInterna: 0.18 })
@@ -40,8 +40,32 @@ describe('antecipação de ICMS', () => {
   it('item incompleto não entra no total e diz o que falta', () => {
     const c = calcularItem(itemVazio({ valorUnit: 10, quantidade: 1, st: true, aliqInter: 0.12 }))
     expect(c.completo).toBe(false)
+    expect(c.temPercentual).toBe(false)
     expect(c.pendencias).toEqual(['alíquota interna', 'MVA-ST original'])
     expect(c.antecipacaoTotal).toBe(0)
+  })
+
+  it('sem valor unitário e quantidade: já traz o % de antecipação (sem e com ST)', () => {
+    const sem = calcularItem(itemVazio({ aliqInter: 0.04, aliqInterna: 0.18 }))
+    expect(sem.completo).toBe(false)
+    expect(sem.temPercentual).toBe(true)
+    expect(sem.percentual).toBeCloseTo(0.14, 12)
+    expect(sem.temUnitario).toBe(false)
+    expect(memoria(sem)).toContain('14,00%')
+
+    const aj = mvaAjustada(0.7215, 0.12, 0.18)
+    const com = calcularItem(itemVazio({ st: true, mva: 0.7215, aliqInter: 0.12, aliqInterna: 0.18 }))
+    expect(com.percentual).toBeCloseTo((1 + aj) * 0.18 - 0.12, 12)
+    // o % sem valor é o mesmo que sai com valor
+    expect(com.percentual).toBeCloseTo(calcularItem({ ...com.item, valorUnit: 117.6, quantidade: 1 }).percentual, 12)
+
+    // só com o valor unitário: antecipação por unidade, sem total
+    const unit = calcularItem(itemVazio({ valorUnit: 100, aliqInter: 0.12, aliqInterna: 0.18 }))
+    expect(unit.temUnitario).toBe(true)
+    expect(unit.antecipacaoUnit).toBeCloseTo(6, 9)
+    expect(unit.antecipacaoTotal).toBe(0)
+    expect(totalizar([unit]).antecipacao).toBe(0)
+    expect(faixaPercentual([sem, com, unit].map((c) => c))).toEqual({ min: 0.06, max: expect.any(Number) })
   })
 
   it('total do mês arredondado só no fim (como o SUBTOTAL do Excel)', () => {

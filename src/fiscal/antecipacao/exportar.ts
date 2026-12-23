@@ -1,6 +1,8 @@
 // Excel da Calculadora de Antecipação de ICMS (apuração mensal e projeção).
 import { gerarXlsxAbas, type AbaPlanilha } from '../../lib/planilha'
-import { BASE_LEGAL, calcularItem, fmtNcm, memoria, porNota, r2, totalizar, type Item } from './calculo'
+import { BASE_LEGAL, calcularItem, faixaPercentual, fmtNcm, frasePara, memoria, porNota, r2, totalizar, type Item } from './calculo'
+
+const pctBr = (v: number) => `${(v * 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
 
 export interface EmpresaExp {
   codigo: number
@@ -40,13 +42,9 @@ function colunasItens(comNf: boolean) {
     { titulo: 'Valor unitário', tipo: 'moeda' as const, largura: 14 },
     { titulo: 'Quantidade', tipo: 'numero' as const, largura: 11 },
     { titulo: 'Valor total', tipo: 'moeda' as const, largura: 15 },
-    ...(comNf
-      ? [
-          { titulo: 'Incide ST?', largura: 9 },
-          { titulo: 'MVA-ST original', tipo: 'percentual' as const, largura: 11 },
-          { titulo: 'MVA-ST ajustada', tipo: 'percentual' as const, largura: 11 },
-        ]
-      : []),
+    { titulo: 'Incide ST?', largura: 9 },
+    { titulo: 'MVA-ST original', tipo: 'percentual' as const, largura: 11 },
+    { titulo: 'MVA-ST ajustada', tipo: 'percentual' as const, largura: 11 },
     { titulo: 'Alíq. ICMS interestadual', tipo: 'percentual' as const, largura: 12 },
     { titulo: 'ICMS interestadual - unit.', tipo: 'moeda' as const, largura: 14 },
     { titulo: 'ICMS interestadual - total', tipo: 'moeda' as const, largura: 15 },
@@ -72,18 +70,20 @@ function linhaItem(i: Item, comNf: boolean) {
     i.produto,
     i.valorUnit,
     i.quantidade,
-    c.valorTotal,
-    ...(comNf ? [i.st ? 'SIM' : 'NÃO', i.st ? i.mva : null, c.mvaAjustada] : []),
+    i.valorUnit !== null && i.quantidade !== null ? c.valorTotal : null,
+    i.st ? 'SIM' : 'NÃO',
+    i.st ? i.mva : null,
+    c.mvaAjustada,
     i.aliqInter,
     c.icmsInterUnit,
     c.icmsInterTotal,
     i.aliqInterna,
     c.icmsInternoUnit,
     c.icmsInternoTotal,
-    ok ? c.percentual : null,
-    ok ? c.antecipacaoUnit : null,
+    c.temPercentual ? c.percentual : null,
+    c.temUnitario ? c.antecipacaoUnit : null,
     ok ? c.antecipacaoTotal : null,
-    ...(comNf ? [] : [ok ? (i.valorUnit ?? 0) + c.antecipacaoUnit : null, ok ? c.valorTotal + c.antecipacaoTotal : null]),
+    ...(comNf ? [] : [c.temUnitario ? (i.valorUnit ?? 0) + c.antecipacaoUnit : null, ok ? c.valorTotal + c.antecipacaoTotal : null]),
     memoria(c),
   ]
 }
@@ -140,6 +140,7 @@ export function planilhaApuracao(itens: Item[], empresa: EmpresaExp, competencia
 export function planilhaProjecao(itens: Item[], titulo: string, cliente: string, obs: string) {
   const calc = itens.map(calcularItem)
   const t = totalizar(calc)
+  const faixa = faixaPercentual(calc)
   const resumo: AbaPlanilha = {
     aba: 'Resumo',
     colunas: [
@@ -152,11 +153,13 @@ export function planilhaProjecao(itens: Item[], titulo: string, cliente: string,
       ['Valor da compra', t.valorTotal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })],
       ['ANTECIPAÇÃO DE ICMS ESTIMADA', { valor: t.antecipacao.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), destaque: 'negrito' }],
       ['Custo da compra com a antecipação', r2(t.valorTotal + t.antecipacao).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })],
+      ...(faixa ? [['% de antecipação', t.completos ? `${pctBr(t.percentualMedio)} (média sobre a compra)` : faixa.min === faixa.max ? pctBr(faixa.min) : `${pctBr(faixa.min)} a ${pctBr(faixa.max)}`]] : []),
+      ...calc.filter((c) => c.temPercentual).map((c, k) => [`Produto ${k + 1}`, frasePara(c)]),
       ...(obs.trim() ? [['Observações', obs.trim()]] : []),
       ['Gerado em', new Date().toLocaleString('pt-BR')],
       ['Atenção', 'Simulação para apoiar a cotação. O valor definitivo é apurado com as notas fiscais de compra.'],
       ['', ''],
-      ...COMO_CALCULA.filter(([k]) => !k.startsWith('Com substituição')),
+      ...COMO_CALCULA,
     ],
   }
   const soma = (f: (c: (typeof calc)[number]) => number) => r2(calc.filter((c) => c.completo).reduce((s, c) => s + f(c), 0))
@@ -164,7 +167,7 @@ export function planilhaProjecao(itens: Item[], titulo: string, cliente: string,
     aba: 'Projeção',
     colunas: colunasItens(false),
     linhas: itens.map((i) => linhaItem(i, false)),
-    total: ['Total', '', '', '', null, null, t.valorTotal, null, null, t.icmsInter, null, null, t.icmsInterno, null, null, soma((c) => c.antecipacaoTotal), null, r2(t.valorTotal + t.antecipacao), ''],
+    total: ['Total', '', '', '', null, null, t.valorTotal, '', null, null, null, null, t.icmsInter, null, null, t.icmsInterno, null, null, soma((c) => c.antecipacaoTotal), null, r2(t.valorTotal + t.antecipacao), ''],
   }
   return gerarXlsxAbas([resumo, detalhe, legal()])
 }
