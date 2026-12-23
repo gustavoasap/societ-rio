@@ -298,8 +298,16 @@ export function Honorarios({ session }: { session: Session }) {
     [clientes, pausadas, todas, hoje, honsPorCliente],
   )
   const nSuspensos = suspensos.length
-  const semHonorario = useMemo(() => clientes.filter((c) => !(honsPorCliente.get(c.id) ?? []).length && !c.sem_honorario), [clientes, honsPorCliente])
-  const confirmadosSem = useMemo(() => clientes.filter((c) => !(honsPorCliente.get(c.id) ?? []).length && c.sem_honorario), [clientes, honsPorCliente])
+  // Ativos e inativos com baixa dentro do período do controle (inativo entra até o mês da baixa)
+  const noPeriodo = useMemo(
+    () => todosClientes.filter((c) => c.status !== 'encerrado' || (!!c.data_encerramento && mesDe(c.data_encerramento) >= inicio)),
+    [todosClientes, inicio],
+  )
+  const semHonorario = useMemo(() => noPeriodo.filter((c) => !(honsPorCliente.get(c.id) ?? []).length && !c.sem_honorario), [noPeriodo, honsPorCliente])
+  const confirmadosSem = useMemo(() => noPeriodo.filter((c) => !(honsPorCliente.get(c.id) ?? []).length && c.sem_honorario), [noPeriodo, honsPorCliente])
+  // Inativo sem data de baixa: o controle não sabe até quando cobrar, então fica fora
+  const inativosSemBaixa = useMemo(() => todosClientes.filter((c) => c.status === 'encerrado' && !c.data_encerramento && !c.sem_honorario), [todosClientes])
+  const [verSemBaixa, setVerSemBaixa] = useState(false)
 
   /** Recua o início do controle (e da inadimplência automática) para o mês escolhido. */
   async function incluirNoControle(m: string) {
@@ -806,7 +814,7 @@ export function Honorarios({ session }: { session: Session }) {
               <div className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-800 ring-1 ring-rose-200">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span>
-                    <b>{semHonorario.length} cliente(s) ativo(s) sem honorário cadastrado</b> e por isso fora do controle. Cadastre o honorário no Expandir da
+                    <b>{semHonorario.length} cliente(s) sem honorário cadastrado</b> e por isso fora do controle. Cadastre o honorário no Expandir da
                     Base de Clientes.
                   </span>
                   <div className="flex gap-2">
@@ -826,6 +834,9 @@ export function Honorarios({ session }: { session: Session }) {
                           <span className="font-mono text-rose-400">{String(c.codigo).padStart(3, '0')}</span>{' '}
                           <span className="font-semibold">{c.razao_social}</span>
                           {c.status === 'pendente' && <span className="text-rose-500"> · contrato pendente</span>}
+                          {c.status === 'encerrado' && (
+                            <span className="text-rose-500"> · inativo, baixa em {formatarData(c.data_encerramento)}</span>
+                          )}
                         </span>
                         <button
                           className="shrink-0 cursor-pointer rounded-md bg-white px-2 py-0.5 text-[0.6875rem] font-semibold text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
@@ -833,6 +844,36 @@ export function Honorarios({ session }: { session: Session }) {
                         >
                           Não terá honorário
                         </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            {inativosSemBaixa.length > 0 && (
+              <div className="rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <b>{inativosSemBaixa.length} cliente(s) inativo(s) sem data de baixa</b> e por isso fora do controle. Informe a data de encerramento na
+                    Base de Clientes: o cliente entra até o mês da baixa.
+                  </span>
+                  <div className="flex gap-2">
+                    <button className="btn-secondary btn-sm" onClick={() => setVerSemBaixa((x) => !x)}>
+                      {verSemBaixa ? 'Ocultar lista' : 'Ver lista'}
+                    </button>
+                    <Link para="/administrativo/clientes" className="btn-secondary btn-sm">
+                      Abrir Base de Clientes
+                    </Link>
+                  </div>
+                </div>
+                {verSemBaixa && (
+                  <ul className="mt-3 grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
+                    {inativosSemBaixa.map((c) => (
+                      <li key={c.id} className="truncate">
+                        <span className="font-mono text-amber-500">{String(c.codigo).padStart(3, '0')}</span>{' '}
+                        <span className="font-semibold">{c.razao_social}</span>
+                        {!(honsPorCliente.get(c.id) ?? []).length && <span className="text-amber-600"> · também sem honorário</span>}
                       </li>
                     ))}
                   </ul>
