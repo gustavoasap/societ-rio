@@ -83,7 +83,8 @@ export function MesesAnteriores({
   const [arquivo, setArquivo] = useState<string | null>(null)
   const [tipoConta, setTipoConta] = useState<TipoConta>('clientes')
   const [mesDaNota, setMesDaNota] = useState<MesDaNota>('mesmo')
-  const [recebidaNaEmissao, setRecebidaNaEmissao] = useState(false)
+  // No escritório a NFS-e só é emitida quando o honorário é recebido: a nota já dá a baixa
+  const [recebidaNaEmissao, setRecebidaNaEmissao] = useState(true)
   const [lido, setLido] = useState<LidoFontes | null>(null)
   const [itensXml, setItensXml] = useState<ItemXml[] | null>(null)
   const [lendo, setLendo] = useState(false)
@@ -311,7 +312,7 @@ export function MesesAnteriores({
             </label>
             <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-600">
               <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={recebidaNaEmissao} onChange={(e) => setRecebidaNaEmissao(e.target.checked)} />
-              A nota é emitida no recebimento (marcar como recebido na data da nota)
+              Nota = honorário recebido (dá baixa na data da nota)
             </label>
           </div>
           <label className="flex flex-1 cursor-pointer flex-col items-center gap-1 rounded-2xl border-2 border-dashed border-slate-300 bg-white p-4 text-center hover:border-brand-400">
