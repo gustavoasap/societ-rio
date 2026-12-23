@@ -42,8 +42,13 @@ export interface Item {
 
 export interface ItemCalculado {
   item: Item
+  /** Todos os dados preenchidos: entra no total. */
   completo: boolean
+  /** Alíquotas (e MVA, com ST) preenchidas: o % de antecipação já sai, mesmo sem valor ou quantidade. */
+  temPercentual: boolean
   pendencias: string[]
+  /** Valor unitário e alíquotas preenchidos: a antecipação por unidade já sai. */
+  temUnitario: boolean
   valorTotal: number
   mvaAjustada: number | null
   icmsInterUnit: number
@@ -131,24 +136,31 @@ export function sugerirAliqInter(ufOrigem: string, ufDestino: string): number | 
 }
 
 export function calcularItem(item: Item): ItemCalculado {
+  // O % de antecipação só depende das alíquotas (e da MVA, com ST): sai mesmo sem valor e quantidade
+  const pendPct: string[] = []
+  if (item.aliqInter === null) pendPct.push('alíquota interestadual')
+  if (item.aliqInterna === null) pendPct.push('alíquota interna')
+  if (item.st && item.mva === null) pendPct.push('MVA-ST original')
   const pend: string[] = []
   if (item.valorUnit === null) pend.push('valor unitário')
   if (item.quantidade === null) pend.push('quantidade')
-  if (item.aliqInter === null) pend.push('alíquota interestadual')
-  if (item.aliqInterna === null) pend.push('alíquota interna')
-  if (item.st && item.mva === null) pend.push('MVA-ST original')
+  pend.push(...pendPct)
   const unit = item.valorUnit ?? 0
   const qtd = item.quantidade ?? 0
   const inter = item.aliqInter ?? 0
   const interna = item.aliqInterna ?? 0
   const total = unit * qtd
   const mvaAj = item.st && item.mva !== null && item.aliqInterna !== null ? mvaAjustada(item.mva, inter, interna) : null
+  const temPercentual = pendPct.length === 0
   const completo = pend.length === 0
-  const antUnit = completo ? antecipacao(unit, inter, interna, mvaAj) : 0
+  // com o valor unitário, a antecipação por unidade já sai (a total precisa da quantidade)
+  const antUnit = temPercentual && item.valorUnit !== null ? antecipacao(unit, inter, interna, mvaAj) : 0
   const antTotal = completo ? antecipacao(total, inter, interna, mvaAj) : 0
   return {
     item,
     completo,
+    temPercentual,
+    temUnitario: temPercentual && item.valorUnit !== null,
     pendencias: pend,
     valorTotal: total,
     mvaAjustada: mvaAj,
@@ -158,7 +170,8 @@ export function calcularItem(item: Item): ItemCalculado {
     icmsInternoTotal: total * interna,
     baseStUnit: mvaAj === null ? null : unit * (1 + mvaAj),
     baseStTotal: mvaAj === null ? null : total * (1 + mvaAj),
-    percentual: completo && unit ? antUnit / unit : 0,
+    // antecipação de R$ 1,00 de mercadoria = (1 + MVA ajustada) × interna − inter (sem ST: interna − inter)
+    percentual: temPercentual ? antecipacao(1, inter, interna, mvaAj) : 0,
     antecipacaoUnit: antUnit,
     antecipacaoTotal: antTotal,
   }
@@ -210,15 +223,24 @@ const rs = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currenc
 
 /** Explicação do cálculo de um item em linguagem simples (relatórios e Excel). */
 export function memoria(c: ItemCalculado, unitario = false): string {
-  if (!c.completo) return `Falta informar: ${c.pendencias.join(', ')}.`
-  const v = unitario ? (c.item.valorUnit ?? 0) : c.valorTotal
   const inter = c.item.aliqInter ?? 0
   const interna = c.item.aliqInterna ?? 0
+  const mvaTxt = () =>
+    `MVA ajustada = [(1 + ${pctTxt(c.item.mva ?? 0)}) × (1 − ${pctTxt(inter)}) ÷ (1 − ${pctTxt(interna)})] − 1 = ${pctTxt(c.mvaAjustada ?? 0)}`
+  if (!c.completo) {
+    if (!c.temPercentual) return `Falta informar: ${c.pendencias.join(', ')}.`
+    const pctConta =
+      c.mvaAjustada === null
+        ? `% de antecipação = ${pctTxt(interna)} interna − ${pctTxt(inter)} interestadual = ${pctTxt(c.percentual)}`
+        : `${mvaTxt()}; % de antecipação = (1 + ${pctTxt(c.mvaAjustada)}) × ${pctTxt(interna)} − ${pctTxt(inter)} = ${pctTxt(c.percentual)}`
+    return `${pctConta} (informe ${c.pendencias.join(' e ')} para ter o valor em R$).`
+  }
+  const v = unitario ? (c.item.valorUnit ?? 0) : c.valorTotal
   const ant = unitario ? c.antecipacaoUnit : c.antecipacaoTotal
   if (c.mvaAjustada === null)
     return `${rs(v)} × (${pctTxt(interna)} interna − ${pctTxt(inter)} interestadual) = ${rs(ant)}`
   const base = v * (1 + c.mvaAjustada)
-  return `MVA ajustada = [(1 + ${pctTxt(c.item.mva ?? 0)}) × (1 − ${pctTxt(inter)}) ÷ (1 − ${pctTxt(interna)})] − 1 = ${pctTxt(c.mvaAjustada)}; base ST = ${rs(v)} × (1 + ${pctTxt(c.mvaAjustada)}) = ${rs(base)}; ${rs(base)} × ${pctTxt(interna)} − ${rs(v)} × ${pctTxt(inter)} = ${rs(ant)}`
+  return `${mvaTxt()}; base ST = ${rs(v)} × (1 + ${pctTxt(c.mvaAjustada)}) = ${rs(base)}; ${rs(base)} × ${pctTxt(interna)} − ${rs(v)} × ${pctTxt(inter)} = ${rs(ant)}`
 }
 
 /** Lê um percentual digitado ("18", "18%", "72,15") como fração (0,18). */
@@ -319,3 +341,20 @@ export const BASE_LEGAL = [
     url: 'https://legislacao.fazenda.sp.gov.br/Paginas/RICMS.aspx',
   },
 ]
+
+/** Menor e maior % de antecipação entre os itens que já têm as alíquotas (para itens ainda sem valor). */
+export function faixaPercentual(calc: ItemCalculado[]) {
+  const ps = calc.filter((c) => c.temPercentual).map((c) => c.percentual)
+  return ps.length ? { min: Math.min(...ps), max: Math.max(...ps) } : null
+}
+
+/** Frase para o cliente sobre um produto da projeção (só o que já dá para calcular). */
+export function frasePara(c: ItemCalculado): string {
+  const nome = c.item.produto || (c.item.ncm ? `NCM ${fmtNcm(c.item.ncm)}` : 'Produto')
+  const rota = c.item.ufOrigem && c.item.ufDestino ? ` (${c.item.ufOrigem} → ${c.item.ufDestino}${c.item.st ? ', com ST' : ''})` : c.item.st ? ' (com ST)' : ''
+  const p = `antecipação de ${pctTxt(c.percentual)} sobre o valor da mercadoria (R$ ${(c.percentual * 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} a cada R$ 100,00)`
+  if (!c.temUnitario) return `${nome}${rota}: ${p}.`
+  const unit = `${rs(c.antecipacaoUnit)} por unidade; custo unitário com a antecipação ${rs((c.item.valorUnit ?? 0) + c.antecipacaoUnit)}`
+  if (!c.completo) return `${nome}${rota}: ${p} — ${unit}.`
+  return `${nome}${rota}: ${p} — ${unit}; ${rs(c.antecipacaoTotal)} no total.`
+}

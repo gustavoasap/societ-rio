@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Copy, FileSpreadsheet, FileText, Loader2, Plus, Search, Trash2, TrendingUp } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { baixarArquivo, TIPO_XLSX } from '../../lib/planilha'
-import { calcularItem, fmtNcm, itemVazio, normalizarItem, r2, totalizar, type Item } from './calculo'
+import { calcularItem, faixaPercentual, frasePara, itemVazio, normalizarItem, r2, totalizar, type Item } from './calculo'
 import { planilhaProjecao } from './exportar'
 import { faltandoNaMemoria, Grade, type useAliquotas } from './Grade'
 import { RelatorioAntecipacao } from './Relatorio'
@@ -44,8 +44,7 @@ export function Projecao({ mem }: { mem: ReturnType<typeof useAliquotas> }) {
         id: r.id,
         titulo: r.titulo,
         cliente: r.cliente,
-        // a projeção não trata ST: só a diferença de alíquotas
-        itens: (Array.isArray(r.itens) ? r.itens : []).map((i) => ({ ...normalizarItem(i), st: false, mva: null })),
+        itens: (Array.isArray(r.itens) ? r.itens : []).map(normalizarItem),
         observacoes: r.observacoes ?? '',
         versao: r.updated_at,
         criada: r.created_at,
@@ -128,6 +127,7 @@ export function Projecao({ mem }: { mem: ReturnType<typeof useAliquotas> }) {
   const sel = lista?.find((p) => p.id === selId) ?? null
   const calc = useMemo(() => (sel ? sel.itens.map(calcularItem) : []), [sel])
   const totais = useMemo(() => totalizar(calc), [calc])
+  const faixa = useMemo(() => faixaPercentual(calc), [calc])
   const filtradas = (lista ?? []).filter((p) => {
     const t = semAcento(busca.trim())
     return !t || semAcento(`${p.titulo} ${p.cliente} ${p.itens.map((i) => `${i.ncm} ${i.produto}`).join(' ')}`).includes(t)
@@ -229,7 +229,11 @@ export function Projecao({ mem }: { mem: ReturnType<typeof useAliquotas> }) {
             <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               {[
                 { r: 'Valor da compra', v: moeda(totais.valorTotal), s: `${totais.itens} produto(s)` },
-                { r: '% de antecipação', v: totais.completos ? pct(totais.percentualMedio) : '—', s: 'Sobre o valor da compra' },
+                {
+                  r: '% de antecipação',
+                  v: totais.completos ? pct(totais.percentualMedio) : faixa ? (faixa.min === faixa.max ? pct(faixa.min) : `${pct(faixa.min)} a ${pct(faixa.max)}`) : '—',
+                  s: totais.completos ? 'Média sobre o valor da compra' : faixa ? 'Pelas alíquotas informadas (sem valor da compra)' : 'Informe as alíquotas',
+                },
                 { r: 'Antecipação de ICMS estimada', v: moeda(totais.antecipacao), s: totais.completos < totais.itens ? `${totais.itens - totais.completos} produto(s) incompleto(s) fora do total` : 'A pagar em guia própria', forte: true },
                 { r: 'Custo da compra com a antecipação', v: moeda(r2(totais.valorTotal + totais.antecipacao)), s: 'Para comparar com fornecedores do próprio Estado' },
               ].map((c) => (
@@ -248,17 +252,14 @@ export function Projecao({ mem }: { mem: ReturnType<typeof useAliquotas> }) {
               <Grade apuracao={false} mem={mem} itens={sel.itens} onChange={(fn) => mudar(sel.id, (p) => ({ ...p, itens: fn(p.itens) }))} />
             </section>
 
-            {calc.some((c) => c.completo) && (
+            {calc.some((c) => c.temPercentual) && (
               <section className={cartao}>
                 <h2 className="text-sm font-bold text-slate-800">Para considerar na compra</h2>
-                <ul className="mt-2 space-y-1 text-sm text-slate-700">
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">
                   {calc
-                    .filter((c) => c.completo)
+                    .filter((c) => c.temPercentual)
                     .map((c) => (
-                      <li key={c.item.id}>
-                        <b>{c.item.produto || `NCM ${fmtNcm(c.item.ncm)}`}</b> ({c.item.ufOrigem} → {c.item.ufDestino}): antecipação de <b>{pct(c.percentual)}</b> — {moeda(c.antecipacaoUnit)} por unidade, {moeda(c.antecipacaoTotal)} no total. Custo unitário com a antecipação:{' '}
-                        <b>{moeda((c.item.valorUnit ?? 0) + c.antecipacaoUnit)}</b>.
-                      </li>
+                      <li key={c.item.id}>{frasePara(c)}</li>
                     ))}
                 </ul>
               </section>

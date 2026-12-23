@@ -1,13 +1,14 @@
 // Apuração mensal da antecipação de ICMS por empresa: um cálculo por competência (tabela icms_antec_apuracoes).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarPlus, Calculator, FileSpreadsheet, FileText, Loader2, Trash2 } from 'lucide-react'
+import { Calculator, FileSpreadsheet, FileText, Loader2, Trash2 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { comRetentativa } from '../../lib/retentar'
 import { baixarArquivo, TIPO_XLSX } from '../../lib/planilha'
 import { BuscaCliente } from '../../components/BuscaCliente'
 import { calcularItem, itemVazio, normalizarItem, totalizar, type Item } from './calculo'
 import { fmtCnpj, mesAno, planilhaApuracao } from './exportar'
-import { faltandoNaMemoria, Grade, type useAliquotas } from './Grade'
+import { aplicarRegras, faltandoNaMemoria, Grade, type useAliquotas } from './Grade'
+import { BotaoImportarNotas } from './ImportarNotas'
 import { RelatorioAntecipacao } from './Relatorio'
 import { Indicador, useAutoSalvar, type Resultado } from './salvar'
 
@@ -92,7 +93,7 @@ export function Apuracao({ mem }: { mem: ReturnType<typeof useAliquotas> }) {
     const n = ++pedido.current
     setCarregando(true)
     setErro(null)
-    const { data, error } = await supabase.from('icms_antec_apuracoes').select('id, competencia, itens, observacoes, updated_at').eq('cliente_id', id).order('competencia', { ascending: false })
+    const { data, error } = await supabase.from('icms_antec_apuracoes').select('id, competencia, itens, observacoes, updated_at').eq('cliente_id', id).order('competencia', { ascending: true })
     if (n !== pedido.current) return
     setCarregando(false)
     if (error) return setErro(error.message)
@@ -104,9 +105,11 @@ export function Apuracao({ mem }: { mem: ReturnType<typeof useAliquotas> }) {
       versao: r.updated_at,
     }))
     sujos.current.clear()
+    // empresa sem apuração: já abre o mês atual (só é salvo quando algo for digitado)
+    if (!lista.length) lista.push({ id: null, competencia: mesAtual(), itens: [itemVazio()], observacoes: '', versao: null })
     setRegs(lista)
     auto.setEstado({ s: 'ok', quando: '' })
-    setComp(compPreferida && lista.some((r) => r.competencia === compPreferida) ? compPreferida : (lista[0]?.competencia ?? ''))
+    setComp(compPreferida && lista.some((r) => r.competencia === compPreferida) ? compPreferida : (lista[lista.length - 1]?.competencia ?? ''))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -135,12 +138,24 @@ export function Apuracao({ mem }: { mem: ReturnType<typeof useAliquotas> }) {
   async function abrirCompetencia(c: string) {
     if (!c || !regs) return
     await auto.salvarJa()
-    if (!regs.some((r) => r.competencia === c)) {
+    // mês aberto e não usado (sem nada digitado) não fica na lista
+    const vazio = (r: Reg) => !r.id && !sujos.current.has(r.competencia) && r.itens.every((i) => !i.nf && !i.ncm && !i.produto && i.valorUnit === null)
+    const base = regs.filter((r) => r.competencia === c || !vazio(r))
+    if (!base.some((r) => r.competencia === c)) {
       // a nova competência começa com o Estado de destino usado por último
       const destino = regs.flatMap((r) => r.itens).find((i) => i.ufDestino)?.ufDestino ?? 'SP'
-      setRegs([...regs, { id: null, competencia: c, itens: [itemVazio({ ufDestino: destino })], observacoes: '', versao: null }].sort((a, b) => b.competencia.localeCompare(a.competencia)))
+      base.push({ id: null, competencia: c, itens: [itemVazio({ ufDestino: destino })], observacoes: '', versao: null })
     }
+    setRegs(base.sort((a, b) => a.competencia.localeCompare(b.competencia)))
     setComp(c)
+  }
+
+  function importarNotas(c: string, novos: Item[]) {
+    mudar(c, (r) => ({
+      ...r,
+      // linhas em branco saem; a alíquota interna vem da memória (mesmo Estado e NCM)
+      itens: [...r.itens.filter((i) => i.nf || i.ncm || i.produto || i.valorUnit !== null), ...novos.map((i) => aplicarRegras(null, i, mem.mapa))],
+    }))
   }
 
   async function excluirCompetencia(r: Reg) {
@@ -152,10 +167,12 @@ export function Apuracao({ mem }: { mem: ReturnType<typeof useAliquotas> }) {
     }
     const resto = (regs ?? []).filter((x) => x.competencia !== r.competencia)
     setRegs(resto)
-    setComp(resto[0]?.competencia ?? '')
+    setComp(resto[resto.length - 1]?.competencia ?? '')
   }
 
   const empresa = empresas.find((e) => e.id === clienteId) ?? null
+  const anoHoje = new Date().getFullYear()
+  const anos = [...new Set([...Array.from({ length: 8 }, (_, k) => anoHoje - 6 + k), ...(regs ?? []).map((r) => Number(r.competencia.slice(0, 4)))])].sort()
   const atual = regs?.find((r) => r.competencia === comp) ?? null
   const totais = useMemo(() => (atual ? totalizar(atual.itens.map(calcularItem)) : null), [atual])
 
@@ -234,14 +251,12 @@ export function Apuracao({ mem }: { mem: ReturnType<typeof useAliquotas> }) {
                   </button>
                 )
               })}
-              <div className="ml-auto flex items-center gap-2">
-                <input type="month" className="input w-40 py-1.5 text-sm" value={novaComp} onChange={(e) => setNovaComp(e.target.value)} />
-                <button className="btn-secondary btn-sm" onClick={() => abrirCompetencia(novaComp)} disabled={!novaComp}>
-                  <CalendarPlus className="h-4 w-4" /> {regs.some((r) => r.competencia === novaComp) ? 'Abrir mês' : 'Novo mês'}
-                </button>
-              </div>
+              <SeletorMes valor={comp || novaComp} anos={anos} onChange={(c) => {
+                  setNovaComp(c)
+                  abrirCompetencia(c)
+                }} />
             </div>
-            {!regs.length && <p className="mt-2 text-sm text-slate-500">Nenhuma apuração para esta empresa ainda. Escolha o mês e clique em “Novo mês”.</p>}
+            {!regs.length && <p className="mt-2 text-sm text-slate-500">Nenhuma apuração para esta empresa ainda. Escolha o mês e o ano ao lado para começar.</p>}
           </section>
 
           {atual && totais && (
@@ -264,6 +279,9 @@ export function Apuracao({ mem }: { mem: ReturnType<typeof useAliquotas> }) {
               <section className={`${cartao} p-0`}>
                 <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3">
                   <h2 className="text-sm font-bold text-slate-800">Itens das notas fiscais — {mesAno(atual.competencia)}</h2>
+                  <div className="ml-2">
+                    <BotaoImportarNotas cnpjEmpresa={empresa?.cnpj ?? null} competencia={atual.competencia} itensDoMes={atual.itens} onImportar={(novos) => importarNotas(atual.competencia, novos)} />
+                  </div>
                   <button className="btn-ghost btn-sm ml-auto text-rose-600" onClick={() => excluirCompetencia(atual)}>
                     <Trash2 className="h-4 w-4" /> Excluir mês
                   </button>
@@ -279,6 +297,40 @@ export function Apuracao({ mem }: { mem: ReturnType<typeof useAliquotas> }) {
           )}
         </>
       )}
+    </div>
+  )
+}
+
+const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
+
+/** Escolha da competência: mês e ano em listas, com o nome do mês e o período por extenso. */
+function SeletorMes({ valor, anos, onChange }: { valor: string; anos: number[]; onChange: (c: string) => void }) {
+  const ano = Number(valor.slice(0, 4))
+  const mes = Number(valor.slice(5, 7))
+  const ultimo = new Date(ano, mes, 0).getDate()
+  const mm = String(mes).padStart(2, '0')
+  return (
+    <div className="ml-auto flex flex-wrap items-center gap-2">
+      <select className="input w-auto cursor-pointer py-1.5 text-sm" value={mes} onChange={(e) => onChange(`${ano}-${e.target.value.padStart(2, '0')}`)}>
+        {MESES.map((m, i) => (
+          <option key={m} value={i + 1}>
+            {m}
+          </option>
+        ))}
+      </select>
+      <select className="input w-auto cursor-pointer py-1.5 text-sm" value={ano} onChange={(e) => onChange(`${e.target.value}-${mm}`)}>
+        {anos.map((a) => (
+          <option key={a} value={a}>
+            {a}
+          </option>
+        ))}
+      </select>
+      <span className="text-base font-bold text-slate-800">
+        {MESES[mes - 1]} de {ano}
+      </span>
+      <span className="text-xs text-slate-400">
+        01/{mm}/{ano} a {ultimo}/{mm}/{ano}
+      </span>
     </div>
   )
 }
