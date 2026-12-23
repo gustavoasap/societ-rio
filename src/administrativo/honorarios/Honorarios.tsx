@@ -67,6 +67,7 @@ import { ImportarInadimplencia } from './ImportarInadimplencia'
 import { MesesAnteriores } from './MesesAnteriores'
 import { montarEstado, novoInicio } from './anteriores'
 import { ReajusteMassa } from './ReajusteMassa'
+import { ReceberLote } from './ReceberLote'
 import { MensalidadesParceiro, PeriodosParceiro } from './Parceiros'
 import { marcarSemHonorario } from '../acoes'
 import { NomeFerramenta } from '../../portal/NomeFerramenta'
@@ -108,6 +109,7 @@ export function Honorarios({ session }: { session: Session }) {
   const [filtro, setFiltro] = useState('')
   const [selecao, setSelecao] = useState<Set<string>>(new Set())
   const [recebendo, setRecebendo] = useState<Linha[] | null>(null)
+  const [recebendoLote, setRecebendoLote] = useState(false)
   const [ajustando, setAjustando] = useState<Linha | null>(null)
   const [importando, setImportando] = useState(false)
   const [informandoAnteriores, setInformandoAnteriores] = useState(false)
@@ -614,6 +616,14 @@ export function Honorarios({ session }: { session: Session }) {
             <button className="btn btn-sm bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20" onClick={() => setReajustando(true)}>
               <TrendingUp className="h-4 w-4" />
               Reajuste em massa
+            </button>
+            <button
+              className="btn btn-sm bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20"
+              onClick={() => setRecebendoLote(true)}
+              title="Mesma data e mesmo valor para várias empresas"
+            >
+              <Wallet className="h-4 w-4" />
+              Receber em lote
             </button>
             <button
               className="btn btn-sm bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20"
@@ -1306,6 +1316,17 @@ export function Honorarios({ session }: { session: Session }) {
           onClose={() => setVerParceiro(null)}
           onReceber={(ls) => setRecebendo(ls)}
           onAlterado={carregar}
+        />
+      )}
+      {recebendoLote && (
+        <ReceberLote
+          linhas={todas}
+          mesInicial={mes}
+          onClose={() => setRecebendoLote(false)}
+          onSalvo={() => {
+            setRecebendoLote(false)
+            carregar()
+          }}
         />
       )}
       {recebendo && (
