@@ -42,6 +42,7 @@ import { etapasFeitas, finalizado } from './etapas'
 import type { TipoLote } from './loteGrade'
 import { conciliarMes, labelCobertura, resultado, totalizar, type Caucao as CaucaoT, type Junta } from './tipos'
 import { CampoData, CampoMes } from '../../components/CampoData'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 const hoje = () => {
   const d = new Date()
@@ -335,9 +336,9 @@ export function Caucao({ session }: { session: Session }) {
               <Link para="/d/societario" className="hover:underline">
                 Societário
               </Link>{' '}
-              · Acompanhamento de Caução
+              · <NomeFerramenta padrao="Acompanhamento de Caução" />
             </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Acompanhamento de Caução</h1>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Acompanhamento de Caução" /></h1>
             <p className="mt-1 text-sm text-white/60">Caução recebido × taxa da junta × certificado digital: o resultado de cada cliente.</p>
           </div>
           <div className="flex flex-wrap gap-2">

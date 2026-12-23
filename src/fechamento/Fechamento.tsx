@@ -51,6 +51,7 @@ import {
   type Obrigacao,
   type StatusFech,
 } from './tipos'
+import { NomeFerramenta } from '../portal/NomeFerramenta'
 
 const somarMes = (mes: string, n: number) => {
   const [a, m] = mes.split('-').map(Number)
@@ -289,9 +290,9 @@ export function Fechamento({ session, departamento }: { session: Session; depart
               <Link para={`/d/${SLUG_DEPARTAMENTO[departamento]}`} className="hover:underline">
                 {nomeDep}
               </Link>{' '}
-              · {TITULO_CONTROLE[departamento]}
+              · <NomeFerramenta padrao={TITULO_CONTROLE[departamento]} />
             </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">{TITULO_CONTROLE[departamento]}</h1>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao={TITULO_CONTROLE[departamento]} /></h1>
             <p className="mt-1 text-sm text-white/60">
               {departamento === 'cadastros'
                 ? 'Cadastro de cada empresa ativa da Base de Clientes nos sistemas do escritório. Visível só para os sócios.'

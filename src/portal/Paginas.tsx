@@ -1,4 +1,4 @@
-import { ArrowRight, Plus, SearchX } from 'lucide-react'
+import { ArrowDownUp, ArrowRight, Plus, SearchX } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from '../lib/rotas'
 import { corDe, iconeDe } from './icones'
@@ -99,11 +99,15 @@ export function PaginaDepartamento({
   departamento: d,
   modulos,
   admin,
+  onRenomear,
+  onOrganizar,
   onNovaFerramenta,
 }: {
   departamento: Departamento
   modulos: Modulo[]
   admin: boolean
+  onRenomear?: (m: Modulo) => void
+  onOrganizar?: () => void
   onNovaFerramenta: () => void
 }) {
   const doDep = modulos.filter((m) => m.departamento_id === d.id)
@@ -113,13 +117,22 @@ export function PaginaDepartamento({
         trilha={<Trilha itens={[{ label: 'Página inicial', para: '/' }, { label: 'Departamentos' }]} />}
         titulo={`Departamento ${d.nome}`}
         descricao={d.descricao}
+        acoes={
+          onOrganizar &&
+          doDep.length > 1 && (
+            <button className="btn-secondary" onClick={onOrganizar}>
+              <ArrowDownUp className="h-4 w-4" />
+              Organizar
+            </button>
+          )
+        }
       />
       {doDep.length === 0 && !admin ? (
         <Vazio>Este departamento ainda não tem ferramentas.</Vazio>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {doDep.map((m) => (
-            <ModuloCard key={m.id} modulo={m} departamento={d} />
+            <ModuloCard key={m.id} modulo={m} departamento={d} onRenomear={onRenomear} />
           ))}
           {admin && (
             <button
@@ -139,7 +152,17 @@ export function PaginaDepartamento({
   )
 }
 
-export function ResultadoBusca({ termo, departamentos, modulos }: { termo: string; departamentos: Departamento[]; modulos: Modulo[] }) {
+export function ResultadoBusca({
+  termo,
+  departamentos,
+  modulos,
+  onRenomear,
+}: {
+  termo: string
+  departamentos: Departamento[]
+  modulos: Modulo[]
+  onRenomear?: (m: Modulo) => void
+}) {
   const t = termo.trim().toLowerCase()
   const achados = modulos.filter((m) => [m.nome, m.descricao].join(' ').toLowerCase().includes(t))
   return (
@@ -150,7 +173,7 @@ export function ResultadoBusca({ termo, departamentos, modulos }: { termo: strin
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {achados.map((m) => (
-            <ModuloCard key={m.id} modulo={m} departamento={departamentos.find((d) => d.id === m.departamento_id)} />
+            <ModuloCard key={m.id} modulo={m} departamento={departamentos.find((d) => d.id === m.departamento_id)} onRenomear={onRenomear} />
           ))}
         </div>
       )}

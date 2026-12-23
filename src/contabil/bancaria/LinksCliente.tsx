@@ -13,6 +13,7 @@ import { RevisaoLink } from './RevisaoLink'
 import { RevisaoNotas } from './RevisaoNotas'
 import { AnexosEmpresa } from './AnexosEscritorio'
 import { RespostasLink } from './RespostasLink'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 const PRAZOS = [7, 15, 30, 60, 90]
 const dataHora = (s: string | null) => (s ? new Date(s).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—')
@@ -243,9 +244,9 @@ export function LinksCliente({ session }: { session: Session }) {
             <Link para="/d/contabil" className="hover:underline">
               Contábil
             </Link>{' '}
-            · Movimentação Bancária (cliente)
+            · <NomeFerramenta padrao="Movimentação Bancária (cliente)" />
           </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Movimentação Bancária (cliente)</h1>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Movimentação Bancária (cliente)" /></h1>
           <p className="mt-1 max-w-4xl text-sm text-white/60">
             Gere um link exclusivo da empresa e envie ao cliente. Sem entrar no portal, ele vê só o que está pendente na sua conciliação (sem conta, ou lançado na conta Pendências a Regularizar), lê as suas perguntas e
             escreve o que é cada movimento; se você permitir, também envia o extrato. Ele só vê a própria empresa. As respostas aparecem na Conciliação Bancária (filtro "Resposta do cliente").

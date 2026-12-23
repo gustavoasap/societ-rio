@@ -31,6 +31,7 @@ import { alertas, analisar, br, dadosGerVazios, fmtP, fmtR, fmtValor, normalizar
 import { RelatorioGerencial } from './Relatorio'
 import { Semaforo } from './graficos'
 import { fmtCnpj } from '../cmv/util'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 interface Empresa {
   id: string
@@ -286,9 +287,9 @@ export function Gerencial({ session }: { session: Session }) {
             <Link para="/d/contabil" className="hover:underline">
               Contábil
             </Link>{' '}
-            · Relatório Gerencial
+            · <NomeFerramenta padrao="Relatório Gerencial" />
           </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Relatório Gerencial</h1>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Relatório Gerencial" /></h1>
           <p className="mt-1 text-sm text-white/60">Envie o balancete, a DRE e o razão; escolha o período e gere um relatório completo, em linguagem simples, para o cliente.</p>
         </div>
       </div>

@@ -6,6 +6,7 @@ import { Link } from '../lib/rotas'
 import { comRetentativa } from '../lib/retentar'
 import { formatarData, formatarMoeda, lerNumeroBR, moedaDigitada } from '../lib/format'
 import { Field, Modal } from '../components/ui'
+import { NomeFerramenta } from '../portal/NomeFerramenta'
 
 type Anotacao = {
   id: string
@@ -158,9 +159,9 @@ export function Anotacoes({ session }: { session: Session }) {
             <Link para="/d/societario" className="hover:underline">
               Societário
             </Link>{' '}
-            · Anotações
+            · <NomeFerramenta padrao="Anotações - Tarefas (Rascunho)" />
           </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Anotações - Tarefas (Rascunho)</h1>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Anotações - Tarefas (Rascunho)" /></h1>
           <p className="mt-1 text-sm text-white/60">Anote cada demanda societária assim que ela chegar, com o valor a cobrar, para não esquecer.</p>
         </div>
       </div>

@@ -1,5 +1,5 @@
 import { createElement } from 'react'
-import { ArrowRight, ArrowUpRight } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Pencil } from 'lucide-react'
 import { Link } from '../lib/rotas'
 import { corDe, iconeDe } from './icones'
 import { linkExterno, type Departamento, type Modulo } from './tipos'
@@ -11,7 +11,21 @@ const PILL = {
 }
 const TEXTO = { disponivel: 'Disponível', em_breve: 'Em breve', oculto: 'Oculto' }
 
-export function ModuloCard({ modulo: m, departamento }: { modulo: Modulo; departamento?: Departamento }) {
+/** Cartão da ferramenta. Com onRenomear (só o dono do portal), mostra o lápis para trocar o nome. */
+export function ModuloCard({ modulo: m, departamento, onRenomear }: { modulo: Modulo; departamento?: Departamento; onRenomear?: (m: Modulo) => void }) {
+  if (!onRenomear) return <Cartao modulo={m} departamento={departamento} />
+  // O lápis fica fora do link do cartão para o clique não abrir a ferramenta
+  return (
+    <div className="relative grid">
+      <Cartao modulo={m} departamento={departamento} />
+      <button className="icon-btn absolute top-4 right-4" onClick={() => onRenomear(m)} title="Renomear" aria-label={`Renomear ${m.nome}`}>
+        <Pencil className="h-4 w-4" />
+      </button>
+    </div>
+  )
+}
+
+function Cartao({ modulo: m, departamento }: { modulo: Modulo; departamento?: Departamento }) {
   const cor = corDe(departamento?.cor ?? 'brand')
   const abre = m.status !== 'em_breve' && !!m.link
   const externo = linkExterno(m.link)

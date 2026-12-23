@@ -8,6 +8,7 @@ import { excluirEmpresa, listarEmpresas, type EmpresaComEstab } from '../dados'
 import { EmpresaForm } from './EmpresaForm'
 import { ImportarLote } from './ImportarLote'
 import { Painel } from './Painel'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 const NOME_REGIME = { simples: 'Simples Nacional', presumido: 'Lucro Presumido', real: 'Lucro Real' }
 
@@ -94,9 +95,9 @@ export function Tributario({ session }: { session: Session }) {
               <Link para="/d/fiscal" className="hover:underline">
                 Fiscal
               </Link>{' '}
-              · Reforma Tributária (IBS/CBS)
+              · <NomeFerramenta padrao="Análise de regimes e Reforma Tributária" />
             </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Análise de regimes e Reforma Tributária</h1>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Análise de regimes e Reforma Tributária" /></h1>
             <p className="mt-1 text-sm text-white/60">Simples Nacional, Lucro Presumido e Lucro Real — do regime atual até a transição completa para IBS/CBS em 2033.</p>
           </div>
           {!empresa && (

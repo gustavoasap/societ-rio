@@ -64,6 +64,7 @@ import { CONTAS_PADRAO, gerarLancamento, ultimoDia, type ContasLancamento } from
 import { TrazerNotaModal, type EmpresaOrigem, type OrigemCarregada } from './Intercompany'
 import modeloLancamentosUrl from './modelo-lancamentos.xlsx?url'
 import { BASE_LEGAL, NOME_REGIME, ORIGEM_EI, fmtCnpj, fmtMoeda, mesCurto, nomeMes, somarMes } from './util'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 interface Empresa {
   id: string
@@ -1035,9 +1036,9 @@ export function Cmv({ session }: { session: Session }) {
             <Link para="/d/contabil" className="hover:underline">
               Contábil
             </Link>{' '}
-            · Calculadora de CMV
+            · <NomeFerramenta padrao="Calculadora de CMV" />
           </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Calculadora de CMV</h1>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Calculadora de CMV" /></h1>
           <p className="mt-1 text-sm text-white/60">Custo médio ponderado por NCM, a partir dos registros de entradas e saídas. Apuração mensal, salva por empresa.</p>
         </div>
       </div>

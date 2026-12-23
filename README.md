@@ -5,6 +5,7 @@ Portal interno da **ASAP Assessoria Contábil**. Reúne as ferramentas do escrit
 - **Página inicial:** os departamentos liberados para o usuário.
 - **Departamento:** as ferramentas daquele departamento, em cartões (Disponível / Em breve).
 - **Administração** (só administradores): cadastrar departamentos e ferramentas e definir quem acessa cada departamento.
+- **Nome e posição das ferramentas:** só o Gustavo muda (lápis no cartão e botão Organizar na página do departamento). A regra fica no banco (`portal_pode_organizar`).
 
 Ferramentas já integradas:
 
