@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react'
-import { BookOpen, Check, FileCode2, FileUp } from 'lucide-react'
+import { BookOpen, Check, FileCode2, FileSpreadsheet, FileUp, Link2 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { formatarData } from '../../lib/format'
 import { Modal, Select } from '../../components/ui'
@@ -8,7 +8,10 @@ import { lerXml, type ItemXml } from '../../fiscal/mei/xml'
 import { expandirZips } from '../arquivosZip'
 import { competenciaDe, mesDe, mesHoje, type ClienteHon, type ConfigHon } from './calculo'
 import {
+  lerLinhasRelatorio,
   lerNfseHonorarios,
+  lerRelatorioSistema,
+  nomeComparavel,
   lerRazaoHonorarios,
   novoInicio,
   planejar,
@@ -16,12 +19,13 @@ import {
   type Ignorado,
   type ItemPlano,
   type LidoFontes,
+  type LinhaRelatorio,
   type MesDaNota,
   type TipoConta,
 } from './anteriores'
 import { mesCurto, nomeMes, valorTexto } from './util'
 
-type Aba = 'razao' | 'nfse'
+type Aba = 'razao' | 'nfse' | 'sistema'
 
 /** Linha a gravar em adm_hon_mensal (só com as colunas que mudam: o upsert não apaga as outras). */
 type Registro = { cliente_id: string; competencia: string } & Record<string, unknown>
@@ -29,7 +33,20 @@ type Registro = { cliente_id: string; competencia: string } & Record<string, unk
 const ABAS: { id: Aba; label: string; icone: typeof BookOpen }[] = [
   { id: 'razao', label: 'Razão contábil', icone: BookOpen },
   { id: 'nfse', label: 'XML das NFS-e', icone: FileCode2 },
+  { id: 'sistema', label: 'Relatório do sistema', icone: FileSpreadsheet },
 ]
+
+const NOMES_FONTE: Record<Aba, string> = { razao: 'Razão contábil', nfse: 'XML das NFS-e', sistema: 'relatório do sistema' }
+
+/** Vínculos nome do relatório → cliente, guardados para os próximos relatórios. */
+const CHAVE_VINCULOS = 'hon.vinculosRelatorio'
+function lerVinculos(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(CHAVE_VINCULOS) ?? '{}') as Record<string, string>
+  } catch {
+    return {}
+  }
+}
 
 /** Grava em grupos com as mesmas colunas (o upsert em lote preencheria com nulo as que faltam). */
 async function gravar(registros: Registro[]) {
@@ -87,14 +104,32 @@ export function MesesAnteriores({
   const [recebidaNaEmissao, setRecebidaNaEmissao] = useState(true)
   const [lido, setLido] = useState<LidoFontes | null>(null)
   const [itensXml, setItensXml] = useState<ItemXml[] | null>(null)
+  const [linhasRel, setLinhasRel] = useState<LinhaRelatorio[] | null>(null)
+  const [usarValorRel, setUsarValorRel] = useState(false)
+  const [vinculos, setVinculos] = useState<Record<string, string>>(lerVinculos)
   const [lendo, setLendo] = useState(false)
   const [verIgnorados, setVerIgnorados] = useState(false)
 
   // Leitura das NFS-e depende das opções (mês da nota, recebida na emissão)
-  const lidoAtual = useMemo(
-    () => (aba === 'nfse' ? (itensXml ? lerNfseHonorarios(itensXml, refs, { mesDaNota, recebidaNaEmissao }) : null) : aba === 'razao' ? lido : null),
-    [aba, itensXml, refs, mesDaNota, recebidaNaEmissao, lido],
+  const lidoRel = useMemo(
+    () => (aba === 'sistema' && linhasRel ? lerRelatorioSistema(linhasRel, refs, { usarValor: usarValorRel, vinculos }) : null),
+    [aba, linhasRel, refs, usarValorRel, vinculos],
   )
+  const lidoAtual = useMemo(
+    () => (aba === 'nfse' ? (itensXml ? lerNfseHonorarios(itensXml, refs, { mesDaNota, recebidaNaEmissao }) : null) : aba === 'razao' ? lido : lidoRel),
+    [aba, itensXml, refs, mesDaNota, recebidaNaEmissao, lido, lidoRel],
+  )
+  const clientesOrdenados = useMemo(() => [...refs].sort((a, b) => a.razao_social.localeCompare(b.razao_social)), [refs])
+
+  function vincular(nome: string, clienteId: string) {
+    setVinculos((v) => {
+      const n = { ...v }
+      if (clienteId) n[nomeComparavel(nome)] = clienteId
+      else delete n[nomeComparavel(nome)]
+      localStorage.setItem(CHAVE_VINCULOS, JSON.stringify(n))
+      return n
+    })
+  }
   const plano = useMemo(() => {
     if (!lidoAtual || !lidoAtual.meses.length) return null
     const p = planejar({
@@ -117,7 +152,24 @@ export function MesesAnteriores({
     setArquivo(null)
     setLido(null)
     setItensXml(null)
+    setLinhasRel(null)
     setVerIgnorados(false)
+  }
+
+  async function lerRelatorioArquivo(f: File) {
+    setErro(null)
+    setFeito(null)
+    setLendo(true)
+    try {
+      const ls = lerLinhasRelatorio(await lerArquivoRazao(f))
+      if (!ls.length) throw new Error('Não encontrei honorários no relatório.')
+      setArquivo(f.name)
+      setLinhasRel(ls)
+    } catch (e) {
+      setErro(`Não foi possível ler o relatório: ${e instanceof Error ? e.message : e}`)
+    } finally {
+      setLendo(false)
+    }
   }
 
   async function lerRazaoArquivo(f: File) {
@@ -213,7 +265,7 @@ export function MesesAnteriores({
 
   return (
     <Modal
-      title="Importar Razão / NFS-e"
+      title="Importar Razão / NFS-e / relatório do sistema"
       subtitulo="Faturado e recebido de cada cliente em vários meses de uma vez. Só entra o que o cliente devia no mês. Para um mês só, escolha o mês em Honorários do mês."
       onClose={onClose}
       largura="max-w-6xl"
@@ -228,7 +280,7 @@ export function MesesAnteriores({
             Fechar
           </button>
           {plano && !feito && (
-            <button className="btn-primary" disabled={salvando || !plano.itens.length} onClick={() => gravarPlano(plano.itens, aba === 'razao' ? 'Razão contábil' : 'XML das NFS-e')}>
+            <button className="btn-primary" disabled={salvando || !plano.itens.length} onClick={() => gravarPlano(plano.itens, NOMES_FONTE[aba])}>
               <Check className="h-4 w-4" />
               {salvando ? 'Gravando...' : `Gravar ${plano.itens.length} mês(es) de cliente`}
             </button>
@@ -330,6 +382,68 @@ export function MesesAnteriores({
               }}
             />
           </label>
+        </div>
+      )}
+
+      {aba === 'sistema' && (
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="max-w-sm space-y-2 text-sm text-slate-600">
+            <p className="text-xs">
+              Relação Analítica do sistema de cobrança. Cada linha <b>com Data Pagto</b> dá baixa no mês do &quot;ref: MM/AAAA&quot; do histórico, nessa data.
+              Linhas sem data de pagamento não mudam nada. Mês já recebido no controle fica de fora (não duplica).
+            </p>
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={usarValorRel} onChange={(e) => setUsarValorRel(e.target.checked)} />
+              Usar o valor do relatório como honorário do mês (ajusta quando diferente da Base)
+            </label>
+          </div>
+          <label className="flex flex-1 cursor-pointer flex-col items-center gap-1 rounded-2xl border-2 border-dashed border-slate-300 bg-white p-4 text-center hover:border-brand-400">
+            <FileUp className="h-6 w-6 text-brand-500" />
+            <span className="text-sm font-semibold text-slate-700">{lendo ? 'Lendo...' : arquivo ? `Arquivo: ${arquivo} (clique para trocar)` : 'Escolher o relatório (.xlsx)'}</span>
+            <span className="text-xs text-slate-500">Colunas Razão Social, Histórico, Vencimento, Data Pagto e valor. O cliente é ligado pelo nome.</span>
+            <input
+              type="file"
+              accept=".xlsx,.csv,.xls,.htm,.html"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) lerRelatorioArquivo(f)
+                e.target.value = ''
+              }}
+            />
+          </label>
+        </div>
+      )}
+
+      {lidoRel && lidoRel.semVinculo.length > 0 && (
+        <div className="rounded-2xl bg-amber-50 p-3 ring-1 ring-amber-200">
+          <p className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-amber-800">
+            <Link2 className="h-4 w-4" />
+            {lidoRel.semVinculo.filter((x) => !x.vinculado).length} nome(s) do relatório sem cliente certo na Base: escolha o cliente (fica guardado para os
+            próximos relatórios)
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {lidoRel.semVinculo.map((s) => (
+              <label key={s.nome} className="block">
+                <span className="mb-0.5 block truncate text-xs font-semibold text-slate-600" title={s.nome}>
+                  {s.nome}
+                  {s.opcoes.length > 1 && <span className="font-normal text-amber-700"> · {s.opcoes.length} clientes com esse nome</span>}
+                </span>
+                <Select
+                  value={vinculos[nomeComparavel(s.nome)] ?? ''}
+                  onChange={(v) => vincular(s.nome, v)}
+                  opcoes={[
+                    { value: '', label: 'Não vincular (fica de fora)' },
+                    ...(s.opcoes.length ? s.opcoes : clientesOrdenados).map((c) => ({
+                      value: c.id,
+                      label: `${String(c.codigo).padStart(3, '0')} ${c.razao_social}${c.cnpj ? ` · ${c.cnpj}` : ''}${c.status === 'encerrado' ? ' (inativo)' : ''}`,
+                    })),
+                  ]}
+                  className="input w-full"
+                />
+              </label>
+            ))}
+          </div>
         </div>
       )}
 

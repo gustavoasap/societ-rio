@@ -208,6 +208,9 @@ describe('perda', () => {
     const l = linhaDoMes(cli(), [hon()], mensal({ perda_em: '2026-12-20', perda_motivo: 'encerrou' }), '2026-09', cfg, '2026-12-23')!
     expect(l).toMatchObject({ situacao: 'perda', aberto: 0, perda: 500, recebido: 0 })
     expect(inadimplentes([l], '2026-12-23')).toHaveLength(0)
+    const comPerdas = inadimplentes([l], '2026-12-23', undefined, true)
+    expect(comPerdas).toHaveLength(1)
+    expect(comPerdas[0]).toMatchObject({ total: 500, perda: 500 })
     expect(resumoDoMes([l], '2026-09', '2026-12-23')).toMatchObject({ aberto: 0, atrasado: 0, perda: 500 })
   })
   it('recebido em parte: a perda é só o que faltava', () => {

@@ -324,23 +324,33 @@ export function diasEntre(de: string, ate: string) {
 export interface Inadimplente {
   cliente: ClienteHon
   linhas: Linha[]
+  /** Em aberto + perdas (quando consideradas) */
   total: number
+  /** Parte do total lançada como perda */
+  perda: number
   maisAntigo: string
   diasAtraso: number
 }
 
-export function inadimplentes(linhas: Linha[], hoje: string, desde?: string): Inadimplente[] {
+/** Valor que conta na inadimplência: o em aberto ou, se lançado como perda, o valor da perda. */
+export const valorInad = (l: Linha) => (l.situacao === 'perda' ? l.perda : l.aberto)
+
+/** comPerdas: os meses lançados como perda (vencidos) também entram, com o valor da perda. */
+export function inadimplentes(linhas: Linha[], hoje: string, desde?: string, comPerdas = false): Inadimplente[] {
   const porCliente = new Map<string, Linha[]>()
   const de = desde ? mesDe(desde) : ''
-  for (const l of linhas)
-    if (emAtraso(l, hoje) && !l.parceiro && l.competencia >= de) porCliente.set(l.cliente.id, [...(porCliente.get(l.cliente.id) ?? []), l])
+  for (const l of linhas) {
+    const conta = emAtraso(l, hoje) || (comPerdas && l.situacao === 'perda' && l.vencimento < hoje)
+    if (conta && !l.parceiro && l.competencia >= de) porCliente.set(l.cliente.id, [...(porCliente.get(l.cliente.id) ?? []), l])
+  }
   return [...porCliente.values()]
     .map((ls) => {
       const ord = [...ls].sort((a, b) => a.competencia.localeCompare(b.competencia))
       return {
         cliente: ord[0].cliente,
         linhas: ord,
-        total: centavos(ord.reduce((s, l) => s + l.aberto, 0)),
+        total: centavos(ord.reduce((s, l) => s + valorInad(l), 0)),
+        perda: centavos(ord.reduce((s, l) => s + (l.situacao === 'perda' ? l.perda : 0), 0)),
         maisAntigo: ord[0].vencimento,
         diasAtraso: diasEntre(ord[0].vencimento, hoje),
       }
