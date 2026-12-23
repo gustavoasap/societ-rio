@@ -15,6 +15,8 @@ import {
   type ConfigHon,
   type HonorarioBase,
   suspensoNoMes,
+  sugestoesSuspensao,
+  ultimoDiaDoMes,
 } from './calculo'
 import { lerCsv, lerOfx, nomeNaDescricao, sugerir } from './extrato'
 
@@ -316,5 +318,33 @@ describe('cliente suspenso', () => {
     expect(suspensoNoMes(c, '2026-07')).toBe(true)
     expect(suspensoNoMes(c, '2026-09')).toBe(true)
     expect(suspensoNoMes({ suspenso_em: null }, '2026-07')).toBe(false)
+  })
+})
+
+describe('suspensão por inadimplência', () => {
+  it('suspenso no último dia do mês: o mês ainda é cobrado', () => {
+    const c = { suspenso_em: '2026-11-30' }
+    expect(suspensoNoMes(c, '2026-11')).toBe(false)
+    expect(suspensoNoMes(c, '2026-12')).toBe(true)
+    expect(suspensoNoMes({ suspenso_em: '2026-02-28' }, '2026-02')).toBe(false)
+    expect(suspensoNoMes({ suspenso_em: '2026-11-15' }, '2026-11')).toBe(true)
+    expect(ultimoDiaDoMes('2028-02')).toBe('2028-02-29')
+  })
+  it('sugere com 2+ meses em atraso, sem contar o mês atual', () => {
+    const hoje = '2026-12-23'
+    const hs = [hon()]
+    const linhas = ['2026-11', '2026-12'].map((m) => linhaDoMes(cli(), hs, null, m, { ...cfg, inadimplencia_desde: '2026-11-01' }, hoje)!)
+    const inad = inadimplentes(linhas, hoje, '2026-11-01')
+    // Só novembro (dezembro é o mês atual): não sugere
+    expect(sugestoesSuspensao(inad, [], '2026-12').size).toBe(0)
+    // Com outubro da planilha importada: sugere, suspensão em 30/11
+    const s = sugestoesSuspensao(inad, [{ cliente_id: 'c1', competencia: null, vencimento: '2026-10-10' }], '2026-12').get('c1')
+    expect(s).toMatchObject({ meses: ['2026-10', '2026-11'], ultimoMes: '2026-11', data: '2026-11-30' })
+    // Só da planilha
+    const so = sugestoesSuspensao([], [
+      { cliente_id: 'c2', competencia: '2026-08-01', vencimento: null },
+      { cliente_id: 'c2', competencia: '2026-09-01', vencimento: null },
+    ], '2026-12').get('c2')
+    expect(so?.data).toBe('2026-09-30')
   })
 })
