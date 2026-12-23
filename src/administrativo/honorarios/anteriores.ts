@@ -3,9 +3,9 @@
 // mês pago pelo parceiro (ex.: Way Group), mês antes do 1º devido (regra do dia 20), mês suspenso ou
 // sem honorário ficam de fora, com o motivo.
 import type { Celula } from '../../tributario/importacao/xlsx'
-import type { RazaoLido } from '../../contabil/fornecedores/razao'
+import { dataDe, type RazaoLido } from '../../contabil/fornecedores/razao'
 import type { ItemXml } from '../../fiscal/mei/xml'
-import { identificarCliente, type ClienteRef } from './extrato'
+import { identificarCliente, nomeNaDescricao, type ClienteRef } from './extrato'
 import {
   ativoNoMes,
   linhaDoMes,
@@ -361,6 +361,150 @@ export function lerNfseHonorarios(
     if (recebidaNaEmissao) recebidos.push({ clienteId: cli.id, data: i.d, valor: i.v, ref, mes })
   }
   return { faturados, recebidos, ignorados, meses: [...meses].sort() }
+}
+
+// ---------------------------------------------------------------------------
+// Relatório do sistema de cobrança (Relação Analítica: razão social, histórico, vencimento, data pagto, valor)
+// ---------------------------------------------------------------------------
+
+const semAcento = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+/** Nome para comparar: sem acento, pontuação, CNPJ/CPF no começo (MEI) e sufixo LTDA/ME/EPP/EIRELI. */
+export function nomeComparavel(s: string) {
+  return semAcento(s)
+    .toUpperCase()
+    .replace(/^\s*\d{2}\.\d{3}\.\d{3}\s+/, '')
+    .replace(/[^A-Z0-9&]+/g, ' ')
+    .replace(/\b(LTDA|LTYDA|ME|EPP|EIRELI|SLU|S A|SA)\s*$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Clientes da Base com esse nome (igual, sem sufixo); sem nenhum igual, o único cujas palavras casam nos dois sentidos. */
+export function clientesPeloNome(nome: string, clientes: ClienteRef[]): ClienteRef[] {
+  const alvo = nomeComparavel(nome)
+  if (!alvo) return []
+  const iguais = clientes.filter((c) => nomeComparavel(c.razao_social) === alvo || (c.nome_fantasia && nomeComparavel(c.nome_fantasia) === alvo))
+  if (iguais.length) {
+    const ativos = iguais.filter((c) => c.status !== 'encerrado')
+    return ativos.length ? ativos : iguais.slice(0, 1)
+  }
+  const parecidos = clientes.filter((c) => nomeNaDescricao(c.razao_social, nome) && nomeNaDescricao(nome, c.razao_social))
+  return parecidos.length === 1 ? parecidos : []
+}
+
+/** Meses do histórico "Honorários ref: 08/2026" ou "ref: 07 e 08/2026" (vazio se não houver referência). */
+export function mesesDoHistorico(hist: string): string[] {
+  const m = hist.match(/ref\.?:?\s*(.+)$/i)
+  if (!m) return []
+  const ano = m[1].match(/(20\d{2})/)
+  if (!ano) return []
+  const antes = m[1].slice(0, ano.index)
+  const ms = [...antes.matchAll(/\b(\d{1,2})\b/g)].map((x) => Number(x[1])).filter((n) => n >= 1 && n <= 12)
+  return [...new Set(ms)].map((n) => `${ano[1]}-${String(n).padStart(2, '0')}`).sort()
+}
+
+export interface LinhaRelatorio {
+  nome: string
+  hist: string
+  venc: string | null
+  pago: string | null
+  valor: number
+}
+
+/** Linhas da Relação Analítica do sistema de cobrança (Razão Social, Histórico, Vencimento, Data Pagto, valor). */
+export function lerLinhasRelatorio(celulas: Celula[][]): LinhaRelatorio[] {
+  const norm = (v: Celula | undefined) => semAcento(textoCelula(v)).toLowerCase().trim()
+  const iCab = celulas.findIndex((r) => r.some((v) => norm(v) === 'razao social') && r.some((v) => /pagto|pagamento/.test(norm(v))))
+  if (iCab < 0) throw new Error('Não encontrei o cabeçalho do relatório (Razão Social, Vencimento, Data Pagto).')
+  const cab = celulas[iCab].map(norm)
+  const col = (re: RegExp) => cab.findIndex((v) => re.test(v))
+  const cNome = col(/^razao social$/)
+  const cHist = col(/historico/)
+  const cVenc = col(/vencimento/)
+  const cPag = col(/pagto|pagamento/)
+  const cValor = col(/rendimento|^valor/)
+  if (cValor < 0 || cVenc < 0) throw new Error('Não encontrei as colunas de valor e vencimento do relatório.')
+  const linhas: LinhaRelatorio[] = []
+  for (const r of celulas.slice(iCab + 1)) {
+    const nome = textoCelula(r[cNome]).trim()
+    const bruto = r[cValor]
+    const valor = typeof bruto === 'number' ? bruto : Number(String(bruto ?? '').replace(/\./g, '').replace(',', '.'))
+    if (!nome || !(valor > 0) || /registro\(s\)|^totais/i.test(nome)) continue
+    const hist = cHist >= 0 ? textoCelula(r[cHist]).trim() : ''
+    const venc = dataDe(r[cVenc])
+    if (!hist && !venc) continue
+    linhas.push({ nome, hist, venc, pago: cPag >= 0 ? dataDe(r[cPag]) : null, valor: r2(valor) })
+  }
+  return linhas
+}
+
+export interface LidoRelatorio extends LidoFontes {
+  /** Nomes do relatório sem cliente na Base (ou com mais de um), para vincular à mão */
+  semVinculo: { nome: string; opcoes: ClienteRef[]; vinculado: boolean }[]
+}
+
+/**
+ * Relatório do sistema de cobrança: o mês vem do "ref: MM/AAAA" do histórico (sem ele, o mês mais comum do
+ * relatório; sem nenhum, o do vencimento). Com data de pagamento, a linha é recebida nessa data e paga
+ * aquele mês (referência a mais de um mês: paga o mais antigo em aberto). Com `usarValor`, o valor da
+ * linha também vira o honorário do mês (valor ajustado se diferente da Base).
+ */
+export function lerRelatorioSistema(
+  linhas: LinhaRelatorio[],
+  clientes: ClienteRef[],
+  { usarValor = false, vinculos = {} }: { usarValor?: boolean; vinculos?: Record<string, string> } = {},
+): LidoRelatorio {
+  const faturados: Faturado[] = []
+  const recebidos: Recebido[] = []
+  const ignorados: Ignorado[] = []
+  const meses = new Set<string>()
+  const semVinculo = new Map<string, { opcoes: ClienteRef[]; vinculado: boolean }>()
+  const porId = new Map(clientes.map((c) => [c.id, c]))
+  // Mês mais comum das referências: o relatório costuma ser de um mês só
+  const conta = new Map<string, number>()
+  for (const l of linhas) for (const m of mesesDoHistorico(l.hist)) conta.set(m, (conta.get(m) ?? 0) + 1)
+  const mesComum = [...conta.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
+  for (const l of linhas) {
+    const ref = `Relatório do sistema · ${l.hist || 'Honorários'}${l.pago ? ` · pago ${l.pago.split('-').reverse().join('/')}` : ''}`
+    const doHist = mesesDoHistorico(l.hist)
+    const ms = doHist.length ? doHist : mesComum ? [mesComum] : l.venc ? [mesDe(l.venc)] : []
+    if (!ms.length) {
+      ignorados.push({ clienteId: null, nome: l.nome, mes: null, valor: l.valor, ref, motivo: 'Sem mês de referência nem vencimento' })
+      continue
+    }
+    if (!usarValor && !l.pago) continue
+    const chave = nomeComparavel(l.nome)
+    const vinculado = vinculos[chave] ? porId.get(vinculos[chave]) : undefined
+    const pelos = clientesPeloNome(l.nome, clientes)
+    const achados = vinculado ? [vinculado] : pelos
+    // Vinculado à mão: continua na lista, para poder trocar
+    if (vinculado) semVinculo.set(l.nome, { opcoes: pelos.length > 1 ? pelos : [], vinculado: true })
+    if (achados.length !== 1) {
+      ignorados.push({
+        clienteId: null,
+        nome: l.nome,
+        mes: ms[0],
+        valor: l.valor,
+        ref,
+        motivo: achados.length ? 'Mais de um cliente com esse nome na Base: vincule acima' : 'Cliente não encontrado na Base pelo nome: vincule acima',
+      })
+      semVinculo.set(l.nome, { opcoes: achados, vinculado: false })
+      continue
+    }
+    const cli = achados[0]
+    for (const m of ms) meses.add(m)
+    if (ms.length === 1) {
+      if (usarValor) faturados.push({ clienteId: cli.id, mes: ms[0], valor: l.valor, ref })
+      if (l.pago) recebidos.push({ clienteId: cli.id, data: l.pago, valor: l.valor, ref, mes: ms[0] })
+    } else if (l.pago) recebidos.push({ clienteId: cli.id, data: l.pago, valor: l.valor, ref })
+  }
+  return {
+    faturados,
+    recebidos,
+    ignorados,
+    meses: [...meses].sort(),
+    semVinculo: [...semVinculo.entries()].map(([nome, v]) => ({ nome, ...v })).sort((a, b) => a.nome.localeCompare(b.nome)),
+  }
 }
 
 /** Novo início do controle (e da inadimplência automática) quando foram informados meses anteriores a ele. */

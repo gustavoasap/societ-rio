@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ClienteHon, ConfigHon, HonorarioBase, Mensal, PeriodoParceiro } from './calculo'
-import { lerNfseHonorarios, lerRazaoHonorarios, montarEstado, novoInicio, planejar } from './anteriores'
+import { lerLinhasRelatorio, lerNfseHonorarios, lerRazaoHonorarios, lerRelatorioSistema, mesesDoHistorico, montarEstado, nomeComparavel, novoInicio, planejar } from './anteriores'
 import type { ItemXml } from '../../fiscal/mei/xml'
 
 const cfg: ConfigHon = { inicio: '2026-10-01', dia_vencimento: 10, vence_mes_seguinte: false, tarifa_boleto: 2.5, inadimplencia_desde: '2026-11-01' }
@@ -194,5 +194,71 @@ describe('fontes', () => {
     expect(novoInicio(['2026-08', '2026-06'], '2026-10-01', '2026-11-01')).toEqual({ inicio: '2026-06-01', inadimplencia_desde: '2026-06-01' })
     expect(novoInicio(['2026-10'], '2026-10-01', '2026-11-01')).toEqual({ inadimplencia_desde: '2026-10-01' })
     expect(novoInicio(['2026-11'], '2026-10-01', '2026-11-01')).toBeNull()
+  })
+})
+
+describe('relatório do sistema de cobrança', () => {
+  const refs = [
+    ...clientes.map((c) => ({ ...c, status: c.status as string })),
+    { id: 'd1', codigo: 99, razao_social: 'DELTA IMPORTS LTDA', nome_fantasia: null, cnpj: null, responsavel: null, status: 'assinado' },
+    { id: 'd2', codigo: 300, razao_social: 'DELTA IMPORTS LTDA', nome_fantasia: null, cnpj: null, responsavel: null, status: 'assinado' },
+  ]
+  const celulas = [
+    [null, 'Relação Analítica Total Geral'],
+    [null, null, 'Razão Social', 'Telefone', 'Email', null, 'Histórico', 'Vencimento', 'Data Pagto', 'Rendimento', null, 'Desconto'],
+    [null, null, 'MARIA STORE COMERCIO LTDA', '', '', null, 'Honorários ref: 11/2026', 46336, 46330, 500, null, 0],
+    [null, null, 'JOAO PADARIA LTDA', '', '', null, 'Honorários ref: 11/2026', 46336, null, 500, null, 0],
+    [null, null, '11.222.333 BETA SERVICOS', '', '', null, 'Honorários ', 46336, '05/11/2026', 450, null, 0],
+    [null, null, 'DELTA IMPORTS LTDA', '', '', null, 'Honorários ref: 11/2026', 46336, 46330, 360, null, 0],
+    [null, null, 'FULANO SEM CADASTRO LTDA', '', '', null, 'Honorários ref: 10 e 11/2026', 46336, 46330, 360, null, 0],
+    [null, null, '', null, null, null, null, null, 'Totais:', 2170],
+    [null, null, '5 registro(s)', null, null, null, null, null, null, 2170],
+  ]
+
+  it('lê nome, histórico, datas e valor e pula os totais', () => {
+    const ls = lerLinhasRelatorio(celulas)
+    expect(ls).toHaveLength(5)
+    expect(ls[0]).toEqual({ nome: 'MARIA STORE COMERCIO LTDA', hist: 'Honorários ref: 11/2026', venc: '2026-11-10', pago: '2026-11-04', valor: 500 })
+    expect(ls[2].pago).toBe('2026-11-05')
+  })
+
+  it('mês da referência e nome comparável', () => {
+    expect(mesesDoHistorico('Honorários ref: 08/2026')).toEqual(['2026-08'])
+    expect(mesesDoHistorico('Honorários ref: 07 e 08/2026')).toEqual(['2026-07', '2026-08'])
+    expect(mesesDoHistorico('Honorários ')).toEqual([])
+    expect(nomeComparavel('23.998.007 DEBORA PAZIN LEAO')).toBe('DEBORA PAZIN LEAO')
+    expect(nomeComparavel('BESTCHOICE VENDAS ONLINE LTYDA')).toBe('BESTCHOICE VENDAS ONLINE')
+  })
+
+  it('só recebimentos (padrão): paga o mês da referência na data do pagamento', () => {
+    const l = lerRelatorioSistema(lerLinhasRelatorio(celulas), refs)
+    expect(l.faturados).toEqual([])
+    expect(l.recebidos.map((r) => [r.clienteId, r.mes, r.data, r.valor])).toEqual([
+      ['c1', '2026-11', '2026-11-04', 500],
+      // Sem referência: mês mais comum do relatório
+      ['c3', '2026-11', '2026-11-05', 450],
+    ])
+    // Matriz e filial com o mesmo nome e cliente sem cadastro ficam para vincular
+    expect(l.semVinculo.map((s) => [s.nome, s.opcoes.length, s.vinculado])).toEqual([
+      ['DELTA IMPORTS LTDA', 2, false],
+      ['FULANO SEM CADASTRO LTDA', 0, false],
+    ])
+  })
+
+  it('vínculo manual e valor do relatório como honorário', () => {
+    const l = lerRelatorioSistema(lerLinhasRelatorio(celulas), refs, { usarValor: true, vinculos: { 'DELTA IMPORTS': 'd2' } })
+    expect(l.faturados.map((f) => [f.clienteId, f.valor])).toEqual([
+      ['c1', 500],
+      ['c2', 500],
+      ['c3', 450],
+      ['d2', 360],
+    ])
+    expect(l.recebidos.find((r) => r.clienteId === 'd2')?.data).toBe('2026-11-04')
+    expect(l.semVinculo.find((s) => s.nome === 'DELTA IMPORTS LTDA')).toMatchObject({ vinculado: true })
+    const p = planejar({ faturados: l.faturados, recebidos: l.recebidos, estado: estado(), deMes: '2026-11', ateMes: '2026-12', nomeCliente: nome })
+    const maria = p.itens.find((i) => i.clienteId === 'c1')!
+    expect([maria.valorRecebido, maria.recebidoEm]).toEqual([500, '2026-11-04'])
+    // Way Group paga só até ago: em nov a BETA paga 450 com base 500 → valor ajustado
+    expect(p.itens.find((i) => i.clienteId === 'c3')?.valorAjustado).toBe(450)
   })
 })
