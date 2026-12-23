@@ -16,6 +16,8 @@ export interface ClienteHon {
   parceiro_id?: string | null
   sem_honorario: boolean
   sem_honorario_motivo: string | null
+  /** Data da baixa (inativo): o cliente entra no controle até esse mês, inclusive */
+  data_encerramento?: string | null
   /** Cliente suspenso (Base de Clientes): continua no controle, mas em aba separada */
   suspenso_em?: string | null
   suspenso_motivo?: string | null
@@ -263,7 +265,11 @@ export function vencimentoDe(mes: string, dia: number, mesSeguinte: boolean) {
 
 const centavos = (v: number) => Math.round(v * 100) / 100
 
-/** Linha do controle de um cliente num mês (null = sem honorário a controlar). Inativos não entram. */
+/** Inativo (baixa na Base de Clientes) entra no controle até o mês da baixa, inclusive. */
+export const ativoNoMes = (c: Pick<ClienteHon, 'status' | 'data_encerramento'>, mes: string) =>
+  c.status !== 'encerrado' || (!!c.data_encerramento && mes <= mesDe(c.data_encerramento))
+
+/** Linha do controle de um cliente num mês (null = sem honorário a controlar). Inativo só até o mês da baixa. */
 export function linhaDoMes(
   c: ClienteHon,
   hons: HonorarioBase[],
@@ -274,7 +280,7 @@ export function linhaDoMes(
   parceiro: ParceiroDoMes | null = null,
   condicao: CondicaoResolvida | null = null,
 ): Linha | null {
-  if (c.status === 'encerrado') return null
+  if (!ativoNoMes(c, mes)) return null
   const h = honorarioDoMes(hons, mes)
   const ajustado = mensal?.valor_ajustado !== null && mensal?.valor_ajustado !== undefined
   if (!h && !ajustado && !mensal?.recebido_em) return null

@@ -215,7 +215,9 @@ export function sugerir(
       return { lancamento: lanc, tarifa: 0, ...s }
     }
     if (cli) {
-      if (cli.status === 'encerrado') return fim({ cliente: cli, chave: null, confianca: null, nivel: 'erro', motivo: 'Cliente inativo na base (encerrado)' })
+      // Inativo com honorário em aberto até o mês da baixa segue a conciliação normal
+      if (cli.status === 'encerrado' && !livres.some((l) => l.cliente.id === cli.id))
+        return fim({ cliente: cli, chave: null, confianca: null, nivel: 'erro', motivo: 'Cliente inativo na base (encerrado) sem honorário em aberto até a baixa' })
       // Prioriza o honorário do mês do crédito; depois os mais antigos em aberto
       const mesCredito = lanc.data.slice(0, 7)
       const doCliente = livres

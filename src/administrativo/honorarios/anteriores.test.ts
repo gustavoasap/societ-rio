@@ -51,7 +51,7 @@ describe('estado do mês', () => {
     expect(e('c3', '2026-07').motivo).toMatch(/Way Group \(parcela 2 de 3\)/)
     expect(e('c3', '2026-09').motivo).toBeNull()
     expect(e('c1', '2027-01').motivo).toBe('Mês futuro')
-    expect(e('x', '2026-05').motivo).toBe('Cliente inativo')
+    expect(e('x', '2026-05').motivo).toBe('Cliente não encontrado')
     const comInicio = montarEstado({
       clientes: new Map([['c9', cli({ id: 'c9', data_inicio_servicos: '2026-07-01' })]]),
       hons: new Map([['c9', [hon('c9')]]]),

@@ -178,6 +178,17 @@ describe('extrato', () => {
   })
 })
 
+describe('cliente inativo', () => {
+  it('entra no controle até o mês da baixa, inclusive', () => {
+    const c = cli({ status: 'encerrado', data_encerramento: '2026-11-15' })
+    const hs = [hon({ vigencia_fim: '2026-11-15' })]
+    expect(linhaDoMes(c, hs, null, '2026-10', cfg, '2026-12-23')?.valor).toBe(500)
+    expect(linhaDoMes(c, hs, null, '2026-11', cfg, '2026-12-23')?.valor).toBe(500)
+    expect(linhaDoMes(c, hs, null, '2026-12', cfg, '2026-12-23')).toBeNull()
+    expect(linhaDoMes(cli({ status: 'encerrado', data_encerramento: null }), hs, null, '2026-10', cfg, '2026-12-23')).toBeNull()
+  })
+})
+
 describe('início dos serviços', () => {
   it('antes do início dos serviços não há mensalidade (salvo valor ajustado ou recebido)', () => {
     const c = cli({ data_inicio_servicos: '2026-07-01', data_abertura: '2022-10-27' })

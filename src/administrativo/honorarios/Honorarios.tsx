@@ -88,7 +88,9 @@ export function Honorarios({ session }: { session: Session }) {
     tarifa_boleto: 0,
     inadimplencia_desde: '2026-11-01',
   })
-  const [clientes, setClientes] = useState<ClienteHon[]>([])
+  /** Ativos e inativos: o inativo entra no controle até o mês da baixa */
+  const [todosClientes, setClientes] = useState<ClienteHon[]>([])
+  const clientes = useMemo(() => todosClientes.filter((c) => c.status !== 'encerrado'), [todosClientes])
   const [hons, setHons] = useState<HonorarioBase[]>([])
   const [mensais, setMensais] = useState<Map<string, Mensal>>(new Map())
   const [periodos, setPeriodos] = useState<PeriodoParceiro[]>([])
@@ -131,9 +133,8 @@ export function Honorarios({ session }: { session: Session }) {
         supabase
           .from('adm_clientes')
           .select(
-            'id, codigo, razao_social, nome_fantasia, cnpj, responsavel, status, data_abertura, parceiro_id, data_inicio_servicos, carencia_meses, sem_honorario, sem_honorario_motivo, suspenso_em, suspenso_motivo',
+            'id, codigo, razao_social, nome_fantasia, cnpj, responsavel, status, data_abertura, parceiro_id, data_inicio_servicos, carencia_meses, sem_honorario, sem_honorario_motivo, suspenso_em, suspenso_motivo, data_encerramento',
           )
-          .neq('status', 'encerrado')
           .order('codigo'),
         supabase.from('adm_honorarios').select('cliente_id, valor, vigencia_inicio, vigencia_fim, dia_vencimento'),
         todosMensais(),
@@ -183,15 +184,15 @@ export function Honorarios({ session }: { session: Session }) {
   const nomesParceiros = useMemo(() => new Map(parceiros.map((p) => [p.id, p.nome])), [parceiros])
   // Períodos pagos pelo parceiro (cadastrados à mão + os dos planos) e a condição de início de cada cliente
   const { periodos: periodosPorCliente, porCliente: condPorCliente } = useMemo(
-    () => montarCondicoes(clientes, condicoes, planos, periodos),
-    [clientes, condicoes, planos, periodos],
+    () => montarCondicoes(todosClientes, condicoes, planos, periodos),
+    [todosClientes, condicoes, planos, periodos],
   )
 
   // Situação de cada cliente/mês pelas regras (parceiro, dia 20, suspensão), para informar meses anteriores
   const estadoDoMes = useMemo(
     () =>
       montarEstado({
-        clientes: new Map(clientes.map((c) => [c.id, c])),
+        clientes: new Map(todosClientes.map((c) => [c.id, c])),
         hons: honsPorCliente,
         mensais,
         periodos: periodosPorCliente,
@@ -200,7 +201,7 @@ export function Honorarios({ session }: { session: Session }) {
         cfg,
         hoje,
       }),
-    [clientes, honsPorCliente, mensais, periodosPorCliente, condPorCliente, nomesParceiros, cfg, hoje],
+    [todosClientes, honsPorCliente, mensais, periodosPorCliente, condPorCliente, nomesParceiros, cfg, hoje],
   )
 
   // Todas as linhas do início do controle até o mês atual (ou o mês escolhido, se for depois).
@@ -210,7 +211,7 @@ export function Honorarios({ session }: { session: Session }) {
     const r: Linha[] = []
     const p: Linha[] = []
     for (const m of mesesEntre(primeiroMes, ultimo))
-      for (const c of clientes) {
+      for (const c of todosClientes) {
         const par = parceiroDoMes(periodosPorCliente.get(c.id) ?? [], m, nomesParceiros)
         const l = linhaDoMes(c, honsPorCliente.get(c.id) ?? [], mensais.get(chaveMensal(c.id, m)) ?? null, m, cfg, hoje, par, condPorCliente.get(c.id))
         if (!l) continue
@@ -218,14 +219,14 @@ export function Honorarios({ session }: { session: Session }) {
         else r.push(l)
       }
     return { todas: r, pausadas: p }
-  }, [primeiroMes, ultimo, clientes, honsPorCliente, mensais, cfg, hoje, periodosPorCliente, nomesParceiros, condPorCliente])
+  }, [primeiroMes, ultimo, todosClientes, honsPorCliente, mensais, cfg, hoje, periodosPorCliente, nomesParceiros, condPorCliente])
 
   /** Mensalidades que o parceiro deve pagar nos meses pedidos (também meses futuros), para o relatório do boleto. */
   const itensParceiro = useCallback(
     (parceiroId: string, meses: string[]) => {
       const r: ItemParceiro[] = []
       for (const m of meses)
-        for (const c of clientes) {
+        for (const c of todosClientes) {
           const par = parceiroDoMes(periodosPorCliente.get(c.id) ?? [], m, nomesParceiros)
           if (!par || par.parceiroId !== parceiroId) continue
           const mensal = mensais.get(chaveMensal(c.id, m)) ?? null
@@ -243,7 +244,7 @@ export function Honorarios({ session }: { session: Session }) {
         }
       return r
     },
-    [clientes, periodosPorCliente, nomesParceiros, mensais, honsPorCliente, cfg, hoje, condPorCliente],
+    [todosClientes, periodosPorCliente, nomesParceiros, mensais, honsPorCliente, cfg, hoje, condPorCliente],
   )
 
   // Mensalidades do mês pagas por parceiro (um botão por parceiro)
@@ -932,6 +933,11 @@ export function Honorarios({ session }: { session: Session }) {
                               <span className="font-mono text-xs text-slate-400">{String(l.cliente.codigo).padStart(3, '0')}</span>
                               <span className="font-semibold text-slate-800">{l.cliente.razao_social}</span>
                             </div>
+                            {l.cliente.status === 'encerrado' && (
+                              <span className="mt-0.5 ml-9 inline-block rounded-full bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-semibold text-slate-600 ring-1 ring-slate-200">
+                                Inativo{l.cliente.data_encerramento ? ` · baixa em ${formatarData(l.cliente.data_encerramento)}` : ''}
+                              </span>
+                            )}
                             {l.cliente.suspenso_em && (
                               <span className="mt-0.5 ml-9 inline-block rounded-full bg-orange-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-orange-700 ring-1 ring-orange-200">
                                 Suspenso desde {formatarData(l.cliente.suspenso_em)}
@@ -1055,7 +1061,7 @@ export function Honorarios({ session }: { session: Session }) {
                   {linhas.length} de {doMes.length} cliente(s) · {nomeMes(mes)}
                 </span>
                 <span>
-                  Clientes inativos não entram no controle. Use o lápis para alterar o valor de um mês (serviço extra, negociação) e marque “Sem mensalidade”
+                  Clientes inativos entram até o mês da baixa. Use o lápis para alterar o valor de um mês (serviço extra, negociação) e marque “Sem mensalidade”
                   quando o mês não deve ser considerado.
                 </span>
               </div>
@@ -1330,7 +1336,7 @@ export function Honorarios({ session }: { session: Session }) {
       )}
       {informandoAnteriores && (
         <MesesAnteriores
-          clientes={clientes}
+          clientes={todosClientes}
           estado={estadoDoMes}
           cfg={cfg}
           onClose={() => setInformandoAnteriores(false)}
