@@ -178,6 +178,15 @@ describe('extrato', () => {
   })
 })
 
+describe('início dos serviços', () => {
+  it('antes do início dos serviços não há mensalidade (salvo valor ajustado ou recebido)', () => {
+    const c = cli({ data_inicio_servicos: '2026-07-01', data_abertura: '2022-10-27' })
+    const hs = [hon({ valor: 1080, vigencia_inicio: '2022-11-01' })]
+    expect(linhaDoMes(c, hs, null, '2026-06', cfg, '2026-12-23')).toBeNull()
+    expect(linhaDoMes(c, hs, null, '2026-07', cfg, '2026-12-23')?.valor).toBe(1080)
+  })
+})
+
 describe('inconsistências do extrato', () => {
   const hoje = '2026-11-12'
   const nov = linhaDoMes(cli(), [hon()], null, '2026-11', cfg, hoje)!

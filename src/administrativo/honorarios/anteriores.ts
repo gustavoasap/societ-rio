@@ -76,6 +76,8 @@ export function montarEstado({
     if (suspensoNoMes(c, mes)) return fora('Cliente suspenso neste mês')
     const par = parceiroDoMes(periodos.get(clienteId) ?? [], mes, nomesParceiros)
     if (par) return fora(`Mensalidade do parceiro ${par.nome} (parcela ${par.parcela} de ${par.total})`)
+    if (c.data_inicio_servicos && mes < mesDe(c.data_inicio_servicos))
+      return fora(`Antes do início dos serviços (${mesTexto(mesDe(c.data_inicio_servicos))})`)
     const cond = condicoes.get(clienteId) ?? null
     const primeiro = cond?.primeiroMes ?? (c.data_abertura ? primeiroMesDevido(c.data_abertura) : null)
     if (primeiro && mes < primeiro) {
