@@ -180,7 +180,7 @@ export function Precificacao() {
               <div className="text-sm text-white/85">Taxas + margem passam de 100% do preço. Reduza a margem.</div>
             ) : (
               <div className="text-sm text-white/85">
-                Lucro de {moeda(precificar({ ...entrada, canal }).analise?.lucro ?? 0)} por peça ({percentual((margem ?? 0) / 100)})
+                Lucro de {moeda(precificar({ ...entrada, canal }).analise?.lucro ?? 0)} por {un} ({percentual((margem ?? 0) / 100)})
               </div>
             )}
             {(projeto || kit) && sugerido !== null && (
