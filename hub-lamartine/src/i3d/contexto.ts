@@ -1,12 +1,13 @@
 import { createContext, useContext } from 'react'
 import type { Estoque, Produtos } from '../lib/i3d/calculos'
-import type { BaseI3D, Compra, Despesa, Equipamento, Impressao, Kit, Projeto, Venda, VendaItem } from '../lib/i3d/tipos'
+import type { Pasta, BaseI3D, Compra, Despesa, Equipamento, Impressao, Kit, Projeto, Venda, VendaItem } from '../lib/i3d/tipos'
 
 /** Formulários que podem ser abertos de qualquer tela do módulo. */
 export type FormI3D =
   | { tipo: 'compra'; compra?: Compra }
   | { tipo: 'equipamento'; equipamento?: Equipamento }
-  | { tipo: 'projeto'; projeto?: Projeto }
+  | { tipo: 'projeto'; projeto?: Projeto; pastaId?: string | null }
+  | { tipo: 'pasta'; pasta?: Pasta; paiId?: string | null }
   | { tipo: 'impressao'; impressao?: Impressao; projetoId?: string }
   | { tipo: 'venda'; venda?: Venda; projetoId?: string; kitId?: string }
   | { tipo: 'kit'; kit?: Kit }

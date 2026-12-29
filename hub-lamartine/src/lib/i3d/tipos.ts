@@ -67,6 +67,7 @@ export interface CompraItem {
 export interface Projeto {
   id: string
   nome: string
+  pasta_id: string | null
   descricao: string | null
   foto: string | null
   origem_url: string | null
@@ -159,6 +160,13 @@ export interface Venda {
   criado_em?: string
 }
 
+/** Pasta para organizar os projetos (pode ficar dentro de outra pasta). */
+export interface Pasta {
+  id: string
+  nome: string
+  pai_id: string | null
+}
+
 export interface Marca {
   id: string
   nome: string
@@ -227,6 +235,7 @@ export interface BaseI3D {
   projetos: Projeto[]
   projetoMateriais: ProjetoMaterial[]
   arquivos: ProjetoArquivo[]
+  pastas: Pasta[]
   marcas: Marca[]
   kits: Kit[]
   kitItens: KitItem[]

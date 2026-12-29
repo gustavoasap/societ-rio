@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowLeft, Box, Calculator, Download, ExternalLink, FileBox, Package, Pencil, Plus, Printer, Search, Store } from 'lucide-react'
+import { ArrowLeft, Box, ChevronRight, Folder, FolderPlus, Calculator, Download, ExternalLink, FileBox, Package, Pencil, Plus, Printer, Search, Store } from 'lucide-react'
 import { Cabecalho, Segmentado, Vazio } from '../../components/ui'
 import { dataBR, moeda, percentual } from '../../lib/formato'
 import { custoMaterialProjeto, duracao, gramasProjeto, quantidadeTexto, resultadoVendas, resumoKit, tipoImpressao, custoMedioFilamentos } from '../../lib/i3d/calculos'
@@ -7,6 +7,7 @@ import { urlAssinada } from '../../lib/i3d/dados'
 import { Link } from '../../lib/rotas'
 import { Cor, Foto, Kpi, corTipo, rotuloMaterial, useUrl } from '../comum'
 import { porId, useI3D } from '../contexto'
+import { caminhoPasta, filhas, nomeCaminho, projetosNaPasta } from '../../lib/i3d/pastas'
 
 const normalizar = (s: string) =>
   s
@@ -14,33 +15,64 @@ const normalizar = (s: string) =>
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
 
-export function Projetos() {
+export function Projetos({ pastaId }: { pastaId?: string }) {
   const { b, estoque, produtos, abrir } = useI3D()
   const [busca, setBusca] = useState('')
   const [arquivados, setArquivados] = useState(false)
-  const [aba, setAba] = useState<'projetos' | 'kits'>('projetos')
-  const lista = b.projetos.filter((p) => (arquivados ? !p.ativo : p.ativo) && normalizar(p.nome).includes(normalizar(busca.trim())))
+  const [abaSel, setAba] = useState<'projetos' | 'kits'>('projetos')
+  const pasta = pastaId ? b.pastas.find((p) => p.id === pastaId) : undefined
+  const trilha = caminhoPasta(pastaId, b.pastas)
+  const aba = pastaId ? 'projetos' : abaSel
+  const buscando = busca.trim() !== ''
+  // buscando: procura em todas as pastas; sem busca: só o que está nesta pasta
+  const lista = b.projetos.filter((p) => (arquivados ? !p.ativo : p.ativo) && (buscando ? normalizar(p.nome).includes(normalizar(busca.trim())) : (p.pasta_id ?? null) === (pastaId ?? null) || (!pastaId && !!p.pasta_id && !b.pastas.some((x) => x.id === p.pasta_id))))
+  const subpastas = buscando || arquivados ? [] : filhas(pastaId ?? null, b.pastas)
   const kits = b.kits.filter((k) => (arquivados ? !k.ativo : k.ativo) && normalizar(k.nome).includes(normalizar(busca.trim())))
   const temArquivados = aba === 'kits' ? b.kits.some((k) => !k.ativo) : b.projetos.some((p) => !p.ativo)
 
   return (
     <div className="space-y-5">
+      {pastaId && (
+        <nav className="-mb-2 flex flex-wrap items-center gap-1 text-sm text-slate-500">
+          <Link para="/projetos" className="hover:text-slate-800">
+            Projetos
+          </Link>
+          {trilha.slice(0, -1).map((t) => (
+            <span key={t.id} className="flex items-center gap-1">
+              <ChevronRight className="h-3.5 w-3.5" />
+              <Link para={`/projetos/pasta/${t.id}`} className="hover:text-slate-800">
+                {t.nome}
+              </Link>
+            </span>
+          ))}
+        </nav>
+      )}
       <Cabecalho
-        titulo="Projetos"
-        descricao="Cada peça que você imprime: foto, arquivos e filamento por cor. Kits juntam vários projetos num produto só."
+        titulo={pasta ? pasta.nome : pastaId ? 'Pasta não encontrada' : 'Projetos'}
+        descricao={pastaId ? undefined : 'Cada peça que você imprime: foto, arquivos e filamento por cor. Organize em pastas; kits juntam vários projetos num produto só.'}
         acoes={
           aba === 'kits' ? (
             <button className="btn-primary" onClick={() => abrir({ tipo: 'kit' })}>
               <Plus className="h-4 w-4" /> Novo kit
             </button>
           ) : (
-            <button className="btn-primary" onClick={() => abrir({ tipo: 'projeto' })}>
-              <Plus className="h-4 w-4" /> Novo projeto
-            </button>
+            <div className="flex flex-wrap gap-2">
+              {pasta && (
+                <button className="btn-ghost" onClick={() => abrir({ tipo: 'pasta', pasta })} aria-label="Editar pasta">
+                  <Pencil className="h-4 w-4" /> <span className="hidden sm:inline">Editar pasta</span>
+                </button>
+              )}
+              <button className="btn-secondary" onClick={() => abrir({ tipo: 'pasta', paiId: pastaId ?? null })}>
+                <FolderPlus className="h-4 w-4" /> Nova pasta
+              </button>
+              <button className="btn-primary" onClick={() => abrir({ tipo: 'projeto', pastaId: pastaId ?? null })}>
+                <Plus className="h-4 w-4" /> Novo projeto
+              </button>
+            </div>
           )
         }
       />
-      <div className="sm:max-w-xs">
+      <div className={`sm:max-w-xs ${pastaId ? 'hidden' : ''}`}>
         <Segmentado
           valor={aba}
           onChange={setAba}
@@ -53,7 +85,7 @@ export function Projetos() {
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-0 flex-1 sm:max-w-xs">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input className="input pl-9" placeholder={aba === 'kits' ? 'Buscar kit' : 'Buscar projeto'} value={busca} onChange={(e) => setBusca(e.target.value)} />
+          <input className="input pl-9" placeholder={aba === 'kits' ? 'Buscar kit' : 'Buscar projeto (em todas as pastas)'} value={busca} onChange={(e) => setBusca(e.target.value)} />
         </div>
         {temArquivados && (
           <label className="flex items-center gap-2 text-sm text-slate-600">
@@ -99,10 +131,31 @@ export function Projetos() {
             })}
           </div>
         )
-      ) : lista.length === 0 ? (
-        <Vazio icone={Box}>{b.projetos.length ? 'Nenhum projeto encontrado.' : 'Crie o primeiro projeto com a foto, os arquivos STL/3MF e o filamento de cada cor.'}</Vazio>
+      ) : lista.length === 0 && subpastas.length === 0 ? (
+        <Vazio icone={pastaId ? Folder : Box}>
+          {buscando ? 'Nenhum projeto encontrado.' : pastaId ? 'Pasta vazia. Crie um projeto ou uma pasta aqui dentro, ou mova projetos para cá pelo campo “Pasta” do projeto.' : b.projetos.length ? 'Nenhum projeto aqui.' : 'Crie o primeiro projeto com a foto, os arquivos STL/3MF e o filamento de cada cor.'}
+        </Vazio>
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {subpastas.map((f) => {
+            const n = projetosNaPasta(f.id, b.pastas, b.projetos)
+            const nSub = b.pastas.filter((x) => x.pai_id === f.id).length
+            return (
+              <Link key={f.id} para={`/projetos/pasta/${f.id}`} className="cartao flex items-center gap-3 transition-colors hover:border-slate-300">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+                  <Folder className="h-6 w-6" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium text-slate-900">{f.nome}</div>
+                  <div className="text-xs text-slate-500">
+                    {n} {n === 1 ? 'projeto' : 'projetos'}
+                    {nSub ? ` · ${nSub} ${nSub === 1 ? 'pasta' : 'pastas'}` : ''}
+                  </div>
+                </div>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              </Link>
+            )
+          })}
           {lista.map((p) => {
             const custo = custoMaterialProjeto(p.id, b, estoque)
             const unit = custo.porImpressao / p.unidades_por_impressao
@@ -114,6 +167,11 @@ export function Projetos() {
                 <Foto caminho={p.foto} className="h-20 w-20" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium text-slate-900">{p.nome}</div>
+                  {buscando && p.pasta_id && (
+                    <div className="flex items-center gap-1 truncate text-xs text-amber-700">
+                      <Folder className="h-3 w-3 shrink-0" /> {nomeCaminho(p.pasta_id, b.pastas)}
+                    </div>
+                  )}
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
                     <span>{g ? quantidadeTexto(g, 'g') : 'sem filamento'}</span>
                     <span>·</span>
@@ -189,8 +247,8 @@ export function ProjetoDetalhe({ id }: { id: string }) {
 
   return (
     <div className="space-y-5">
-      <Link para="/projetos" className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
-        <ArrowLeft className="h-4 w-4" /> Projetos
+      <Link para={p.pasta_id && b.pastas.some((x) => x.id === p.pasta_id) ? `/projetos/pasta/${p.pasta_id}` : '/projetos'} className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+        <ArrowLeft className="h-4 w-4" /> {p.pasta_id ? nomeCaminho(p.pasta_id, b.pastas) || 'Projetos' : 'Projetos'}
       </Link>
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
         <div className="space-y-3">
