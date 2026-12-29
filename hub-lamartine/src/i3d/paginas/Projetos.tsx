@@ -1,13 +1,14 @@
-import { useState } from 'react'
-import { ArrowLeft, Box, ChevronRight, Folder, FolderPlus, Calculator, Download, ExternalLink, FileBox, Package, Pencil, Plus, Printer, Search, Store } from 'lucide-react'
-import { Cabecalho, Segmentado, Vazio } from '../../components/ui'
+import { useState, type DragEvent, type MouseEvent } from 'react'
+import { ArrowLeft, Box, Check, CheckSquare, ChevronRight, Folder, FolderInput, FolderPlus, X, Calculator, Download, ExternalLink, FileBox, Package, Pencil, Plus, Printer, Search, Store } from 'lucide-react'
+import { Cabecalho, Erro, Modal, Segmentado, Vazio } from '../../components/ui'
 import { dataBR, moeda, percentual } from '../../lib/formato'
 import { custoMaterialProjeto, duracao, gramasProjeto, quantidadeTexto, resultadoVendas, resumoKit, tipoImpressao, custoMedioFilamentos } from '../../lib/i3d/calculos'
-import { urlAssinada } from '../../lib/i3d/dados'
+import { avisarMudanca, salvarI3D, urlAssinada } from '../../lib/i3d/dados'
 import { Link } from '../../lib/rotas'
 import { Cor, Foto, Kpi, corTipo, rotuloMaterial, useUrl } from '../comum'
 import { porId, useI3D } from '../contexto'
-import { caminhoPasta, filhas, nomeCaminho, projetosNaPasta } from '../../lib/i3d/pastas'
+import { caminhoPasta, comDescendentes, filhas, nomeCaminho, opcoesPastas, projetosNaPasta } from '../../lib/i3d/pastas'
+import type { Pasta } from '../../lib/i3d/tipos'
 
 const normalizar = (s: string) =>
   s
@@ -27,20 +28,94 @@ export function Projetos({ pastaId }: { pastaId?: string }) {
   // buscando: procura em todas as pastas; sem busca: só o que está nesta pasta
   const lista = b.projetos.filter((p) => (arquivados ? !p.ativo : p.ativo) && (buscando ? normalizar(p.nome).includes(normalizar(busca.trim())) : (p.pasta_id ?? null) === (pastaId ?? null) || (!pastaId && !!p.pasta_id && !b.pastas.some((x) => x.id === p.pasta_id))))
   const subpastas = buscando || arquivados ? [] : filhas(pastaId ?? null, b.pastas)
+
+  // seleção para mover (toque) e arrastar (computador)
+  const [selecionando, setSelecionando] = useState(false)
+  const [sel, setSel] = useState<{ projetos: Set<string>; pastas: Set<string> }>({ projetos: new Set(), pastas: new Set() })
+  const [moverAberto, setMoverAberto] = useState(false)
+  const [alvoDrop, setAlvoDrop] = useState<string | null>(null)
+  const [movendo, setMovendo] = useState(false)
+  const [erroMover, setErroMover] = useState<string | null>(null)
+  const nSel = sel.projetos.size + sel.pastas.size
+  const sairSelecao = () => {
+    setSelecionando(false)
+    setSel({ projetos: new Set(), pastas: new Set() })
+  }
+  function alternar(tipo: 'projetos' | 'pastas', id: string) {
+    setSel((s) => {
+      const novo = new Set(s[tipo])
+      if (novo.has(id)) novo.delete(id)
+      else novo.add(id)
+      return { ...s, [tipo]: novo }
+    })
+  }
+  const clicarCartao = (tipo: 'projetos' | 'pastas', id: string) => (e: MouseEvent) => {
+    if (!selecionando) return
+    e.preventDefault()
+    alternar(tipo, id)
+  }
+
+  /** Pastas que não podem receber o que está sendo movido (a própria pasta e as de dentro dela). */
+  const bloqueadas = (pastas: Iterable<string>) => {
+    const out = new Set<string>()
+    for (const id of pastas) for (const d of comDescendentes(id, b.pastas)) out.add(d)
+    return out
+  }
+
+  async function mover(destino: string | null, itens: { projetos: string[]; pastas: string[] }) {
+    if (destino && bloqueadas(itens.pastas).has(destino)) return setErroMover('Uma pasta não pode ir para dentro dela mesma.')
+    setMovendo(true)
+    setErroMover(null)
+    try {
+      for (const id of itens.projetos) if ((b.projetos.find((p) => p.id === id)?.pasta_id ?? null) !== destino) await salvarI3D('i3d_projetos', id, { pasta_id: destino }, false)
+      for (const id of itens.pastas) if ((b.pastas.find((p) => p.id === id)?.pai_id ?? null) !== destino) await salvarI3D('i3d_pastas', id, { pai_id: destino }, false)
+      avisarMudanca()
+      setMoverAberto(false)
+      sairSelecao()
+    } catch (e) {
+      setErroMover(e instanceof Error ? e.message : 'Não foi possível mover.')
+    } finally {
+      setMovendo(false)
+    }
+  }
+
+  // arrastar: leva o item arrastado (ou toda a seleção, se ele estiver selecionado)
+  const TIPO_ARRASTO = 'application/x-i3d-mover'
+  const iniciarArrasto = (tipo: 'projetos' | 'pastas', id: string) => (e: DragEvent) => {
+    const itens = sel[tipo].has(id) ? { projetos: [...sel.projetos], pastas: [...sel.pastas] } : { projetos: tipo === 'projetos' ? [id] : [], pastas: tipo === 'pastas' ? [id] : [] }
+    e.dataTransfer.setData(TIPO_ARRASTO, JSON.stringify(itens))
+    e.dataTransfer.effectAllowed = 'move'
+  }
+  const alvo = (destino: string | null) => ({
+    onDragOver: (e: DragEvent) => {
+      if (!e.dataTransfer.types.includes(TIPO_ARRASTO)) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'move'
+      setAlvoDrop(destino ?? 'raiz')
+    },
+    onDragLeave: () => setAlvoDrop((a) => (a === (destino ?? 'raiz') ? null : a)),
+    onDrop: (e: DragEvent) => {
+      e.preventDefault()
+      setAlvoDrop(null)
+      const dado = e.dataTransfer.getData(TIPO_ARRASTO)
+      if (dado) void mover(destino, JSON.parse(dado))
+    },
+  })
+  const realce = (destino: string | null) => (alvoDrop === (destino ?? 'raiz') ? 'ring-2 ring-blue-500 bg-amber-50' : '')
   const kits = b.kits.filter((k) => (arquivados ? !k.ativo : k.ativo) && normalizar(k.nome).includes(normalizar(busca.trim())))
   const temArquivados = aba === 'kits' ? b.kits.some((k) => !k.ativo) : b.projetos.some((p) => !p.ativo)
 
   return (
-    <div className="space-y-5">
+    <div className={`space-y-5 ${selecionando ? 'pb-20' : ''}`}>
       {pastaId && (
         <nav className="-mb-2 flex flex-wrap items-center gap-1 text-sm text-slate-500">
-          <Link para="/projetos" className="hover:text-slate-800">
+          <Link para="/projetos" className={`rounded px-1 hover:text-slate-800 ${realce(null)}`} {...alvo(null)}>
             Projetos
           </Link>
           {trilha.slice(0, -1).map((t) => (
             <span key={t.id} className="flex items-center gap-1">
               <ChevronRight className="h-3.5 w-3.5" />
-              <Link para={`/projetos/pasta/${t.id}`} className="hover:text-slate-800">
+              <Link para={`/projetos/pasta/${t.id}`} className={`rounded px-1 hover:text-slate-800 ${realce(t.id)}`} {...alvo(t.id)}>
                 {t.nome}
               </Link>
             </span>
@@ -92,7 +167,15 @@ export function Projetos({ pastaId }: { pastaId?: string }) {
             <input type="checkbox" checked={arquivados} onChange={(e) => setArquivados(e.target.checked)} /> Arquivados
           </label>
         )}
+        {aba === 'projetos' && (lista.length > 0 || subpastas.length > 0) && (
+          <button type="button" className={selecionando ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => (selecionando ? sairSelecao() : setSelecionando(true))}>
+            {selecionando ? <X className="h-3.5 w-3.5" /> : <CheckSquare className="h-3.5 w-3.5" />} {selecionando ? 'Cancelar' : 'Selecionar'}
+          </button>
+        )}
       </div>
+      {aba === 'projetos' && !selecionando && b.pastas.length > 0 && lista.length > 0 && (
+        <p className="-mt-2 hidden text-xs text-slate-500 lg:block">Dica: arraste um projeto para cima de uma pasta para movê-lo.</p>
+      )}
 
       {aba === 'kits' ? (
         kits.length === 0 ? (
@@ -141,7 +224,16 @@ export function Projetos({ pastaId }: { pastaId?: string }) {
             const n = projetosNaPasta(f.id, b.pastas, b.projetos)
             const nSub = b.pastas.filter((x) => x.pai_id === f.id).length
             return (
-              <Link key={f.id} para={`/projetos/pasta/${f.id}`} className="cartao flex items-center gap-3 transition-colors hover:border-slate-300">
+              <Link
+                key={f.id}
+                para={`/projetos/pasta/${f.id}`}
+                onClick={clicarCartao('pastas', f.id)}
+                draggable
+                onDragStart={iniciarArrasto('pastas', f.id)}
+                {...alvo(f.id)}
+                className={`cartao flex items-center gap-3 transition-colors hover:border-slate-300 ${realce(f.id)} ${sel.pastas.has(f.id) ? 'border-blue-500 bg-blue-50/50' : ''}`}
+              >
+                {selecionando && <Marca marcado={sel.pastas.has(f.id)} />}
                 <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
                   <Folder className="h-6 w-6" />
                 </span>
@@ -163,7 +255,15 @@ export function Projetos({ pastaId }: { pastaId?: string }) {
             const g = gramasProjeto(p.id, b)
             const margem = p.preco_venda && unit ? (p.preco_venda - unit) / p.preco_venda : null
             return (
-              <Link key={p.id} para={`/projetos/${p.id}`} className="cartao flex gap-3 transition-colors hover:border-slate-300">
+              <Link
+                key={p.id}
+                para={`/projetos/${p.id}`}
+                onClick={clicarCartao('projetos', p.id)}
+                draggable
+                onDragStart={iniciarArrasto('projetos', p.id)}
+                className={`cartao flex gap-3 transition-colors hover:border-slate-300 ${sel.projetos.has(p.id) ? 'border-blue-500 bg-blue-50/50' : ''}`}
+              >
+                {selecionando && <Marca marcado={sel.projetos.has(p.id)} />}
                 <Foto caminho={p.foto} className="h-20 w-20" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium text-slate-900">{p.nome}</div>
@@ -208,7 +308,84 @@ export function Projetos({ pastaId }: { pastaId?: string }) {
           })}
         </div>
       )}
+
+      {selecionando && (
+        <div className="fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-md items-center gap-2 rounded-2xl border border-slate-200 bg-superficie p-2 pl-4 shadow-lg lg:bottom-6">
+          <span className="flex-1 text-sm text-slate-700">{nSel ? `${nSel} ${nSel === 1 ? 'selecionado' : 'selecionados'}` : 'Toque nos itens para selecionar'}</span>
+          <button type="button" className="btn-primary btn-sm" disabled={!nSel} onClick={() => setMoverAberto(true)}>
+            <FolderInput className="h-3.5 w-3.5" /> Mover para…
+          </button>
+        </div>
+      )}
+      {moverAberto && (
+        <MoverPara
+          pastas={b.pastas}
+          bloqueadas={bloqueadas(sel.pastas)}
+          atual={pastaId ?? null}
+          movendo={movendo}
+          erro={erroMover}
+          onNovaPasta={() => abrir({ tipo: 'pasta', paiId: pastaId ?? null })}
+          onEscolher={(d) => void mover(d, { projetos: [...sel.projetos], pastas: [...sel.pastas] })}
+          onClose={() => setMoverAberto(false)}
+        />
+      )}
     </div>
+  )
+}
+
+function Marca({ marcado }: { marcado: boolean }) {
+  return (
+    <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center self-center rounded-md border ${marcado ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white'}`}>
+      {marcado && <Check className="h-3.5 w-3.5" />}
+    </span>
+  )
+}
+
+function MoverPara({
+  pastas,
+  bloqueadas,
+  atual,
+  movendo,
+  erro,
+  onEscolher,
+  onNovaPasta,
+  onClose,
+}: {
+  pastas: Pasta[]
+  bloqueadas: Set<string>
+  atual: string | null
+  movendo: boolean
+  erro: string | null
+  onEscolher: (destino: string | null) => void
+  onNovaPasta: () => void
+  onClose: () => void
+}) {
+  const opcoes = [{ value: '', label: 'Projetos (fora de pastas)' }, ...opcoesPastas(pastas, bloqueadas)]
+  return (
+    <Modal titulo="Mover para…" onClose={onClose}>
+      <div className="space-y-1">
+        {opcoes.map((o) => {
+          const aqui = (o.value || null) === atual
+          return (
+            <button
+              key={o.value || 'raiz'}
+              type="button"
+              disabled={movendo}
+              onClick={() => onEscolher(o.value || null)}
+              className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+            >
+              {o.value ? <Folder className="h-4 w-4 shrink-0 text-amber-600" /> : <Box className="h-4 w-4 shrink-0 text-slate-500" />}
+              <span className="flex-1 whitespace-pre">{o.label}</span>
+              {aqui && <span className="text-xs text-slate-400">pasta atual</span>}
+            </button>
+          )
+        })}
+        <button type="button" className="btn-ghost btn-sm mt-2" onClick={onNovaPasta}>
+          <FolderPlus className="h-3.5 w-3.5" /> Nova pasta
+        </button>
+        <Erro>{erro}</Erro>
+      </div>
+    </Modal>
   )
 }
 
