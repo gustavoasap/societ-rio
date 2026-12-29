@@ -80,6 +80,21 @@ export interface Projeto {
   criado_em?: string
 }
 
+/** Parte de um projeto de montar, impressa separadamente. */
+export interface ProjetoParte {
+  id: string
+  projeto_id: string
+  nome: string
+  ordem: number
+  /** tempo de UMA mesa desta parte */
+  tempo_min: number | null
+  /** quantas saem numa mesa */
+  pecas_por_mesa: number
+  /** quantas o produto leva */
+  por_produto: number
+  arquivo_nome: string | null
+}
+
 export interface ProjetoMaterial {
   id: string
   projeto_id: string
@@ -87,6 +102,8 @@ export interface ProjetoMaterial {
   material_id: string | null
   quantidade: number
   ordem: number
+  /** parte do projeto de montar (vazio = projeto inteiro) */
+  parte_id?: string | null
 }
 
 export interface ProjetoArquivo {
@@ -127,6 +144,8 @@ export interface Impressao {
   observacao: string | null
   /** ordem manual dentro do dia (1 = primeira); vazio = ordem de registro */
   sequencia?: number | null
+  /** parte impressa (projeto de montar); vazio = produto inteiro */
+  parte_id?: string | null
   criado_em?: string
 }
 
@@ -248,6 +267,7 @@ export interface BaseI3D {
   compraItens: CompraItem[]
   projetos: Projeto[]
   projetoMateriais: ProjetoMaterial[]
+  partes: ProjetoParte[]
   arquivos: ProjetoArquivo[]
   pastas: Pasta[]
   icones: IconeSalvo[]

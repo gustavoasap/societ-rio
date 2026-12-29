@@ -155,13 +155,21 @@ export function custoMedioFilamentos(materiais: BaseI3D['materiais'] | undefined
   return cms.length ? cms.reduce((s, v) => s + v, 0) / cms.length : null
 }
 
-/** Custo estimado de material de UMA impressão do projeto, pelo custo médio atual. Cores sem filamento definido usam o custo médio do filamento em estoque. */
-export function custoMaterialProjeto(projetoId: string, b: Pick<BaseI3D, 'projetoMateriais'> & Partial<Pick<BaseI3D, 'materiais'>>, estoque: Estoque) {
+/** Custo estimado de material de UMA impressão do projeto, pelo custo médio atual. Cores sem filamento definido usam o custo médio do filamento em estoque.
+ * Projeto de montar: custo de UM produto = soma, por parte, do custo da mesa ÷ peças por mesa × quantas o produto leva. */
+export function custoMaterialProjeto(projetoId: string, b: Pick<BaseI3D, 'projetoMateriais'> & Partial<Pick<BaseI3D, 'materiais' | 'partes'>>, estoque: Estoque) {
   let total = 0
   let completo = true
   let mediaGeral: number | null | undefined
+  const partes = new Map((b.partes ?? []).filter((p) => p.projeto_id === projetoId).map((p) => [p.id, p]))
   for (const pm of b.projetoMateriais) {
     if (pm.projeto_id !== projetoId) continue
+    let fator = 1
+    if (partes.size) {
+      const parte = pm.parte_id ? partes.get(pm.parte_id) : undefined
+      if (!parte) continue
+      fator = parte.por_produto / (parte.pecas_por_mesa || 1)
+    }
     let cm: number | null | undefined
     if (pm.material_id) cm = estoque.materiais.get(pm.material_id)?.custoMedio
     else {
@@ -169,13 +177,16 @@ export function custoMaterialProjeto(projetoId: string, b: Pick<BaseI3D, 'projet
       cm = mediaGeral
     }
     if (cm === null || cm === undefined) completo = false
-    else total += cm * pm.quantidade
+    else total += cm * pm.quantidade * fator
   }
   return { porImpressao: total, completo }
 }
 
+/** Partes de um projeto de montar, na ordem. */
+export const partesDoProjeto = (projetoId: string, b: Partial<Pick<BaseI3D, 'partes'>>) => (b.partes ?? []).filter((p) => p.projeto_id === projetoId).sort((a, c) => a.ordem - c.ordem)
+
 /** Custo de material de UMA peça do projeto: custo médio das peças prontas ou, sem produção, a estimativa pelo filamento. */
-export function custoPecaProjeto(projetoId: string, b: Pick<BaseI3D, 'projetoMateriais' | 'projetos'> & Partial<Pick<BaseI3D, 'materiais'>>, estoque: Estoque, produtos?: Produtos) {
+export function custoPecaProjeto(projetoId: string, b: Pick<BaseI3D, 'projetoMateriais' | 'projetos'> & Partial<Pick<BaseI3D, 'materiais' | 'partes'>>, estoque: Estoque, produtos?: Produtos) {
   const pronto = produtos?.projetos.get(projetoId)?.custoMedio
   if (pronto !== null && pronto !== undefined) return pronto
   const un = b.projetos.find((p) => p.id === projetoId)?.unidades_por_impressao || 1
@@ -183,7 +194,7 @@ export function custoPecaProjeto(projetoId: string, b: Pick<BaseI3D, 'projetoMat
 }
 
 /** Custo, tempo e acabamento de UM kit (soma dos componentes) e quantos kits dá para montar com as peças prontas. */
-export function resumoKit(kitId: string, b: Pick<BaseI3D, 'kitItens' | 'projetos' | 'projetoMateriais'> & Partial<Pick<BaseI3D, 'materiais'>>, estoque: Estoque, produtos?: Produtos) {
+export function resumoKit(kitId: string, b: Pick<BaseI3D, 'kitItens' | 'projetos' | 'projetoMateriais'> & Partial<Pick<BaseI3D, 'materiais' | 'partes'>>, estoque: Estoque, produtos?: Produtos) {
   let custo = 0
   let minutos = 0
   let posProcesso = 0
@@ -201,9 +212,17 @@ export function resumoKit(kitId: string, b: Pick<BaseI3D, 'kitItens' | 'projetos
   return { custo, minutos, posProcesso, montaveis: itens.length && Number.isFinite(montaveis) ? montaveis : 0, itens }
 }
 
-export function gramasProjeto(projetoId: string, b: Pick<BaseI3D, 'projetoMateriais' | 'materiais'>) {
+/** Gramas de filamento de uma impressão do projeto (projeto de montar: de UM produto, somando as partes). */
+export function gramasProjeto(projetoId: string, b: Pick<BaseI3D, 'projetoMateriais' | 'materiais'> & Partial<Pick<BaseI3D, 'partes'>>) {
   const filamentos = new Set(b.materiais.filter((m) => m.categoria === 'filamento').map((m) => m.id))
-  return b.projetoMateriais.filter((pm) => pm.projeto_id === projetoId && (!pm.material_id || filamentos.has(pm.material_id))).reduce((s, pm) => s + pm.quantidade, 0)
+  const partes = new Map(partesDoProjeto(projetoId, b).map((p) => [p.id, p]))
+  return b.projetoMateriais
+    .filter((pm) => pm.projeto_id === projetoId && (!pm.material_id || filamentos.has(pm.material_id)))
+    .reduce((s, pm) => {
+      if (!partes.size) return s + pm.quantidade
+      const parte = pm.parte_id ? partes.get(pm.parte_id) : undefined
+      return parte ? s + (pm.quantidade * parte.por_produto) / (parte.pecas_por_mesa || 1) : s
+    }, 0)
 }
 
 // ---------------------------------------------------------------- tipo de cada impressão
@@ -230,20 +249,31 @@ export interface PosicaoProduto {
   custoMedio: number | null
 }
 
+/** Partes impressas de projetos de montar, ainda não montadas num produto. */
+export interface PosicaoParte {
+  produzido: number
+  saldo: number
+  valor: number
+}
+
 export interface Produtos {
   projetos: Map<string, PosicaoProduto>
+  /** estoque de partes aguardando montagem (id da parte → posição) */
+  partes: Map<string, PosicaoParte>
   /** custo de cada item vendido (id do item → R$) */
   cmvItem: Map<string, number>
   /** itens vendidos sem peça produzida antes: custo pela estimativa do projeto */
   estimados: Set<string>
 }
 
-export function calcularProdutos(b: Pick<BaseI3D, 'impressoes' | 'vendas' | 'vendaItens' | 'projetos' | 'projetoMateriais' | 'kitItens' | 'tiposImpressao'> & Partial<Pick<BaseI3D, 'materiais'>>, estoque: Estoque): Produtos {
-  type Ev = { data: string; ordem: number; criado: string; projeto: string; tipo: 'entrada' | 'saida'; qtd: number; valor: number; ref: string }
+export function calcularProdutos(b: Pick<BaseI3D, 'impressoes' | 'vendas' | 'vendaItens' | 'projetos' | 'projetoMateriais' | 'kitItens' | 'tiposImpressao'> & Partial<Pick<BaseI3D, 'materiais' | 'partes'>>, estoque: Estoque): Produtos {
+  type Ev = { data: string; ordem: number; criado: string; projeto: string; tipo: 'entrada' | 'saida'; qtd: number; valor: number; ref: string; parte?: string }
   const ev: Ev[] = []
+  const todasPartes = new Map((b.partes ?? []).map((p) => [p.id, p]))
   for (const i of b.impressoes) {
     if (!tipoImpressao(i, b.tiposImpressao).vende || !i.projeto_id || i.quantidade <= 0) continue
-    ev.push({ data: i.data, ordem: 0, criado: i.criado_em ?? '', projeto: i.projeto_id, tipo: 'entrada', qtd: i.quantidade, valor: estoque.custoImpressao.get(i.id) ?? 0, ref: i.id })
+    const parte = i.parte_id && todasPartes.get(i.parte_id)?.projeto_id === i.projeto_id ? i.parte_id : undefined
+    ev.push({ data: i.data, ordem: 0, criado: i.criado_em ?? '', projeto: i.projeto_id, tipo: 'entrada', qtd: i.quantidade, valor: estoque.custoImpressao.get(i.id) ?? 0, ref: i.id, parte })
   }
   const vendas = new Map(b.vendas.map((v) => [v.id, v]))
   for (const it of b.vendaItens) {
@@ -263,22 +293,48 @@ export function calcularProdutos(b: Pick<BaseI3D, 'impressoes' | 'vendas' | 'ven
   const estimados = new Set<string>()
   const unidades = new Map(b.projetos.map((p) => [p.id, p.unidades_por_impressao || 1]))
 
+  const partes = new Map<string, PosicaoParte>()
+  const entrada = (p: PosicaoProduto, qtd: number, valor: number) => {
+    p.produzido += qtd
+    if (p.saldo < 0) {
+      p.saldo += qtd
+      p.valor = p.saldo > 0 ? (p.saldo * valor) / qtd : 0
+    } else {
+      p.saldo += qtd
+      p.valor += valor
+    }
+    p.custoMedio = p.saldo > 0 ? p.valor / p.saldo : valor / qtd
+  }
+
   for (const e of ev) {
     let p = projetos.get(e.projeto)
     if (!p) {
       p = { produzido: 0, vendido: 0, saldo: 0, valor: 0, custoMedio: null }
       projetos.set(e.projeto, p)
     }
-    if (e.tipo === 'entrada') {
-      p.produzido += e.qtd
-      if (p.saldo < 0) {
-        p.saldo += e.qtd
-        p.valor = p.saldo > 0 ? (p.saldo * e.valor) / e.qtd : 0
-      } else {
-        p.saldo += e.qtd
-        p.valor += e.valor
+    if (e.tipo === 'entrada' && e.parte) {
+      // parte impressa: vai para o estoque de partes; com todas as partes de um produto, ele é montado
+      const pp = partes.get(e.parte) ?? { produzido: 0, saldo: 0, valor: 0 }
+      pp.produzido += e.qtd
+      pp.saldo += e.qtd
+      pp.valor += e.valor
+      partes.set(e.parte, pp)
+      const lista = partesDoProjeto(e.projeto, b)
+      const montaveis = Math.min(...lista.map((x) => Math.floor((partes.get(x.id)?.saldo ?? 0) / x.por_produto)))
+      if (lista.length && montaveis > 0) {
+        let valor = 0
+        for (const x of lista) {
+          const px = partes.get(x.id)!
+          const usar = x.por_produto * montaveis
+          const v = (px.valor / px.saldo) * usar
+          valor += v
+          px.saldo -= usar
+          px.valor = px.saldo > 0 ? px.valor - v : 0
+        }
+        entrada(p, montaveis, valor)
       }
-      p.custoMedio = p.saldo > 0 ? p.valor / p.saldo : e.valor / e.qtd
+    } else if (e.tipo === 'entrada') {
+      entrada(p, e.qtd, e.valor)
     } else {
       p.vendido += e.qtd
       let unit: number
@@ -299,7 +355,7 @@ export function calcularProdutos(b: Pick<BaseI3D, 'impressoes' | 'vendas' | 'ven
     }
   }
   for (const p of projetos.values()) p.valor = Math.max(0, p.valor)
-  return { projetos, cmvItem, estimados }
+  return { projetos, partes, cmvItem, estimados }
 }
 
 // ---------------------------------------------------------------- resultado de cada venda

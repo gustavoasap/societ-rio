@@ -4,10 +4,10 @@ import { Campo, CampoValor, Erro, Modal, Segmentado, Selecao } from '../componen
 import { hoje } from '../lib/datas'
 import { moeda } from '../lib/formato'
 import { opcoesPastas, comDescendentes, nomeCaminho } from '../lib/i3d/pastas'
-import { custoDasLinhas, custoMaterialProjeto, custoMedioFilamentos, custoPecaProjeto, duracao, quantidadeTexto, resumoKit, tipoImpressao } from '../lib/i3d/calculos'
+import { custoDasLinhas, custoMaterialProjeto, custoMedioFilamentos, custoPecaProjeto, partesDoProjeto, duracao, quantidadeTexto, resumoKit, tipoImpressao } from '../lib/i3d/calculos'
 import { apagarArquivos, avisarMudanca, enviarArquivo, excluirI3D, reduzirFoto, salvarI3D, substituirFilhos } from '../lib/i3d/dados'
 import { distanciaCor, ler3MF, type Info3MF } from '../lib/i3d/tresmf'
-import type { Pasta, TipoImpressao, Canal, CategoriaMaterial, Compra, Despesa, Equipamento, Impressao, Kit, Material, Projeto, Venda } from '../lib/i3d/tipos'
+import type { ProjetoParte, Pasta, TipoImpressao, Canal, CategoriaMaterial, Compra, Despesa, Equipamento, Impressao, Kit, Material, Projeto, Venda } from '../lib/i3d/tipos'
 import { CampoNumero, Cor, EditorMateriais, Foto, corTipo, efeitoTipo, rotuloMaterial, useUrl, type LinhaMaterial } from './comum'
 import { CORES_PASTA, Icone, IconePasta, buscarIcones, corPasta, iconeValido } from './icones'
 import { porId, useI3D, type FormI3D } from './contexto'
@@ -497,6 +497,75 @@ function FormEquipamento({ equipamento: eq, onClose }: { equipamento?: Equipamen
 
 // ------------------------------------------------------------------ projeto
 
+interface ParteForm {
+  id?: string
+  chave: string
+  nome: string
+  arquivo: string
+  horas: number | null
+  minutos: number | null
+  pecas: number | null
+  porProduto: number | null
+  linhas: LinhaMaterial[]
+}
+
+const novaParte = (n: number): ParteForm => ({ chave: crypto.randomUUID(), nome: `Parte ${n}`, arquivo: '', horas: null, minutos: null, pecas: 1, porProduto: 1, linhas: [] })
+const nomeDoArquivo = (n: string) => n.replace(/(\.gcode)?\.3mf$/i, '').replace(/[_-]+/g, ' ').trim() || n
+
+function EditorParte({ parte, numero, arquivos, usada, onChange, onRemover }: { parte: ParteForm; numero: number; arquivos: string[]; usada: boolean; onChange: (v: Partial<ParteForm>) => void; onRemover: () => void }) {
+  const { b, estoque } = useI3D()
+  const custoMesa = parte.linhas.reduce((s, l) => s + (l.material_id ? (estoque.materiais.get(l.material_id)?.custoMedio ?? 0) : (custoMedioFilamentos(b.materiais, estoque) ?? 0)) * (l.quantidade ?? 0), 0)
+  const pecas = Math.max(1, parte.pecas ?? 1)
+  const opcoesArq = [...new Set([...arquivos, ...(parte.arquivo ? [parte.arquivo] : [])])].map((a) => ({ value: a, label: a }))
+  return (
+    <div className="space-y-3 rounded-xl border border-slate-200 p-3">
+      <div className="flex items-center gap-2">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600">{numero}</span>
+        <input className="input" value={parte.nome} onChange={(e) => onChange({ nome: e.target.value })} placeholder="Nome da parte (ex.: Base, Tampa, Perna)" aria-label="Nome da parte" />
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => (usada ? alert('Esta parte já tem impressões registradas e não pode ser excluída.') : onRemover())}
+          aria-label="Remover parte"
+          title={usada ? 'Já tem impressões registradas' : 'Remover parte'}
+        >
+          <Trash2 className="h-4 w-4" />
+        </button>
+      </div>
+      {opcoesArq.length > 0 && (
+        <Campo label="Arquivo da parte">
+          <Selecao value={parte.arquivo} onChange={(v) => onChange({ arquivo: v })} vazio="—" opcoes={opcoesArq} />
+        </Campo>
+      )}
+      <div className="space-y-2">
+        <div className="text-xs font-medium text-slate-600">Filamento de uma mesa desta parte</div>
+        <EditorMateriais cores="projeto" linhas={parte.linhas} onChange={(l) => onChange({ linhas: l })} materiais={b.materiais} tipos={b.tipos} />
+      </div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <div className="col-span-2 sm:col-span-1">
+          <Campo label="Tempo da mesa">
+            <div className="grid grid-cols-2 gap-1.5">
+              <CampoNumero valor={parte.horas} onChange={(v) => onChange({ horas: v })} sufixo="h" inteiro />
+              <CampoNumero valor={parte.minutos} onChange={(v) => onChange({ minutos: v })} sufixo="min" inteiro />
+            </div>
+          </Campo>
+        </div>
+        <Campo label="Saem por mesa">
+          <CampoNumero valor={parte.pecas} onChange={(v) => onChange({ pecas: v })} sufixo="un" inteiro />
+        </Campo>
+        <Campo label="O produto leva">
+          <CampoNumero valor={parte.porProduto} onChange={(v) => onChange({ porProduto: v })} sufixo="un" inteiro />
+        </Campo>
+      </div>
+      {custoMesa > 0 && (
+        <p className="text-xs text-slate-500">
+          {moeda(custoMesa)} por mesa{pecas > 1 ? ` · ${moeda(custoMesa / pecas)} por peça` : ''} · {moeda((custoMesa / pecas) * Math.max(1, parte.porProduto ?? 1))} por produto
+        </p>
+      )}
+    </div>
+  )
+}
+
 export const LICENCAS = ['Projeto próprio', 'Uso comercial permitido', 'Somente uso pessoal', 'Verificar licença']
 
 function FormProjeto({ projeto, pastaId, onClose }: { projeto?: Projeto; pastaId?: string | null; onClose: () => void }) {
@@ -517,22 +586,43 @@ function FormProjeto({ projeto, pastaId, onClose }: { projeto?: Projeto; pastaId
   const [novos, setNovos] = useState<File[]>([])
   const [removidos, setRemovidos] = useState<string[]>([])
   const [lido, setLido] = useState<{ nome: string; info: Info3MF; aplicado: boolean } | null>(null)
-  const { salvando, erro, rodar } = useEnvio(onClose)
+  const partesSalvas = projeto ? partesDoProjeto(projeto.id, b) : []
+  const [partes, setPartes] = useState<ParteForm[]>(() =>
+    partesSalvas.map((x) => ({
+      id: x.id,
+      chave: x.id,
+      nome: x.nome,
+      arquivo: x.arquivo_nome ?? '',
+      horas: x.tempo_min ? Math.floor(x.tempo_min / 60) : null,
+      minutos: x.tempo_min ? x.tempo_min % 60 : null,
+      pecas: x.pecas_por_mesa,
+      porProduto: x.por_produto,
+      linhas: b.projetoMateriais.filter((m) => m.parte_id === x.id).map((m) => ({ material_id: m.material_id ?? '', quantidade: m.quantidade })),
+    })),
+  )
+  const montar = partes.length > 0
+  const partesUsadas = new Set(b.impressoes.map((i) => i.parte_id).filter(Boolean) as string[])
+  const [varios3mf, setVarios3mf] = useState<{ nome: string; info: Info3MF }[] | null>(null)
+  const [avisoPartes, setAvisoPartes] = useState<string | null>(null)
+  const { salvando, erro, setErro, rodar } = useEnvio(onClose)
   const refFoto = useRef<HTMLInputElement>(null)
   const refArq = useRef<HTMLInputElement>(null)
   const existentes = projeto ? b.arquivos.filter((a) => a.projeto_id === projeto.id && !removidos.includes(a.id)) : []
 
   const tempoMin = (horas ?? 0) * 60 + (minutos ?? 0)
   const custo = useMemo(() => {
+    if (partes.length) {
+      const ps: ProjetoParte[] = partes.map((x, i) => ({ id: x.chave, projeto_id: 'x', nome: x.nome, ordem: i, tempo_min: null, pecas_por_mesa: Math.max(1, x.pecas ?? 1), por_produto: Math.max(1, x.porProduto ?? 1), arquivo_nome: null }))
+      const pm = partes.flatMap((x) => x.linhas.filter((l) => l.quantidade).map((l, i) => ({ id: `${x.chave}-${i}`, projeto_id: 'x', material_id: l.material_id || null, quantidade: l.quantidade!, ordem: i, parte_id: x.chave })))
+      return custoMaterialProjeto('x', { projetoMateriais: pm, materiais: b.materiais, partes: ps }, estoque)
+    }
     const pm = linhas.filter((l) => l.quantidade).map((l, i) => ({ id: String(i), projeto_id: 'x', material_id: l.material_id || null, quantidade: l.quantidade!, ordem: i }))
     return custoMaterialProjeto('x', { projetoMateriais: pm, materiais: b.materiais }, estoque)
-  }, [linhas, estoque, b.materiais])
+  }, [linhas, partes, estoque, b.materiais])
+  // projeto de montar: tempo de UM produto (soma das partes)
+  const tempoPartes = Math.round(partes.reduce((s, x) => s + (((x.horas ?? 0) * 60 + (x.minutos ?? 0)) / Math.max(1, x.pecas ?? 1)) * Math.max(1, x.porProduto ?? 1), 0))
 
-  function aplicar(info: Info3MF) {
-    if (info.minutos) {
-      setHoras(Math.floor(info.minutos / 60))
-      setMinutos(info.minutos % 60)
-    }
+  function linhasDo3MF(info: Info3MF): LinhaMaterial[] {
     const usados = new Set<string>()
     const filamentos = b.materiais.filter((m) => m.categoria === 'filamento' && m.ativo)
     const tipoDe = (m: Material) => b.tipos.find((t) => t.id === m.tipo_id)?.nome.toLowerCase() ?? ''
@@ -546,6 +636,15 @@ function FormProjeto({ projeto, pastaId, onClose }: { projeto?: Projeto; pastaId
       if (escolha) usados.add(escolha)
       return { material_id: escolha, quantidade: f.gramas }
     })
+    return novasLinhas
+  }
+
+  function aplicar(info: Info3MF) {
+    if (info.minutos) {
+      setHoras(Math.floor(info.minutos / 60))
+      setMinutos(info.minutos % 60)
+    }
+    const novasLinhas = linhasDo3MF(info)
     if (novasLinhas.length) setLinhas(novasLinhas)
     if (info.miniatura && !foto && !projeto?.foto) setFoto({ blob: info.miniatura, url: URL.createObjectURL(info.miniatura) })
   }
@@ -553,15 +652,58 @@ function FormProjeto({ projeto, pastaId, onClose }: { projeto?: Projeto; pastaId
   async function escolherArquivos(lista: FileList | null) {
     const arqs = [...(lista ?? [])]
     setNovos((n) => [...n, ...arqs])
+    const lidos: { nome: string; info: Info3MF }[] = []
     for (const a of arqs) {
       if (!/\.3mf$/i.test(a.name)) continue
       const info = await ler3MF(a)
-      if (!info) continue
-      const vazio = linhas.length === 0 && !tempoMin
-      setLido({ nome: a.name, info, aplicado: vazio })
-      if (vazio) aplicar(info)
-      break
+      if (info) lidos.push({ nome: a.name, info })
     }
+    if (!lidos.length) return
+    if (montar) return criarPartes(lidos)
+    if (lidos.length > 1) return setVarios3mf(lidos)
+    const { nome: n3, info } = lidos[0]
+    const vazio = linhas.length === 0 && !tempoMin
+    setLido({ nome: n3, info, aplicado: vazio })
+    if (vazio) aplicar(info)
+  }
+
+  /** Uma parte para cada 3MF (preenche primeiro as partes ainda vazias). */
+  function criarPartes(lidos: { nome: string; info: Info3MF }[], base: ParteForm[] = partes) {
+    const lista = [...base]
+    for (const { nome: arq, info } of lidos) {
+      const dados: Partial<ParteForm> = {
+        nome: nomeDoArquivo(arq),
+        arquivo: arq,
+        ...(info.fatiado ? { linhas: linhasDo3MF(info), horas: info.minutos ? Math.floor(info.minutos / 60) : null, minutos: info.minutos ? info.minutos % 60 : null } : {}),
+      }
+      const vazia = lista.findIndex((x) => !x.arquivo && !x.linhas.some((l) => l.quantidade) && !x.horas && !x.minutos)
+      if (vazia >= 0) lista[vazia] = { ...lista[vazia], ...dados, nome: /^Parte \d+$/.test(lista[vazia].nome) ? dados.nome! : lista[vazia].nome }
+      else lista.push({ ...novaParte(lista.length + 1), ...dados })
+    }
+    setPartes(lista)
+    const semDados = lidos.filter((l) => !l.info.fatiado).length
+    setAvisoPartes(`${lidos.length === 1 ? 'Uma parte preenchida' : `${lidos.length} partes preenchidas`} pelos arquivos. Confira o filamento de cada cor.${semDados ? ` ${semDados} ${semDados === 1 ? 'arquivo não está fatiado' : 'arquivos não estão fatiados'}: informe gramas e tempo à mão.` : ''}`)
+    if (lidos.find((l) => l.info.miniatura) && !foto && !projeto?.foto) {
+      const mini = lidos.find((l) => l.info.miniatura)!.info.miniatura!
+      setFoto({ blob: mini, url: URL.createObjectURL(mini) })
+    }
+  }
+
+  function ligarMontar() {
+    const primeira: ParteForm = { ...novaParte(1), horas, minutos, pecas: unidades ?? 1, linhas: linhas.map((l) => ({ ...l })) }
+    setPartes([primeira, novaParte(2)])
+    setLido(null)
+  }
+
+  function desligarMontar() {
+    if (partes.some((x) => x.id && partesUsadas.has(x.id))) return setErro('Este projeto já tem impressões de partes: para deixar de ser de montar, exclua essas impressões primeiro.')
+    if (!confirm('Deixar de ser um projeto de montar? Fica só o filamento e o tempo da primeira parte.')) return
+    const p0 = partes[0]
+    setLinhas(p0.linhas)
+    setHoras(p0.horas)
+    setMinutos(p0.minutos)
+    setUnidades(p0.pecas ?? 1)
+    setPartes([])
   }
 
   function enviar(e: FormEvent) {
@@ -573,8 +715,8 @@ function FormProjeto({ projeto, pastaId, onClose }: { projeto?: Projeto; pastaId
         {
           nome: nome.trim(),
           descricao: vazioParaNull(descricao),
-          tempo_min: tempoMin || null,
-          unidades_por_impressao: Math.max(1, unidades ?? 1),
+          tempo_min: (montar ? tempoPartes : tempoMin) || null,
+          unidades_por_impressao: montar ? 1 : Math.max(1, unidades ?? 1),
           pos_processo_min: pos ?? 0,
           preco_venda: preco,
           origem_url: vazioParaNull(origem),
@@ -600,11 +742,26 @@ function FormProjeto({ projeto, pastaId, onClose }: { projeto?: Projeto; pastaId
         await apagarArquivos(sair.map((a) => a.caminho))
         for (const a of sair) await excluirI3D('i3d_projeto_arquivos', a.id)
       }
+      // partes: grava/atualiza as do formulário e exclui as removidas
+      const idsParte = new Map<string, string>()
+      for (const [i, x] of partes.entries()) {
+        const salvo = await salvarI3D(
+          'i3d_projeto_partes',
+          x.id ?? null,
+          { projeto_id: p.id, nome: x.nome.trim() || `Parte ${i + 1}`, ordem: i, tempo_min: (x.horas ?? 0) * 60 + (x.minutos ?? 0) || null, pecas_por_mesa: Math.max(1, x.pecas ?? 1), por_produto: Math.max(1, x.porProduto ?? 1), arquivo_nome: x.arquivo || null },
+          false,
+        )
+        idsParte.set(x.chave, salvo.id)
+      }
+      for (const x of partesSalvas) if (!partes.some((f) => f.id === x.id)) await excluirI3D('i3d_projeto_partes', x.id)
+      const materiais = montar
+        ? partes.flatMap((x) => x.linhas.filter((l) => (l.quantidade ?? 0) > 0).map((l) => ({ material_id: l.material_id || null, quantidade: l.quantidade!, parte_id: idsParte.get(x.chave)! })))
+        : linhas.filter((l) => (l.quantidade ?? 0) > 0).map((l) => ({ material_id: l.material_id || null, quantidade: l.quantidade!, parte_id: null }))
       await substituirFilhos(
         'i3d_projeto_materiais',
         'projeto_id',
         p.id,
-        linhas.filter((l) => (l.quantidade ?? 0) > 0).map((l, i) => ({ material_id: l.material_id || null, quantidade: l.quantidade!, ordem: i })),
+        materiais.map((m, i) => ({ ...m, ordem: i })),
       )
       avisarMudanca()
     })
@@ -718,6 +875,61 @@ function FormProjeto({ projeto, pastaId, onClose }: { projeto?: Projeto; pastaId
           )}
         </div>
 
+        {varios3mf && !montar && (
+          <div className="rounded-lg border border-azul-200 bg-azul-50 px-3 py-2 text-sm text-azul-900">
+            <div className="flex items-start gap-2">
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="min-w-0 flex-1">
+                Você anexou {varios3mf.length} arquivos 3MF. É um projeto de montar, com uma parte em cada arquivo?
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="btn-primary btn-sm"
+                    onClick={() => {
+                      criarPartes(varios3mf, [])
+                      setVarios3mf(null)
+                    }}
+                  >
+                    Sim, criar uma parte para cada arquivo
+                  </button>
+                  <button type="button" className="btn-ghost btn-sm" onClick={() => setVarios3mf(null)}>
+                    Não
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <label className="flex items-start gap-2 rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-700">
+          <input type="checkbox" className="mt-0.5" checked={montar} onChange={(e) => (e.target.checked ? ligarMontar() : desligarMontar())} />
+          <span>
+            <b className="font-medium text-slate-900">É de montar</b>
+            <span className="block text-xs text-slate-500">Várias partes impressas separadas (cada uma com seu arquivo, filamento e tempo). O produto fica pronto no estoque quando há todas as partes.</span>
+          </span>
+        </label>
+
+        {montar ? (
+          <div className="space-y-3">
+            {avisoPartes && <p className="rounded-lg bg-azul-50 px-3 py-2 text-xs text-azul-900">{avisoPartes}</p>}
+            {partes.map((x, i) => (
+              <EditorParte
+                key={x.chave}
+                parte={x}
+                numero={i + 1}
+                arquivos={[...existentes.map((a) => a.nome), ...novos.map((a) => a.name)]}
+                usada={!!x.id && partesUsadas.has(x.id)}
+                onChange={(v) => setPartes(partes.map((y) => (y.chave === x.chave ? { ...y, ...v } : y)))}
+                onRemover={() => setPartes(partes.filter((y) => y.chave !== x.chave))}
+              />
+            ))}
+            <button type="button" className="btn-secondary btn-sm" onClick={() => setPartes([...partes, novaParte(partes.length + 1)])}>
+              <Plus className="h-3.5 w-3.5" /> Adicionar parte
+            </button>
+            <p className="text-xs text-slate-500">Dica: anexe um 3MF fatiado de cada parte e eu crio as partes com cores, gramas e tempo.</p>
+          </div>
+        ) : (
+        <>
         {/* filamento */}
         <div className="space-y-2">
           <div className="text-xs font-medium text-slate-600">Filamento por impressão (gramas de cada cor)</div>
@@ -749,23 +961,29 @@ function FormProjeto({ projeto, pastaId, onClose }: { projeto?: Projeto; pastaId
           <Campo label="Peças por impressão" dica="Quantas saem de uma vez na mesa.">
             <CampoNumero valor={unidades} onChange={setUnidades} sufixo="un" inteiro />
           </Campo>
-          <Campo label="Acabamento por peça" dica="Tempo seu para tirar suportes, lixar, montar.">
+        </Grade>
+        </>
+        )}
+
+        <Grade>
+          <Campo label={montar ? 'Acabamento e montagem por produto' : 'Acabamento por peça'} dica="Tempo seu para tirar suportes, lixar, montar.">
             <CampoNumero valor={pos} onChange={setPos} sufixo="min" inteiro />
           </Campo>
-          <Campo label="Preço de venda (por peça)" dica="Opcional. Use a Precificação para calcular.">
+          <Campo label={montar ? 'Preço de venda (por produto)' : 'Preço de venda (por peça)'} dica="Opcional. Use a Precificação para calcular.">
             <CampoValor valor={preco} onChange={setPreco} />
           </Campo>
         </Grade>
 
         <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
-          Custo de material: <b className="text-slate-900">{moeda(custo.porImpressao)}</b> por impressão
-          {(unidades ?? 1) > 1 && (
+          Custo de material: <b className="text-slate-900">{moeda(custo.porImpressao)}</b> {montar ? 'por produto montado' : 'por impressão'}
+          {montar && tempoPartes > 0 && <> · {duracao(tempoPartes)} de impressora por produto</>}
+          {!montar && (unidades ?? 1) > 1 && (
             <>
               {' '}
               · <b className="text-slate-900">{moeda(porUnidade(custo.porImpressao))}</b> por peça
             </>
           )}
-          {!custo.completo && linhas.some((l) => l.material_id) && <span className="block text-xs text-amber-700">Algum material ainda não tem compra registrada: o custo está incompleto.</span>}
+          {!custo.completo && (montar ? partes.some((x) => x.linhas.some((l) => l.material_id)) : linhas.some((l) => l.material_id)) && <span className="block text-xs text-amber-700">Algum material ainda não tem compra registrada: o custo está incompleto.</span>}
         </div>
 
         <Grade>
@@ -805,17 +1023,30 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
   const [tempo, setTempo] = useState<number | null>(impressao?.tempo_min ?? null)
   const [obs, setObs] = useState(impressao?.observacao ?? '')
   const [linhas, setLinhas] = useState<LinhaMaterial[] | null>(() => (impressao ? b.impressaoMateriais.filter((m) => m.impressao_id === impressao.id).map((m) => ({ material_id: m.material_id, quantidade: m.quantidade })) : null))
+  const [parteId, setParteId] = useState(impressao?.parte_id ?? '')
   const { salvando, erro, setErro, rodar } = useEnvio(onClose)
 
   const p = projetos.get(projeto)
+  const partes = projeto ? partesDoProjeto(projeto, b) : []
+  const parte = partes.find((x) => x.id === parteId)
   const interno = !tipo.vende && tipo.chave !== 'falha'
   const n = Math.max(1, placas ?? 1)
   // enquanto não mexer, o consumo segue o projeto × nº de impressões
-  const padrao: LinhaMaterial[] = b.projetoMateriais.filter((m) => m.projeto_id === projeto).map((m) => ({ material_id: m.material_id ?? '', quantidade: Math.round(m.quantidade * n * 100) / 100 }))
+  // projeto de montar: uma parte (mesas dela) ou todas as partes (produtos completos)
+  const fatorDe = (parteDaLinha: string | null | undefined) => {
+    if (!partes.length) return 1
+    if (parte) return parteDaLinha === parte.id ? 1 : 0
+    const x = partes.find((y) => y.id === parteDaLinha)
+    return x ? x.por_produto / (x.pecas_por_mesa || 1) : 0
+  }
+  const padrao: LinhaMaterial[] = b.projetoMateriais
+    .filter((m) => m.projeto_id === projeto && fatorDe(m.parte_id) > 0)
+    .map((m) => ({ material_id: m.material_id ?? '', quantidade: Math.round(m.quantidade * fatorDe(m.parte_id) * n * 100) / 100 }))
   const consumo = linhas ?? (projeto ? padrao : [{ material_id: '', quantidade: null }])
   const semPecas = tipo.chave === 'falha' || tipo.chave === 'teste'
-  const qtdFinal = qtd ?? (semPecas || !p ? 0 : (p.unidades_por_impressao ?? 1) * n)
-  const tempoFinal = tempo ?? (p?.tempo_min ? p.tempo_min * n : null)
+  const qtdFinal = qtd ?? (semPecas || !p ? 0 : parte ? parte.pecas_por_mesa * n : (p.unidades_por_impressao ?? 1) * n)
+  const tempoBase = parte ? parte.tempo_min : p?.tempo_min
+  const tempoFinal = tempo ?? (tempoBase ? tempoBase * n : null)
   const custo = consumo.reduce((s, l) => s + (estoque.materiais.get(l.material_id)?.custoMedio ?? 0) * (l.quantidade ?? 0), 0)
   const mats = porId(b.materiais)
   const faltando = consumo.filter((l) => {
@@ -836,7 +1067,7 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
       const i = await salvarI3D(
         'i3d_impressoes',
         impressao?.id,
-        { data, projeto_id: projeto || null, equipamento_id: equip || null, placas: n, quantidade: qtdFinal, tipo_id: tipo.id || null, resultado: tipo.chave ?? 'outro', tempo_min: tempoFinal, observacao: vazioParaNull(obs) },
+        { data, projeto_id: projeto || null, parte_id: (partes.length && parteId) || null, equipamento_id: equip || null, placas: n, quantidade: qtdFinal, tipo_id: tipo.id || null, resultado: tipo.chave ?? 'outro', tempo_min: tempoFinal, observacao: vazioParaNull(obs) },
         false,
       )
       await substituirFilhos('i3d_impressao_materiais', 'impressao_id', i.id, validas.map((l) => ({ material_id: l.material_id, quantidade: l.quantidade! })))
@@ -858,6 +1089,7 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
               value={projeto}
               onChange={(v) => {
                 setProjeto(v)
+                setParteId('')
                 setLinhas(null)
                 setTempo(null)
                 setQtd(null)
@@ -870,6 +1102,21 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
             <input type="date" className="input" required value={data} onChange={(e) => setData(e.target.value)} />
           </Campo>
         </Grade>
+        {partes.length > 0 && (
+          <Campo label="Parte impressa" dica={parte ? `Vai para o estoque de partes; o produto fica pronto quando houver todas as partes.` : 'Todas as partes de uma vez: conta como produtos completos.'}>
+            <Selecao
+              value={parteId}
+              onChange={(v) => {
+                setParteId(v)
+                setLinhas(null)
+                setTempo(null)
+                setQtd(null)
+              }}
+              vazio="Todas as partes (produto completo)"
+              opcoes={partes.map((x) => ({ value: x.id, label: `${x.nome}${x.pecas_por_mesa > 1 ? ` · ${x.pecas_por_mesa} por mesa` : ''}` }))}
+            />
+          </Campo>
+        )}
         <div>
           <div className="mb-1.5 text-xs font-medium text-slate-600">O que foi essa impressão</div>
           <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-0.5 sm:grid-cols-3">
@@ -906,7 +1153,7 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
             />
           </Campo>
           {tipo.chave !== 'teste' && (
-            <Campo label={tipo.chave === 'falha' ? 'Peças aproveitadas' : tipo.vende ? 'Peças boas' : 'Peças'}>
+            <Campo label={parte ? `${tipo.chave === 'falha' ? 'Aproveitadas' : 'Boas'}: ${parte.nome}` : partes.length && tipo.vende ? 'Produtos completos' : tipo.chave === 'falha' ? 'Peças aproveitadas' : tipo.vende ? 'Peças boas' : 'Peças'}>
               <CampoNumero valor={qtdFinal} onChange={setQtd} inteiro sufixo="un" />
             </Campo>
           )}
