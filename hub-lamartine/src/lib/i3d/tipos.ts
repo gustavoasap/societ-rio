@@ -125,6 +125,8 @@ export interface Impressao {
   resultado: string | null
   tempo_min: number | null
   observacao: string | null
+  /** ordem manual dentro do dia (1 = primeira); vazio = ordem de registro */
+  sequencia?: number | null
   criado_em?: string
 }
 
