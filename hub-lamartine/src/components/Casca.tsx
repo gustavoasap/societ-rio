@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeftRight,
   BookOpen,
+  Box,
+  Calculator,
   CalendarDays,
   ChartColumn,
   ChartPie,
@@ -13,16 +15,22 @@ import {
   HeartPulse,
   House,
   Landmark,
+  LayoutDashboard,
   LogOut,
   Monitor,
   Moon,
   PanelLeftClose,
+  Package,
   PanelLeftOpen,
   Plus,
+  Printer,
+  Receipt,
   Repeat,
   Scale,
   Search,
   Settings,
+  ShoppingCart,
+  Store,
   Sun,
   Target,
   Users,
@@ -50,6 +58,7 @@ export interface Destino {
 export const MODULOS: { titulo: string; curto: string; descricao: string; icone: LucideIcon; para?: string }[] = [
   { titulo: 'Assistente financeiro', curto: 'Financeiro', descricao: 'Resumo do mês, meu plano, DRE, cartões, contas, conciliação, orçamento e metas.', icone: Wallet, para: '/financeiro' },
   { titulo: 'Objetivos de vida', curto: 'Objetivos', descricao: 'O que quero conquistar, dividido em etapas.', icone: Flag, para: '/financeiro/objetivos' },
+  { titulo: 'Impressão 3D', curto: 'Impressão 3D', descricao: 'Projetos, compras, estoque, impressões, vendas, precificação e DRE.', icone: Printer, para: '/impressao3d' },
   { titulo: 'Tarefas', curto: 'Tarefas', descricao: 'O que fazer, prazos e prioridades do dia a dia.', icone: CheckSquare },
   { titulo: 'Agenda', curto: 'Agenda', descricao: 'Compromissos e lembretes.', icone: CalendarDays },
   { titulo: 'Saúde e treinos', curto: 'Saúde', descricao: 'Exames, consultas, treinos e hábitos.', icone: HeartPulse },
@@ -74,12 +83,28 @@ export const FINANCEIRO_ITENS: { para: string; label: string; icone: LucideIcon;
   { para: '/ajustes', label: 'Ajustes', icone: Settings, grupo: 'Planejamento', busca: 'categorias nome senha' },
 ]
 
+/** Telas do módulo Impressão 3D (caminhos dentro do módulo). */
+export const I3D_ITENS: { para: string; label: string; icone: LucideIcon; grupo: string; busca?: string }[] = [
+  { para: '/', label: 'Painel', icone: LayoutDashboard, grupo: 'Visão geral', busca: '3d resumo retorno investimento' },
+  { para: '/relatorios', label: 'Relatórios', icone: FileSpreadsheet, grupo: 'Visão geral', busca: '3d dre lucratividade produto venda retorno payback' },
+  { para: '/projetos', label: 'Projetos', icone: Box, grupo: 'Produção', busca: '3d stl 3mf peças modelos' },
+  { para: '/impressoes', label: 'Impressões', icone: Printer, grupo: 'Produção', busca: '3d produtos impressos produção falhas' },
+  { para: '/estoque', label: 'Estoque', icone: Package, grupo: 'Produção', busca: '3d filamento custo médio kardex cmv' },
+  { para: '/compras', label: 'Compras', icone: ShoppingCart, grupo: 'Movimento', busca: '3d filamento impressora equipamento fornecedor' },
+  { para: '/vendas', label: 'Vendas', icone: Store, grupo: 'Movimento', busca: '3d marketplace avulsa clientes' },
+  { para: '/despesas', label: 'Despesas', icone: Receipt, grupo: 'Movimento', busca: '3d anúncios taxas' },
+  { para: '/precificacao', label: 'Precificação', icone: Calculator, grupo: 'Ferramentas', busca: '3d preço margem markup calcular' },
+  { para: '/cadastros', label: 'Cadastros', icone: Settings, grupo: 'Ferramentas', busca: '3d materiais fornecedores tipos canais custos energia' },
+]
+
 const DESTINOS: Destino[] = [
   { para: '/', label: 'Início do hub', icone: House, grupo: 'Hub', busca: 'hoje' },
   ...FINANCEIRO_ITENS.map((i) => ({ ...i, para: resolver(i.para, '/financeiro'), grupo: 'Financeiro' })),
+  ...I3D_ITENS.map((i) => ({ ...i, para: resolver(i.para, '/impressao3d'), grupo: 'Impressão 3D' })),
 ]
 
 const sair = () => supabase.auth.signOut()
+const RAIZES = ['/financeiro', '/impressao3d']
 
 function lerRecolhido() {
   try {
@@ -146,6 +171,8 @@ export function Casca({
   barra,
   secao,
   novoLancamento,
+  acaoPrincipal,
+  acoesBusca,
   children,
 }: {
   nomeCompleto: string
@@ -158,8 +185,12 @@ export function Casca({
   /** itens do módulo aberto, no menu lateral (caminhos absolutos) */
   secao?: { titulo: string; itens: { para: string; label: string; icone: LucideIcon; grupo: string }[] }
   novoLancamento?: () => void
+  /** botão principal do topo no computador e ações extras na busca (⌘K) */
+  acaoPrincipal?: { label: string; agir: () => void }
+  acoesBusca?: { id: string; label: string; icone: LucideIcon; busca?: string; agir: () => void }[]
   children: ReactNode
 }) {
+  const principal = acaoPrincipal ?? (novoLancamento ? { label: 'Novo lançamento', agir: novoLancamento } : undefined)
   const caminho = useCaminho()
   const [recolhido, setRecolhido] = useState(lerRecolhido)
   const [busca, setBusca] = useState(false)
@@ -188,7 +219,8 @@ export function Casca({
     })
   }
 
-  const ativo = (p: string) => (p === '/' ? caminho === '/' : p === '/financeiro' ? caminho === p : caminho === p || caminho.startsWith(`${p}/`))
+  // a raiz de um módulo (resumo/painel) só fica ativa nela mesma; as demais telas também nas subpáginas
+  const ativo = (p: string) => (p === '/' ? caminho === '/' : RAIZES.includes(p) ? caminho === p : caminho === p || caminho.startsWith(`${p}/`))
 
   return (
     <div className={`min-h-dvh lg:grid ${recolhido ? 'lg:grid-cols-[3.5rem_minmax(0,1fr)]' : 'lg:grid-cols-[15rem_minmax(0,1fr)]'}`}>
@@ -225,7 +257,7 @@ export function Casca({
           <Grupo recolhido={recolhido}>Módulos</Grupo>
           {MODULOS.map((m) =>
             m.para ? (
-              <ItemMenu key={m.titulo} para={m.para} label={m.curto} icone={m.icone} ativo={m.para === '/financeiro' ? caminho.startsWith('/financeiro') && !caminho.startsWith('/financeiro/objetivos') : ativo(m.para)} recolhido={recolhido} />
+              <ItemMenu key={m.titulo} para={m.para} label={m.curto} icone={m.icone} ativo={m.para === '/financeiro' ? caminho.startsWith('/financeiro') && !caminho.startsWith('/financeiro/objetivos') : caminho === m.para || caminho.startsWith(`${m.para}/`)} recolhido={recolhido} />
             ) : (
               <span
                 key={m.titulo}
@@ -295,9 +327,9 @@ export function Casca({
               <Search className="h-[1.125rem] w-[1.125rem]" />
             </button>
             {acoes}
-            {novoLancamento && (
-              <button className="btn-primary hidden lg:inline-flex" onClick={novoLancamento}>
-                <Plus className="h-4 w-4" /> Novo lançamento
+            {principal && (
+              <button className="btn-primary hidden lg:inline-flex" onClick={principal.agir}>
+                <Plus className="h-4 w-4" /> {principal.label}
               </button>
             )}
           </div>
@@ -315,7 +347,7 @@ export function Casca({
         </div>
       </nav>
 
-      {busca && <Comandos onClose={() => setBusca(false)} novoLancamento={novoLancamento} />}
+      {busca && <Comandos onClose={() => setBusca(false)} novoLancamento={novoLancamento} extras={acoesBusca} />}
     </div>
   )
 }
@@ -424,7 +456,7 @@ const normalizar = (s: string) =>
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
 
-function Comandos({ onClose, novoLancamento }: { onClose: () => void; novoLancamento?: () => void }) {
+function Comandos({ onClose, novoLancamento, extras }: { onClose: () => void; novoLancamento?: () => void; extras?: { id: string; label: string; icone: LucideIcon; busca?: string; agir: () => void }[] }) {
   const [texto, setTexto] = useState('')
   const [sel, setSel] = useState(0)
   const { definirTema } = useTema()
@@ -433,11 +465,12 @@ function Comandos({ onClose, novoLancamento }: { onClose: () => void; novoLancam
   const comandos = useMemo<Comando[]>(() => {
     const c: Comando[] = []
     if (novoLancamento) c.push({ id: 'novo', label: 'Novo lançamento', grupo: 'Ações', icone: Plus, busca: 'despesa receita criar lançar', agir: novoLancamento })
+    for (const x of extras ?? []) c.push({ ...x, grupo: 'Ações' })
     for (const d of DESTINOS) c.push({ id: d.para, label: d.label, grupo: d.grupo, icone: d.icone, busca: d.busca, agir: () => navegar(d.para) })
     for (const t of TEMAS) c.push({ id: `tema-${t.valor}`, label: `Tema ${t.valor === 'sistema' ? 'automático (do aparelho)' : t.label.toLowerCase()}`, grupo: 'Preferências', icone: t.icone, busca: 'modo escuro claro aparência', agir: () => definirTema(t.valor) })
     c.push({ id: 'sair', label: 'Sair', grupo: 'Preferências', icone: LogOut, busca: 'logout desconectar', agir: sair })
     return c
-  }, [novoLancamento, definirTema])
+  }, [novoLancamento, definirTema, extras])
 
   const filtrados = useMemo(() => {
     const q = normalizar(texto.trim())

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ChevronRight, Download, Ellipsis, Flag, House, LogOut, Share, Wallet, X, type LucideIcon } from 'lucide-react'
+import { ChevronRight, Download, Ellipsis, Flag, House, LogOut, Printer, Share, Wallet, X, type LucideIcon } from 'lucide-react'
 import { Casca, MODULOS, SeletorTema } from '../components/Casca'
 import { Progresso } from '../components/ui'
 import { usePlano } from '../components/usePlano'
@@ -36,6 +36,7 @@ export function Hub({ nomeCompleto }: { nomeCompleto: string }) {
         { label: 'Início', icone: House, para: '/', ativo: true },
         { label: 'Financeiro', icone: Wallet, para: '/financeiro' },
         { label: 'Objetivos', icone: Flag, para: '/financeiro/objetivos' },
+        { label: 'Impressão 3D', icone: Printer, para: '/impressao3d' },
         { label: 'Mais', icone: Ellipsis, onClick: () => setMais(true) },
       ]}
     >
