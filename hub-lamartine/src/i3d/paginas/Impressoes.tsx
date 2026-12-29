@@ -112,7 +112,10 @@ export function Impressoes() {
                 )}
                 <Foto caminho={p?.foto} className="h-11 w-11" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium text-slate-900">{p?.nome ?? i.observacao ?? '—'}</span>
+                  <span className="block truncate text-sm font-medium text-slate-900">
+                    {p?.nome ?? i.observacao ?? '—'}
+                    {i.parte_id && <span className="font-normal text-slate-500"> · {b.partes.find((x) => x.id === i.parte_id)?.nome}</span>}
+                  </span>
                   <span className="block truncate text-xs text-slate-500">
                     {dataBR(i.data)}
                     {i.placas > 1 ? ` · ${i.placas} mesas` : ''}

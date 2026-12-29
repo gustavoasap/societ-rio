@@ -28,6 +28,7 @@ function base(parcial: Partial<BaseI3D> = {}): BaseI3D {
       { id: 'pm1', projeto_id: 'chaveiro', material_id: 'pla-preto', quantidade: 30, ordem: 0 },
       { id: 'pm2', projeto_id: 'chaveiro', material_id: 'pla-branco', quantidade: 10, ordem: 1 },
     ],
+    partes: [],
     arquivos: [],
     pastas: [],
     icones: [],
@@ -254,5 +255,53 @@ describe('precificação', () => {
   it('taxas + margem acima de 100% não têm preço possível', () => {
     const p = precificar({ custoMaterial: 10, minutos: 0, posProcessoMin: 0, potenciaW: 0, custoHoraMaquina: 0, config, canal: { comissao_pct: 80, tarifa_fixa: 0, anuncio_pct: 0, imposto_pct: 0 } })
     expect(p.sugerido).toBeNull()
+  })
+})
+
+describe('projeto de montar (partes)', () => {
+  // banquinho: 1 assento (1 por mesa, 20 g) + 4 pernas (2 por mesa, 10 g por mesa) — PLA a R$ 0,10/g
+  const b = base({
+    compras: [{ id: 'c1', data: '2026-01-01', fornecedor_id: null, frete: 0, desconto: 0, observacao: null }],
+    compraItens: [{ id: 'i1', compra_id: 'c1', material_id: 'pla-preto', quantidade: 1000, valor: 100 }],
+    projetos: [{ id: 'banco', nome: 'Banquinho', pasta_id: null, descricao: null, foto: null, origem_url: null, licenca: null, tempo_min: 100, unidades_por_impressao: 1, pos_processo_min: 0, preco_venda: 20, ativo: true }],
+    partes: [
+      { id: 'assento', projeto_id: 'banco', nome: 'Assento', ordem: 0, tempo_min: 60, pecas_por_mesa: 1, por_produto: 1, arquivo_nome: null },
+      { id: 'perna', projeto_id: 'banco', nome: 'Perna', ordem: 1, tempo_min: 20, pecas_por_mesa: 2, por_produto: 4, arquivo_nome: null },
+    ],
+    projetoMateriais: [
+      { id: 'pa', projeto_id: 'banco', material_id: 'pla-preto', quantidade: 20, ordem: 0, parte_id: 'assento' },
+      { id: 'pp', projeto_id: 'banco', material_id: 'pla-preto', quantidade: 10, ordem: 1, parte_id: 'perna' },
+    ],
+    impressoes: [
+      { id: 'ia', data: '2026-01-02', projeto_id: 'banco', parte_id: 'assento', equipamento_id: null, placas: 2, quantidade: 2, tipo_id: 't-ok', resultado: 'ok', tempo_min: null, observacao: null },
+      { id: 'ip', data: '2026-01-03', projeto_id: 'banco', parte_id: 'perna', equipamento_id: null, placas: 3, quantidade: 6, tipo_id: 't-ok', resultado: 'ok', tempo_min: null, observacao: null },
+    ],
+    impressaoMateriais: [
+      { id: 'ma', impressao_id: 'ia', material_id: 'pla-preto', quantidade: 40 },
+      { id: 'mp', impressao_id: 'ip', material_id: 'pla-preto', quantidade: 30 },
+    ],
+    vendas: [{ id: 'v1', data: '2026-01-04', canal_id: 'avulsa', cliente: null, frete_cobrado: 0, frete_pago: 0, taxas: 0, desconto: 0, impostos: 0, observacao: null }],
+    vendaItens: [{ id: 'vi1', venda_id: 'v1', projeto_id: 'banco', kit_id: null, quantidade: 1, preco_unitario: 20 }],
+  })
+
+  it('custo e gramas de UM produto somam as partes', () => {
+    const e = calcularEstoque(b)
+    // assento 20 g + 4 pernas × (10 g / 2 por mesa) = 40 g = R$ 4,00
+    expect(custoMaterialProjeto('banco', b, e).porImpressao).toBeCloseTo(4)
+    expect(gramasProjeto('banco', b)).toBeCloseTo(40)
+  })
+
+  it('só monta o produto quando há todas as partes, e o custo das partes vai para o produto', () => {
+    const e = calcularEstoque(b)
+    const pr = calcularProdutos(b, e)
+    // 2 assentos e 6 pernas → monta 1 banquinho (4 pernas); sobram 1 assento e 2 pernas
+    const banco = pr.projetos.get('banco')!
+    expect(banco.produzido).toBe(1)
+    expect(pr.partes.get('assento')!.saldo).toBe(1)
+    expect(pr.partes.get('perna')!.saldo).toBe(2)
+    expect(pr.partes.get('perna')!.valor).toBeCloseTo(1) // 2 × R$ 0,50
+    // vendido 1 banquinho: CMV = assento R$ 2 + 4 pernas × R$ 0,50 = R$ 4
+    expect(pr.cmvItem.get('vi1')).toBeCloseTo(4)
+    expect(banco.saldo).toBe(0)
   })
 })

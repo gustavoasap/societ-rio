@@ -2,7 +2,7 @@ import { useState, type DragEvent, type MouseEvent } from 'react'
 import { ArrowLeft, Box, Check, CheckSquare, ChevronRight, Folder, FolderInput, FolderPlus, X, Calculator, Download, ExternalLink, FileBox, Package, Pencil, Plus, Printer, Search, Store } from 'lucide-react'
 import { Cabecalho, Erro, Modal, Segmentado, Vazio } from '../../components/ui'
 import { dataBR, moeda, percentual } from '../../lib/formato'
-import { custoMaterialProjeto, duracao, gramasProjeto, quantidadeTexto, resultadoVendas, resumoKit, tipoImpressao, custoMedioFilamentos } from '../../lib/i3d/calculos'
+import { custoMaterialProjeto, duracao, gramasProjeto, quantidadeTexto, resultadoVendas, resumoKit, tipoImpressao, custoMedioFilamentos, partesDoProjeto } from '../../lib/i3d/calculos'
 import { avisarMudanca, salvarI3D, urlAssinada } from '../../lib/i3d/dados'
 import { Link } from '../../lib/rotas'
 import { Cor, Foto, Kpi, corTipo, rotuloMaterial, useUrl } from '../comum'
@@ -414,6 +414,7 @@ export function ProjetoDetalhe({ id }: { id: string }) {
   const vendasIds = new Set(itens.map((i) => i.venda_id))
   const vendas = resultadoVendas(b, produtos).filter((r) => vendasIds.has(r.venda.id))
   const g = gramasProjeto(p.id, b)
+  const partes = partesDoProjeto(p.id, b)
   const kitsDoProjeto = b.kits.filter((k) => b.kitItens.some((i) => i.kit_id === k.id && i.projeto_id === p.id))
 
   async function baixar(caminho: string, nome: string) {
@@ -473,12 +474,58 @@ export function ProjetoDetalhe({ id }: { id: string }) {
           </div>
 
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-            <Kpi rotulo="Custo de material por peça" valor={moeda(unit)} detalhe={custo.completo ? `${moeda(custo.porImpressao)} por mesa` : 'Falta compra de algum material'} />
+            <Kpi rotulo={partes.length ? 'Custo de material por produto' : 'Custo de material por peça'} valor={moeda(unit)} detalhe={!custo.completo ? 'Falta compra de algum material' : partes.length ? `Soma de ${partes.length} partes` : `${moeda(custo.porImpressao)} por mesa`} />
             <Kpi rotulo="Preço de venda" valor={p.preco_venda ? moeda(p.preco_venda) : '—'} detalhe={p.preco_venda && unit ? `Margem sobre o material ${percentual((p.preco_venda - unit) / p.preco_venda)}` : 'Defina na precificação'} />
             <Kpi rotulo="Em estoque" valor={`${pos?.saldo ?? 0} un`} detalhe={`${pos?.produzido ?? 0} produzidas · ${pos?.vendido ?? 0} vendidas`} />
             <Kpi rotulo="Lucro bruto nas vendas" valor={moeda(receita - cmv)} tom={receita - cmv > 0 ? 'positivo' : 'neutro'} detalhe={`Receita ${moeda(receita)}`} />
           </div>
 
+          {partes.length > 0 ? (
+            <div className="cartao">
+              <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-base font-semibold text-slate-900">Partes para montar</h2>
+                <span className="text-sm text-slate-500">
+                  {quantidadeTexto(g, 'g')} · {duracao(p.tempo_min)} por produto
+                </span>
+              </div>
+              <div className="divide-y divide-slate-100">
+                {partes.map((pt, n) => {
+                  const pp = produtos.partes.get(pt.id)
+                  return (
+                    <div key={pt.id} className="py-2.5">
+                      <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center self-center rounded-full bg-slate-100 text-[11px] font-semibold text-slate-600">{n + 1}</span>
+                        <span className="font-medium text-slate-900">{pt.nome}</span>
+                        <span className="text-xs text-slate-500">
+                          {duracao(pt.tempo_min)} por mesa · {pt.pecas_por_mesa} por mesa · produto leva {pt.por_produto}
+                          {pt.arquivo_nome ? ` · ${pt.arquivo_nome}` : ''}
+                        </span>
+                        <span className={`ml-auto text-xs ${(pp?.saldo ?? 0) > 0 ? 'font-medium text-azul-700' : 'text-slate-400'}`}>{pp?.saldo ?? 0} aguardando montagem</span>
+                      </div>
+                      <div className="mt-1 pl-7">
+                        {b.projetoMateriais
+                          .filter((m) => m.projeto_id === p.id && m.parte_id === pt.id)
+                          .map((m, i) => {
+                  const mat = m.material_id ? mats.get(m.material_id) : undefined
+                  const cm = m.material_id ? estoque.materiais.get(m.material_id)?.custoMedio : custoMedioFilamentos(b.materiais, estoque)
+                  return (
+                    <div key={m.id} className="flex items-center gap-3 py-1.5 text-sm">
+                      <Cor hex={mat?.cor_hex} />
+                      <span className="min-w-0 flex-1 truncate text-slate-800">
+                        {mat ? rotuloMaterial(mat, b.tipos) : <>Cor {i + 1} <span className="text-slate-500">· filamento escolhido na impressão</span></>}
+                      </span>
+                      <span className="text-slate-600 tabular-nums">{quantidadeTexto(m.quantidade, mat?.unidade ?? 'g')}</span>
+                      <span className="w-24 text-right font-medium text-slate-900 tabular-nums">{cm ? moeda(cm * m.quantidade) : '—'}</span>
+                    </div>
+                  )
+                          })}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          ) : (
           <div className="cartao">
             <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="text-base font-semibold text-slate-900">Filamento por impressão</h2>
@@ -505,6 +552,7 @@ export function ProjetoDetalhe({ id }: { id: string }) {
                 })}
             </div>
           </div>
+          )}
 
           <div className="cartao">
             <h2 className="mb-2 text-base font-semibold text-slate-900">
@@ -517,7 +565,13 @@ export function ProjetoDetalhe({ id }: { id: string }) {
                   <span className="w-24 text-slate-500 tabular-nums">{dataBR(i.data)}</span>
                   {(() => {
                     const t = tipoImpressao(i, b.tiposImpressao)
-                    return <span className={`min-w-0 flex-1 ${t.vende ? 'text-slate-800' : corTipo(t)}`}>{t.vende ? `${i.quantidade} ${i.quantidade === 1 ? 'peça' : 'peças'}` : t.nome}</span>
+                    const pt = partes.find((x) => x.id === i.parte_id)
+                    return (
+                      <span className={`min-w-0 flex-1 ${t.vende ? 'text-slate-800' : corTipo(t)}`}>
+                        {t.vende ? `${i.quantidade} ${pt ? pt.nome.toLowerCase() : i.quantidade === 1 ? (partes.length ? 'produto completo' : 'peça') : partes.length ? 'produtos completos' : 'peças'}` : t.nome}
+                        {!t.vende && pt ? ` · ${pt.nome}` : ''}
+                      </span>
+                    )
                   })()}
                   <span className="text-slate-700 tabular-nums">{moeda(estoque.custoImpressao.get(i.id) ?? 0)}</span>
                 </button>
