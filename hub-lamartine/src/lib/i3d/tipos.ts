@@ -96,8 +96,19 @@ export interface ProjetoArquivo {
   criado_em?: string
 }
 
-/** ok = peças para vender; falha = perda; teste = descarte/calibração; uso_proprio = ferramenta que não será vendida */
-export type Resultado = 'ok' | 'falha' | 'teste' | 'uso_proprio'
+/** Tipo de impressão (cadastrável): para vender, falhou, teste, uso próprio, presente... */
+export interface TipoImpressao {
+  id: string
+  nome: string
+  /** as peças entram no estoque de peças prontas para vender */
+  vende: boolean
+  /** se não vende: o filamento entra como custo na DRE (senão fica fora do resultado) */
+  conta_custo: boolean
+  /** tipos que vêm prontos: ok, falha, teste, uso_proprio */
+  chave: string | null
+  ordem: number
+  ativo: boolean
+}
 
 export interface Impressao {
   id: string
@@ -107,7 +118,9 @@ export interface Impressao {
   equipamento_id: string | null
   placas: number
   quantidade: number
-  resultado: Resultado
+  tipo_id: string | null
+  /** legado: chave do tipo (ok, falha, teste, uso_proprio) */
+  resultado: string | null
   tempo_min: number | null
   observacao: string | null
   criado_em?: string
@@ -209,6 +222,7 @@ export interface BaseI3D {
   arquivos: ProjetoArquivo[]
   kits: Kit[]
   kitItens: KitItem[]
+  tiposImpressao: TipoImpressao[]
   impressoes: Impressao[]
   impressaoMateriais: ImpressaoMaterial[]
   canais: Canal[]

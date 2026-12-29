@@ -3,16 +3,16 @@ import { Camera, FileBox, Paperclip, Plus, Sparkles, Trash2 } from 'lucide-react
 import { Campo, CampoValor, Erro, Modal, Segmentado, Selecao } from '../components/ui'
 import { hoje } from '../lib/datas'
 import { moeda } from '../lib/formato'
-import { custoDasLinhas, custoMaterialProjeto, custoPecaProjeto, duracao, quantidadeTexto, resumoKit } from '../lib/i3d/calculos'
+import { custoDasLinhas, custoMaterialProjeto, custoPecaProjeto, duracao, quantidadeTexto, resumoKit, tipoImpressao } from '../lib/i3d/calculos'
 import { apagarArquivos, avisarMudanca, enviarArquivo, excluirI3D, reduzirFoto, salvarI3D, substituirFilhos } from '../lib/i3d/dados'
 import { distanciaCor, ler3MF, type Info3MF } from '../lib/i3d/tresmf'
-import type { Resultado, Canal, CategoriaMaterial, Compra, Despesa, Equipamento, Impressao, Kit, Material, Projeto, Venda } from '../lib/i3d/tipos'
-import { CampoNumero, Cor, EditorMateriais, Foto, RESULTADOS, consumoInterno, rotuloMaterial, type LinhaMaterial } from './comum'
+import type { TipoImpressao, Canal, CategoriaMaterial, Compra, Despesa, Equipamento, Impressao, Kit, Material, Projeto, Venda } from '../lib/i3d/tipos'
+import { CampoNumero, Cor, EditorMateriais, Foto, corTipo, efeitoTipo, rotuloMaterial, type LinhaMaterial } from './comum'
 import { porId, useI3D, type FormI3D } from './contexto'
 
 // ------------------------------------------------------------------ base dos formulários
 
-function Rodape({ salvando, onExcluir, onClose, rotulo = 'Salvar' }: { salvando: boolean; onExcluir?: () => void; onClose: () => void; rotulo?: string }) {
+function Rodape({ salvando, onExcluir, onClose, rotulo = 'Salvar', form = 'form-i3d' }: { salvando: boolean; onExcluir?: () => void; onClose: () => void; rotulo?: string; form?: string }) {
   return (
     <>
       {onExcluir && (
@@ -23,7 +23,7 @@ function Rodape({ salvando, onExcluir, onClose, rotulo = 'Salvar' }: { salvando:
       <button type="button" className="btn-secondary" onClick={onClose}>
         Cancelar
       </button>
-      <button type="submit" form="form-i3d" className="btn-primary" disabled={salvando}>
+      <button type="submit" form={form} className="btn-primary" disabled={salvando}>
         {salvando ? 'Salvando…' : rotulo}
       </button>
     </>
@@ -130,8 +130,8 @@ export function FormMaterial({ material, categoria = 'filamento', onClose, onSal
   }
 
   return (
-    <Modal titulo={material ? 'Editar material' : 'Novo material'} onClose={onClose} rodape={<Rodape salvando={salvando} onClose={onClose} />}>
-      <form id="form-i3d" onSubmit={enviar} className="space-y-4">
+    <Modal titulo={material ? 'Editar material' : 'Novo material'} onClose={onClose} rodape={<Rodape salvando={salvando} onClose={onClose} form="form-material" />}>
+      <form id="form-material" onSubmit={enviar} className="space-y-4">
         {!material && (
           <Segmentado
             valor={cat}
@@ -754,7 +754,10 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
   const [projeto, setProjeto] = useState(impressao?.projeto_id ?? projetoId ?? '')
   const [equip, setEquip] = useState(impressao?.equipamento_id ?? impressoras[0]?.id ?? '')
   const [placas, setPlacas] = useState<number | null>(impressao?.placas ?? 1)
-  const [resultado, setResultado] = useState<Resultado>(impressao?.resultado ?? 'ok')
+  const tiposAtivos = b.tiposImpressao.filter((t) => t.ativo || t.id === impressao?.tipo_id)
+  const [tipoId, setTipoId] = useState(() => (impressao ? tipoImpressao(impressao, b.tiposImpressao).id : (b.tiposImpressao.find((t) => t.chave === 'ok')?.id ?? b.tiposImpressao[0]?.id ?? '')))
+  const tipo = tipoImpressao({ tipo_id: tipoId || null, resultado: tipoId ? null : 'ok' }, b.tiposImpressao)
+  const [novoTipo, setNovoTipo] = useState(false)
   const [qtd, setQtd] = useState<number | null>(impressao?.quantidade ?? null)
   const [tempo, setTempo] = useState<number | null>(impressao?.tempo_min ?? null)
   const [obs, setObs] = useState(impressao?.observacao ?? '')
@@ -762,12 +765,13 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
   const { salvando, erro, setErro, rodar } = useEnvio(onClose)
 
   const p = projetos.get(projeto)
-  const interno = consumoInterno(resultado)
+  const interno = !tipo.vende && tipo.chave !== 'falha'
   const n = Math.max(1, placas ?? 1)
   // enquanto não mexer, o consumo segue o projeto × nº de impressões
   const padrao: LinhaMaterial[] = b.projetoMateriais.filter((m) => m.projeto_id === projeto).map((m) => ({ material_id: m.material_id, quantidade: Math.round(m.quantidade * n * 100) / 100 }))
   const consumo = linhas ?? (projeto ? padrao : [{ material_id: '', quantidade: null }])
-  const qtdFinal = qtd ?? (resultado === 'falha' || resultado === 'teste' || !p ? 0 : (p.unidades_por_impressao ?? 1) * n)
+  const semPecas = tipo.chave === 'falha' || tipo.chave === 'teste'
+  const qtdFinal = qtd ?? (semPecas || !p ? 0 : (p.unidades_por_impressao ?? 1) * n)
   const tempoFinal = tempo ?? (p?.tempo_min ? p.tempo_min * n : null)
   const custo = consumo.reduce((s, l) => s + (estoque.materiais.get(l.material_id)?.custoMedio ?? 0) * (l.quantidade ?? 0), 0)
   const mats = porId(b.materiais)
@@ -787,7 +791,7 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
       const i = await salvarI3D(
         'i3d_impressoes',
         impressao?.id,
-        { data, projeto_id: projeto || null, equipamento_id: equip || null, placas: n, quantidade: qtdFinal, resultado, tempo_min: tempoFinal, observacao: vazioParaNull(obs) },
+        { data, projeto_id: projeto || null, equipamento_id: equip || null, placas: n, quantidade: qtdFinal, tipo_id: tipo.id || null, resultado: tipo.chave ?? 'outro', tempo_min: tempoFinal, observacao: vazioParaNull(obs) },
         false,
       )
       await substituirFilhos('i3d_impressao_materiais', 'impressao_id', i.id, validas.map((l) => ({ material_id: l.material_id, quantidade: l.quantidade! })))
@@ -796,6 +800,7 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
   }
 
   return (
+    <>
     <Modal
       titulo={impressao ? 'Editar impressão' : 'Registrar impressão'}
       onClose={onClose}
@@ -822,20 +827,23 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
         </Grade>
         <div>
           <div className="mb-1.5 text-xs font-medium text-slate-600">O que foi essa impressão</div>
-          <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-0.5 sm:grid-cols-4">
-            {(Object.keys(RESULTADOS) as (keyof typeof RESULTADOS)[]).map((r) => (
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-0.5 sm:grid-cols-3">
+            {tiposAtivos.map((t) => (
               <button
-                key={r}
+                key={t.id}
                 type="button"
                 onClick={() => {
-                  setResultado(r)
+                  setTipoId(t.id)
                   setQtd(null)
                 }}
-                className={`cursor-pointer rounded-md px-2 py-1.5 text-sm font-medium transition-colors ${resultado === r ? `bg-superficie shadow-sm ring-1 ring-slate-200 ${RESULTADOS[r].cor}` : 'text-slate-500 hover:text-slate-800'}`}
+                className={`cursor-pointer rounded-md px-2 py-1.5 text-sm font-medium transition-colors ${tipo.id === t.id ? `bg-superficie shadow-sm ring-1 ring-slate-200 ${corTipo(t)}` : 'text-slate-500 hover:text-slate-800'}`}
               >
-                {r === 'ok' ? 'Para vender' : RESULTADOS[r].label}
+                {t.nome}
               </button>
             ))}
+            <button type="button" onClick={() => setNovoTipo(true)} className="cursor-pointer rounded-md px-2 py-1.5 text-sm font-medium text-azul-700 hover:bg-superficie">
+              + Novo tipo
+            </button>
           </div>
         </div>
         <Grade>
@@ -852,8 +860,8 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
               sufixo="×"
             />
           </Campo>
-          {resultado !== 'teste' && (
-            <Campo label={resultado === 'falha' ? 'Peças aproveitadas' : resultado === 'uso_proprio' ? 'Peças' : 'Peças boas'}>
+          {tipo.chave !== 'teste' && (
+            <Campo label={tipo.chave === 'falha' ? 'Peças aproveitadas' : tipo.vende ? 'Peças boas' : 'Peças'}>
               <CampoNumero valor={qtdFinal} onChange={setQtd} inteiro sufixo="un" />
             </Campo>
           )}
@@ -879,20 +887,22 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
         )}
         <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
           Custo de material (estimado): <b className="text-slate-900">{moeda(custo)}</b>
-          {qtdFinal > 0 && resultado === 'ok' && <> · {moeda(custo / qtdFinal)} por peça</>}
-          <span className="block text-xs">{RESULTADOS[resultado].efeito}</span>
+          {qtdFinal > 0 && tipo.vende && <> · {moeda(custo / qtdFinal)} por peça</>}
+          <span className="block text-xs">{efeitoTipo(tipo)}</span>
         </div>
         <Campo label={!projeto && interno ? 'O que foi impresso' : 'Observação'}>
           <input
             className="input"
             value={obs}
             onChange={(e) => setObs(e.target.value)}
-            placeholder={resultado === 'teste' ? 'Ex.: cubo de calibração, teste de cor' : resultado === 'uso_proprio' ? 'Ex.: suporte de carretel, organizador da bancada' : 'Ex.: soltou da mesa, entupiu o bico'}
+            placeholder={tipo.chave === 'teste' ? 'Ex.: cubo de calibração, teste de cor' : tipo.chave === 'uso_proprio' ? 'Ex.: suporte de carretel, organizador da bancada' : tipo.chave === 'falha' ? 'Ex.: soltou da mesa, entupiu o bico' : tipo.vende ? '' : 'Ex.: presente de aniversário para…'}
           />
         </Campo>
         <Erro>{erro}</Erro>
       </form>
     </Modal>
+      {novoTipo && <FormTipoImpressao onClose={() => setNovoTipo(false)} onCriado={(id) => setTipoId(id)} />}
+    </>
   )
 }
 
@@ -1260,6 +1270,89 @@ function FormKit({ kit, onClose }: { kit?: Kit; onClose: () => void }) {
         {kit && (
           <label className="flex items-center gap-2 text-sm text-slate-700">
             <input type="checkbox" checked={ativo} onChange={(e) => setAtivo(e.target.checked)} /> Kit ativo
+          </label>
+        )}
+        <Erro>{erro}</Erro>
+      </form>
+    </Modal>
+  )
+}
+
+// ------------------------------------------------------------------ tipo de impressão
+
+export function FormTipoImpressao({ tipo, onClose, onCriado }: { tipo?: TipoImpressao; onClose: () => void; onCriado?: (id: string) => void }) {
+  const { b } = useI3D()
+  const [nome, setNome] = useState(tipo?.nome ?? '')
+  const [vende, setVende] = useState(tipo?.vende ?? false)
+  const [contaCusto, setContaCusto] = useState(tipo?.conta_custo ?? true)
+  const [ativo, setAtivo] = useState(tipo?.ativo ?? true)
+  const { salvando, erro, rodar } = useEnvio(onClose)
+  // os tipos que vêm prontos não mudam de "vende" (o de venda é o único que gera peças)
+  const fixo = !!tipo?.chave
+  const vendeFinal = fixo ? tipo!.vende : vende
+  const previa: TipoImpressao = { id: '', nome: nome.trim() || 'este tipo', vende: vendeFinal, conta_custo: contaCusto, chave: tipo?.chave ?? null, ordem: 0, ativo: true }
+
+  function enviar(e: FormEvent) {
+    e.preventDefault()
+    rodar(async () => {
+      const t = await salvarI3D('i3d_tipos_impressao', tipo?.id, {
+        nome: nome.trim(),
+        vende: vendeFinal,
+        conta_custo: vendeFinal ? true : contaCusto,
+        ativo,
+        ...(tipo ? {} : { ordem: Math.max(4, ...b.tiposImpressao.map((x) => x.ordem)) + 1 }),
+      })
+      onCriado?.(t.id)
+    })
+  }
+
+  function excluir() {
+    if (!tipo || fixo) return
+    if (b.impressoes.some((i) => i.tipo_id === tipo.id)) {
+      if (confirm('Este tipo já tem impressões e não pode ser excluído. Quer desativá-lo?')) rodar(() => salvarI3D('i3d_tipos_impressao', tipo.id, { ativo: false }))
+      return
+    }
+    if (confirm(`Excluir o tipo “${tipo.nome}”?`)) rodar(() => excluirI3D('i3d_tipos_impressao', tipo.id))
+  }
+
+  return (
+    <Modal titulo={tipo ? 'Editar tipo de impressão' : 'Novo tipo de impressão'} onClose={onClose} rodape={<Rodape salvando={salvando} onClose={onClose} form="form-tipo-imp" onExcluir={tipo && !fixo ? excluir : undefined} />}>
+      <form id="form-tipo-imp" onSubmit={enviar} className="space-y-4">
+        <Campo label="Nome">
+          <input className="input" required value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Presente, Brinde, Amostra, Doação" autoFocus={!tipo} />
+        </Campo>
+        <div>
+          <div className="mb-1.5 text-xs font-medium text-slate-600">As peças vão ser vendidas?</div>
+          {fixo ? (
+            <p className="text-sm text-slate-600">{tipo!.vende ? 'Sim (tipo padrão, não muda).' : 'Não (tipo padrão, não muda).'}</p>
+          ) : (
+            <Segmentado
+              valor={vende ? 'sim' : 'nao'}
+              onChange={(v) => setVende(v === 'sim')}
+              opcoes={[
+                { value: 'sim', label: 'Sim, vão para venda' },
+                { value: 'nao', label: 'Não' },
+              ]}
+            />
+          )}
+        </div>
+        {!vendeFinal && (
+          <div>
+            <div className="mb-1.5 text-xs font-medium text-slate-600">Contabilizar o filamento como custo/despesa na DRE?</div>
+            <Segmentado
+              valor={contaCusto ? 'sim' : 'nao'}
+              onChange={(v) => setContaCusto(v === 'sim')}
+              opcoes={[
+                { value: 'sim', label: 'Sim, é custo da operação' },
+                { value: 'nao', label: 'Não, fica fora' },
+              ]}
+            />
+          </div>
+        )}
+        <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">{efeitoTipo(previa)} Em qualquer caso, o filamento sai do estoque.</p>
+        {tipo && (
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={ativo} onChange={(e) => setAtivo(e.target.checked)} /> Tipo ativo (aparece ao registrar impressão)
           </label>
         )}
         <Erro>{erro}</Erro>

@@ -4,10 +4,10 @@ import { Cabecalho, Campo, CampoValor, Erro, Modal, Segmentado } from '../../com
 import { moeda } from '../../lib/formato'
 import { quantidadeTexto } from '../../lib/i3d/calculos'
 import { excluirI3D, salvarConfigI3D, salvarI3D, type TabelaI3D } from '../../lib/i3d/dados'
-import type { Canal, Fornecedor, Material } from '../../lib/i3d/tipos'
-import { CampoNumero, Cor, rotuloMaterial } from '../comum'
+import type { Canal, Fornecedor, Material, TipoImpressao } from '../../lib/i3d/tipos'
+import { CampoNumero, Cor, corTipo, rotuloMaterial } from '../comum'
 import { useI3D } from '../contexto'
-import { FormMaterial } from '../formularios'
+import { FormMaterial, FormTipoImpressao } from '../formularios'
 
 type Aba = 'materiais' | 'fornecedores' | 'canais' | 'tipos' | 'custos'
 
@@ -312,10 +312,46 @@ function FormCanal({ canal: c, onClose }: { canal?: Canal; onClose: () => void }
 function Tipos() {
   const { b } = useI3D()
   return (
-    <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+    <div className="space-y-6">
+      <TiposImpressao />
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
       <ListaTipos titulo="Tipos de filamento" tabela="i3d_tipos_material" itens={b.tipos} placeholder="Ex.: PLA-CF, Nylon, PC" />
       <ListaTipos titulo="Tipos de despesa" tabela="i3d_tipos_despesa" itens={b.tiposDespesa} placeholder="Ex.: Brindes, Fotos de produto" />
+      </div>
     </div>
+  )
+}
+
+function TiposImpressao() {
+  const { b } = useI3D()
+  const [form, setForm] = useState<{ tipo?: TipoImpressao } | null>(null)
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-medium text-slate-500">Tipos de impressão</h2>
+          <p className="text-xs text-slate-400">Diga se as peças vão ser vendidas e, se não, se o filamento conta como custo na DRE.</p>
+        </div>
+        <button className="btn-primary btn-sm shrink-0" onClick={() => setForm({})}>
+          <Plus className="h-3.5 w-3.5" /> Novo tipo
+        </button>
+      </div>
+      <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-superficie">
+        {b.tiposImpressao.map((t) => (
+          <button key={t.id} className="flex w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left hover:bg-slate-50" onClick={() => setForm({ tipo: t })}>
+            <span className="min-w-0 flex-1">
+              <span className={`block text-sm font-medium ${t.ativo ? corTipo(t) : 'text-slate-400 line-through'}`}>{t.nome}</span>
+              <span className="block text-xs text-slate-500">
+                {t.vende ? 'Vai para venda (estoque de peças prontas)' : t.conta_custo ? 'Não vende · filamento entra como custo na DRE' : 'Não vende · fora do resultado'}
+                {t.chave ? ' · padrão' : ''}
+              </span>
+            </span>
+            <Pencil className="h-4 w-4 text-slate-400" />
+          </button>
+        ))}
+      </div>
+      {form && <FormTipoImpressao tipo={form.tipo} onClose={() => setForm(null)} />}
+    </section>
   )
 }
 

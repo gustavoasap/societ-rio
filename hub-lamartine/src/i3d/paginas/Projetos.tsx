@@ -2,10 +2,10 @@ import { useState } from 'react'
 import { ArrowLeft, Box, Calculator, Download, ExternalLink, FileBox, Package, Pencil, Plus, Printer, Search, Store } from 'lucide-react'
 import { Cabecalho, Segmentado, Vazio } from '../../components/ui'
 import { dataBR, moeda, percentual } from '../../lib/formato'
-import { custoMaterialProjeto, duracao, gramasProjeto, quantidadeTexto, resultadoVendas, resumoKit } from '../../lib/i3d/calculos'
+import { custoMaterialProjeto, duracao, gramasProjeto, quantidadeTexto, resultadoVendas, resumoKit, tipoImpressao } from '../../lib/i3d/calculos'
 import { urlAssinada } from '../../lib/i3d/dados'
 import { Link } from '../../lib/rotas'
-import { Cor, Foto, Kpi, RESULTADOS, rotuloMaterial, useUrl } from '../comum'
+import { Cor, Foto, Kpi, corTipo, rotuloMaterial, useUrl } from '../comum'
 import { porId, useI3D } from '../contexto'
 
 const normalizar = (s: string) =>
@@ -173,7 +173,7 @@ export function ProjetoDetalhe({ id }: { id: string }) {
   const pos = produtos.projetos.get(p.id)
   const arquivos = b.arquivos.filter((a) => a.projeto_id === p.id)
   const impressoes = b.impressoes.filter((i) => i.projeto_id === p.id).sort((a, c) => c.data.localeCompare(a.data))
-  const falhas = impressoes.filter((i) => i.resultado === 'falha').length
+  const falhas = impressoes.filter((i) => tipoImpressao(i, b.tiposImpressao).chave === 'falha').length
   const itens = b.vendaItens.filter((i) => i.projeto_id === p.id)
   const receita = itens.reduce((s, i) => s + i.quantidade * i.preco_unitario, 0)
   const cmv = itens.reduce((s, i) => s + (produtos.cmvItem.get(i.id) ?? 0), 0)
@@ -279,7 +279,10 @@ export function ProjetoDetalhe({ id }: { id: string }) {
               {impressoes.slice(0, 10).map((i) => (
                 <button key={i.id} className="flex w-full cursor-pointer items-center gap-3 py-2 text-left text-sm" onClick={() => abrir({ tipo: 'impressao', impressao: i })}>
                   <span className="w-24 text-slate-500 tabular-nums">{dataBR(i.data)}</span>
-                  <span className={`min-w-0 flex-1 ${i.resultado === 'ok' ? 'text-slate-800' : RESULTADOS[i.resultado].cor}`}>{i.resultado === 'ok' ? `${i.quantidade} ${i.quantidade === 1 ? 'peça' : 'peças'}` : RESULTADOS[i.resultado].curto}</span>
+                  {(() => {
+                    const t = tipoImpressao(i, b.tiposImpressao)
+                    return <span className={`min-w-0 flex-1 ${t.vende ? 'text-slate-800' : corTipo(t)}`}>{t.vende ? `${i.quantidade} ${i.quantidade === 1 ? 'peça' : 'peças'}` : t.nome}</span>
+                  })()}
                   <span className="text-slate-700 tabular-nums">{moeda(estoque.custoImpressao.get(i.id) ?? 0)}</span>
                 </button>
               ))}

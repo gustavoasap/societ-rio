@@ -1,8 +1,8 @@
 import { Plus, Printer } from 'lucide-react'
 import { Cabecalho, Vazio } from '../../components/ui'
 import { dataBR, moeda, percentual } from '../../lib/formato'
-import { minutosDaImpressao, quantidadeTexto } from '../../lib/i3d/calculos'
-import { Foto, Kpi, RESULTADOS, dentroDe, usePeriodo } from '../comum'
+import { minutosDaImpressao, quantidadeTexto, tipoImpressao } from '../../lib/i3d/calculos'
+import { Foto, Kpi, corTipo, dentroDe, usePeriodo } from '../comum'
 import { porId, useI3D } from '../contexto'
 
 export function Impressoes() {
@@ -11,9 +11,11 @@ export function Impressoes() {
   const projetos = porId(b.projetos)
   const equip = porId(b.equipamentos)
   const lista = b.impressoes.filter((i) => dentroDe(i.data, periodo)).sort((a, c) => c.data.localeCompare(a.data) || (c.criado_em ?? '').localeCompare(a.criado_em ?? ''))
-  const boas = lista.filter((i) => i.resultado === 'ok')
-  const falhas = lista.filter((i) => i.resultado === 'falha')
-  const internas = lista.filter((i) => i.resultado === 'teste' || i.resultado === 'uso_proprio')
+  const tipo = (i: (typeof lista)[number]) => tipoImpressao(i, b.tiposImpressao)
+  const boas = lista.filter((i) => tipo(i).vende)
+  const falhas = lista.filter((i) => tipo(i).chave === 'falha')
+  const internas = lista.filter((i) => !tipo(i).vende && tipo(i).chave !== 'falha')
+  const foraDoResultado = internas.filter((i) => !tipo(i).conta_custo)
   const custo = (ids: typeof lista) => ids.reduce((s, i) => s + (estoque.custoImpressao.get(i.id) ?? 0), 0)
   const minutos = lista.reduce((s, i) => s + minutosDaImpressao(i, projetos.get(i.projeto_id ?? '')), 0)
   const gramas = (ids: typeof lista) => {
@@ -39,9 +41,13 @@ export function Impressoes() {
         <Kpi rotulo="Custo das mercadorias impressas" valor={moeda(custo(boas))} detalhe={`${quantidadeTexto(gramas(boas), 'g')} de filamento`} />
         <Kpi rotulo="Perdas com falhas" valor={moeda(custo(falhas))} tom={falhas.length ? 'negativo' : 'neutro'} detalhe={lista.length ? `${percentual(falhas.length / lista.length)} das impressões · ${quantidadeTexto(gramas(falhas), 'g')}` : '—'} />
         <Kpi
-          rotulo="Testes e uso próprio"
+          rotulo="Testes, uso próprio e outros"
           valor={moeda(custo(internas))}
-          detalhe={internas.length ? `${internas.length} ${internas.length === 1 ? 'impressão' : 'impressões'} · ${quantidadeTexto(gramas(internas), 'g')} · vira custo na DRE` : 'Filamento sem peça para vender'}
+          detalhe={
+            internas.length
+              ? `${internas.length} ${internas.length === 1 ? 'impressão' : 'impressões'} · ${quantidadeTexto(gramas(internas), 'g')}${foraDoResultado.length ? ` · ${moeda(custo(foraDoResultado))} fora do resultado` : ''}`
+              : 'Filamento sem peça para vender'
+          }
         />
         <Kpi rotulo="Horas de impressora" valor={`${(minutos / 60).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} h`} />
       </div>
@@ -51,7 +57,7 @@ export function Impressoes() {
         <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-superficie">
           {lista.map((i) => {
             const p = i.projeto_id ? projetos.get(i.projeto_id) : undefined
-            const tipo = RESULTADOS[i.resultado]
+            const t = tipo(i)
             const c = estoque.custoImpressao.get(i.id) ?? 0
             return (
               <button key={i.id} className="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left hover:bg-slate-50" onClick={() => abrir({ tipo: 'impressao', impressao: i })}>
@@ -66,10 +72,10 @@ export function Impressoes() {
                   </span>
                 </span>
                 <span className="text-right">
-                  <span className={`block text-sm font-medium ${i.resultado === 'ok' ? 'text-slate-900' : tipo.cor}`}>{i.resultado === 'ok' ? `${i.quantidade} un` : tipo.curto}</span>
+                  <span className={`block text-sm font-medium ${t.vende ? 'text-slate-900' : corTipo(t)}`}>{t.vende ? `${i.quantidade} un` : t.nome}</span>
                   <span className="block text-xs text-slate-500 tabular-nums">
                     {moeda(c)}
-                    {i.resultado === 'ok' && i.quantidade > 0 ? ` · ${moeda(c / i.quantidade)}/un` : ''}
+                    {t.vende && i.quantidade > 0 ? ` · ${moeda(c / i.quantidade)}/un` : ''}
                   </span>
                 </span>
               </button>
