@@ -1,6 +1,6 @@
 // Cálculos do módulo Impressão 3D: custo médio, estoque, CMV, DRE, retorno e precificação.
 // Funções puras (sem banco), testadas em calculos.test.ts.
-import type { BaseI3D, Canal, Compra, CompraItem, ConfigI3D, Equipamento, Impressao, Projeto, Venda } from './tipos'
+import type { BaseI3D, Canal, Compra, CompraItem, ConfigI3D, Equipamento, Impressao, Projeto, TipoImpressao, Venda } from './tipos'
 
 const r2 = (v: number) => Math.round(v * 100) / 100
 const quase0 = (v: number) => Math.abs(v) < 1e-9
@@ -182,6 +182,20 @@ export function gramasProjeto(projetoId: string, b: Pick<BaseI3D, 'projetoMateri
   return b.projetoMateriais.filter((pm) => pm.projeto_id === projetoId && filamentos.has(pm.material_id)).reduce((s, pm) => s + pm.quantidade, 0)
 }
 
+// ---------------------------------------------------------------- tipo de cada impressão
+
+/** Tipo da impressão: pelo cadastro (tipo_id) ou, em registros antigos, pela chave em "resultado". */
+export function tipoImpressao(i: Pick<Impressao, 'tipo_id' | 'resultado'>, tipos: TipoImpressao[]): TipoImpressao {
+  const t = (i.tipo_id && tipos.find((x) => x.id === i.tipo_id)) || tipos.find((x) => x.chave && x.chave === i.resultado)
+  if (t) return t
+  const ok = i.resultado === 'ok' || (!i.tipo_id && !i.resultado)
+  const nomes: Record<string, string> = { ok: 'Para vender', falha: 'Falhou', teste: 'Teste / descarte', uso_proprio: 'Uso próprio' }
+  return { id: i.tipo_id ?? '', nome: nomes[i.resultado ?? 'ok'] ?? 'Outro', vende: ok, conta_custo: true, chave: i.resultado, ordem: 0, ativo: true }
+}
+
+/** Linha da DRE onde entra o filamento de um tipo que não vende. */
+export const rotuloDreTipo = (t: TipoImpressao) => (t.chave === 'falha' ? 'Perdas com falhas de impressão' : `${t.nome} (filamento)`)
+
 // ---------------------------------------------------------------- produtos prontos (estoque de peças) e CMV
 
 export interface PosicaoProduto {
@@ -200,11 +214,11 @@ export interface Produtos {
   estimados: Set<string>
 }
 
-export function calcularProdutos(b: Pick<BaseI3D, 'impressoes' | 'vendas' | 'vendaItens' | 'projetos' | 'projetoMateriais' | 'kitItens'>, estoque: Estoque): Produtos {
+export function calcularProdutos(b: Pick<BaseI3D, 'impressoes' | 'vendas' | 'vendaItens' | 'projetos' | 'projetoMateriais' | 'kitItens' | 'tiposImpressao'>, estoque: Estoque): Produtos {
   type Ev = { data: string; ordem: number; criado: string; projeto: string; tipo: 'entrada' | 'saida'; qtd: number; valor: number; ref: string }
   const ev: Ev[] = []
   for (const i of b.impressoes) {
-    if (i.resultado !== 'ok' || !i.projeto_id || i.quantidade <= 0) continue
+    if (!tipoImpressao(i, b.tiposImpressao).vende || !i.projeto_id || i.quantidade <= 0) continue
     ev.push({ data: i.data, ordem: 0, criado: i.criado_em ?? '', projeto: i.projeto_id, tipo: 'entrada', qtd: i.quantidade, valor: estoque.custoImpressao.get(i.id) ?? 0, ref: i.id })
   }
   const vendas = new Map(b.vendas.map((v) => [v.id, v]))
@@ -338,11 +352,12 @@ export interface Dre {
   fretesPagos: number
   despesas: Linha[]
   totalDespesas: number
-  perdas: number
-  /** filamento de impressões de teste/descarte */
-  testes: number
-  /** filamento de ferramentas e peças para uso próprio */
-  usoProprio: number
+  /** filamento de impressões que não viram peça para vender e contam como custo (falhas, testes, uso próprio, presentes…) */
+  semVenda: Linha[]
+  totalSemVenda: number
+  /** filamento de tipos marcados para não contabilizar: só informativo, fora do resultado */
+  foraDoResultado: Linha[]
+  totalForaDoResultado: number
   resultado: number
   depreciacao: number
   resultadoAposDepreciacao: number
@@ -378,12 +393,30 @@ export function calcularDre(b: BaseI3D, estoque: Estoque, produtos: Produtos, pe
   const totalDespesas = despesas.reduce((s, d) => s + d.valor, 0)
 
   const imps = b.impressoes.filter((i) => dentro(i.data, periodo))
-  const perdas = imps.filter((i) => i.resultado === 'falha').reduce((s, i) => s + (estoque.custoImpressao.get(i.id) ?? 0), 0)
-  const custoDe = (r: Impressao['resultado']) => imps.filter((i) => i.resultado === r).reduce((s, i) => s + (estoque.custoImpressao.get(i.id) ?? 0), 0)
-  // material consumido sem gerar peça para vender: entra direto como custo do período
-  const testes = custoDe('teste')
-  const usoProprio = custoDe('uso_proprio')
-  const cmi = custoDe('ok')
+  // filamento que não virou peça para vender: por tipo, dentro ou fora do resultado
+  const semVendaMap = new Map<string, Linha>()
+  const foraMap = new Map<string, Linha>()
+  let cmi = 0
+  let pecasImpressas = 0
+  for (const i of imps) {
+    const t = tipoImpressao(i, b.tiposImpressao)
+    const v = estoque.custoImpressao.get(i.id) ?? 0
+    if (t.vende) {
+      cmi += v
+      pecasImpressas += i.quantidade
+      continue
+    }
+    const alvo = t.conta_custo ? semVendaMap : foraMap
+    const rotulo = t.conta_custo ? rotuloDreTipo(t) : t.nome
+    const l = alvo.get(rotulo) ?? { rotulo, valor: 0 }
+    l.valor += v
+    alvo.set(rotulo, l)
+  }
+  const ordenar = (m: Map<string, Linha>) => [...m.values()].map((l) => ({ ...l, valor: r2(l.valor) })).sort((a, b) => b.valor - a.valor)
+  const semVenda = ordenar(semVendaMap)
+  const foraDoResultado = ordenar(foraMap)
+  const totalSemVenda = semVenda.reduce((s, l) => s + l.valor, 0)
+  const totalForaDoResultado = foraDoResultado.reduce((s, l) => s + l.valor, 0)
 
   const projetos = new Map(b.projetos.map((p) => [p.id, p]))
   const equips = new Map(b.equipamentos.map((e) => [e.id, e]))
@@ -393,7 +426,7 @@ export function calcularDre(b: BaseI3D, estoque: Estoque, produtos: Produtos, pe
     return s + (custoHoraEquipamento(e) * minutosDaImpressao(i, projetos.get(i.projeto_id ?? ''))) / 60
   }, 0)
 
-  const resultado = lucroBruto - fretesPagos - totalDespesas - perdas - testes - usoProprio
+  const resultado = lucroBruto - fretesPagos - totalDespesas - totalSemVenda
   return {
     receitaProdutos: r2(receitaProdutos),
     fretesCobrados: r2(fretesCobrados),
@@ -407,15 +440,16 @@ export function calcularDre(b: BaseI3D, estoque: Estoque, produtos: Produtos, pe
     fretesPagos: r2(fretesPagos),
     despesas,
     totalDespesas: r2(totalDespesas),
-    perdas: r2(perdas),
-    testes: r2(testes),
-    usoProprio: r2(usoProprio),
+    semVenda,
+    totalSemVenda: r2(totalSemVenda),
+    foraDoResultado,
+    totalForaDoResultado: r2(totalForaDoResultado),
     resultado: r2(resultado),
     depreciacao: r2(depreciacao),
     resultadoAposDepreciacao: r2(resultado - depreciacao),
     cmi: r2(cmi),
     pecasVendidas: b.vendaItens.filter((i) => rv.some((r) => r.venda.id === i.venda_id)).reduce((s, i) => s + i.quantidade, 0),
-    pecasImpressas: imps.filter((i) => i.resultado === 'ok').reduce((s, i) => s + i.quantidade, 0),
+    pecasImpressas,
     vendas: rv.length,
   }
 }

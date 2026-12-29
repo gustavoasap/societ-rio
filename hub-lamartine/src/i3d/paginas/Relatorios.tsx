@@ -76,12 +76,21 @@ function linhasDre(d: Dre): { rotulo: string; valor: number; nivel: 'total' | 'l
     ...(d.fretesPagos ? [{ rotulo: 'Fretes pagos nas vendas', valor: neg(d.fretesPagos), nivel: 'linha' as const, sinal: '−' as const }] : []),
     { rotulo: 'Despesas gerais', valor: neg(d.totalDespesas), nivel: 'linha', sinal: '−' },
     ...d.despesas.map((x) => ({ rotulo: x.rotulo, valor: neg(x.valor), nivel: 'sub' as const })),
-    { rotulo: 'Perdas com falhas de impressão', valor: neg(d.perdas), nivel: 'linha', sinal: '−' },
-    { rotulo: 'Testes e descartes (filamento)', valor: neg(d.testes), nivel: 'linha', sinal: '−' },
-    { rotulo: 'Peças para uso próprio (filamento)', valor: neg(d.usoProprio), nivel: 'linha', sinal: '−' },
+    ...(d.semVenda.length
+      ? [
+          { rotulo: 'Filamento de impressões não vendidas', valor: neg(d.totalSemVenda), nivel: 'linha' as const, sinal: '−' as const },
+          ...d.semVenda.map((x) => ({ rotulo: x.rotulo, valor: neg(x.valor), nivel: 'sub' as const })),
+        ]
+      : []),
     { rotulo: 'Resultado operacional', valor: d.resultado, nivel: 'total' },
     { rotulo: 'Depreciação estimada das impressoras', valor: neg(d.depreciacao), nivel: 'linha', sinal: '−' },
     { rotulo: 'Resultado após depreciação', valor: d.resultadoAposDepreciacao, nivel: 'total' },
+    ...(d.foraDoResultado.length
+      ? [
+          { rotulo: 'Fora do resultado (tipos marcados para não contabilizar)', valor: d.totalForaDoResultado, nivel: 'info' as const },
+          ...d.foraDoResultado.map((x) => ({ rotulo: x.rotulo, valor: x.valor, nivel: 'info' as const })),
+        ]
+      : []),
   ]
 }
 
@@ -102,7 +111,7 @@ function DreGerencial() {
         {linhas.map((l, i) => (
           <div
             key={i}
-            className={`flex items-center gap-3 px-4 ${l.nivel === 'total' ? 'border-t border-slate-200 bg-slate-50 py-2.5 font-semibold text-slate-900 first:border-t-0' : l.nivel === 'sub' ? 'py-1.5 pl-8 text-sm text-slate-500' : 'py-2 text-sm text-slate-800'}`}
+            className={`flex items-center gap-3 px-4 ${l.nivel === 'total' ? 'border-t border-slate-200 bg-slate-50 py-2.5 font-semibold text-slate-900 first:border-t-0' : l.nivel === 'sub' ? 'py-1.5 pl-8 text-sm text-slate-500' : l.nivel === 'info' ? 'py-1.5 text-xs text-slate-400 italic' : 'py-2 text-sm text-slate-800'}`}
           >
             <span className="min-w-0 flex-1">
               {l.sinal && <span className="mr-1 text-slate-400">(−)</span>}
@@ -306,7 +315,7 @@ function PorMes() {
         />
       </div>
       <div className="cartao">
-        <GraficoMensal meses={visiveis.map((m) => ({ mes: m.mes, receitas: m.d.receitaLiquida, despesas: m.d.cmv + m.d.totalDespesas + m.d.perdas + m.d.testes + m.d.usoProprio + m.d.fretesPagos, resultado: m.d.resultado }))} />
+        <GraficoMensal meses={visiveis.map((m) => ({ mes: m.mes, receitas: m.d.receitaLiquida, despesas: m.d.cmv + m.d.totalDespesas + m.d.totalSemVenda + m.d.fretesPagos, resultado: m.d.resultado }))} />
         <Legenda />
       </div>
       <Tabela
@@ -325,7 +334,7 @@ function PorMes() {
             <td className="px-3 py-2.5">{ano}</td>
             <td className="px-3 py-2.5 text-right tabular-nums">{moeda(tot.receitaBruta)}</td>
             <td className="hidden px-3 py-2.5 text-right tabular-nums sm:table-cell">{moeda(tot.cmv)}</td>
-            <td className="hidden px-3 py-2.5 text-right tabular-nums sm:table-cell">{moeda(tot.totalDespesas + tot.perdas + tot.fretesPagos)}</td>
+            <td className="hidden px-3 py-2.5 text-right tabular-nums sm:table-cell">{moeda(tot.totalDespesas + tot.totalSemVenda + tot.fretesPagos)}</td>
             <td className="px-3 py-2.5 text-right tabular-nums">{moeda(tot.resultado)}</td>
             <td className="px-3 py-2.5 text-right tabular-nums">{tot.receitaBruta ? percentual(tot.resultado / tot.receitaBruta) : '—'}</td>
           </tr>
@@ -336,7 +345,7 @@ function PorMes() {
             <td className="px-3 py-2.5 font-medium text-slate-900 first-letter:uppercase">{mesPorExtenso(mes).replace(/ de \d+$/, '')}</td>
             <td className="px-3 py-2.5 text-right tabular-nums">{moeda(d.receitaBruta)}</td>
             <td className="hidden px-3 py-2.5 text-right text-slate-600 tabular-nums sm:table-cell">{moeda(d.cmv)}</td>
-            <td className="hidden px-3 py-2.5 text-right text-slate-600 tabular-nums sm:table-cell">{moeda(d.totalDespesas + d.perdas + d.fretesPagos)}</td>
+            <td className="hidden px-3 py-2.5 text-right text-slate-600 tabular-nums sm:table-cell">{moeda(d.totalDespesas + d.totalSemVenda + d.fretesPagos)}</td>
             <td className={`px-3 py-2.5 text-right font-medium tabular-nums ${d.resultado > 0 ? 'text-emerald-700' : d.resultado < 0 ? 'text-rose-700' : ''}`}>{moeda(d.resultado)}</td>
             <td className="px-3 py-2.5 text-right tabular-nums">{d.receitaBruta ? percentual(d.resultado / d.receitaBruta) : '—'}</td>
           </tr>

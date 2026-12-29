@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { calcularDre, calcularEstoque, calcularProdutos, calcularRetorno, custoDasLinhas, custoMaterialProjeto, drePorProduto, precificar, resultadoVendas, resumoKit } from './calculos'
+import type { TipoImpressao } from './tipos'
+
+const TIPOS: TipoImpressao[] = [
+  { id: 't-ok', nome: 'Para vender', vende: true, conta_custo: true, chave: 'ok', ordem: 0, ativo: true },
+  { id: 't-falha', nome: 'Falhou', vende: false, conta_custo: true, chave: 'falha', ordem: 1, ativo: true },
+  { id: 't-teste', nome: 'Teste / descarte', vende: false, conta_custo: true, chave: 'teste', ordem: 2, ativo: true },
+  { id: 't-uso', nome: 'Uso próprio', vende: false, conta_custo: true, chave: 'uso_proprio', ordem: 3, ativo: true },
+  { id: 't-presente', nome: 'Presente pessoal', vende: false, conta_custo: false, chave: null, ordem: 4, ativo: true },
+]
+const linha = (ls: { rotulo: string; valor: number }[], rotulo: string) => ls.find((l) => l.rotulo === rotulo)?.valor ?? 0
 import type { BaseI3D } from './tipos'
 
 function base(parcial: Partial<BaseI3D> = {}): BaseI3D {
@@ -21,6 +31,7 @@ function base(parcial: Partial<BaseI3D> = {}): BaseI3D {
     arquivos: [],
     kits: [],
     kitItens: [],
+    tiposImpressao: TIPOS,
     impressoes: [],
     impressaoMateriais: [],
     canais: [{ id: 'avulsa', nome: 'Venda avulsa', tipo: 'avulsa', comissao_pct: 0, tarifa_fixa: 0, anuncio_pct: 0, imposto_pct: 0, ativo: true }],
@@ -54,7 +65,7 @@ describe('estoque por custo médio', () => {
       { id: 'i1', compra_id: 'c1', material_id: 'pla-preto', quantidade: 1000, valor: 100 },
       { id: 'i2', compra_id: 'c2', material_id: 'pla-preto', quantidade: 1000, valor: 120 },
     ],
-    impressoes: [{ id: 'imp1', data: '2026-01-15', projeto_id: 'chaveiro', equipamento_id: null, placas: 1, quantidade: 4, resultado: 'ok', tempo_min: null, observacao: null }],
+    impressoes: [{ id: 'imp1', data: '2026-01-15', projeto_id: 'chaveiro', equipamento_id: null, placas: 1, quantidade: 4, tipo_id: null, resultado: 'ok', tempo_min: null, observacao: null }],
     impressaoMateriais: [{ id: 'im1', impressao_id: 'imp1', material_id: 'pla-preto', quantidade: 500 }],
   })
 
@@ -101,8 +112,8 @@ describe('produtos, vendas e DRE', () => {
     ],
     equipamentos: [{ id: 'imp', nome: 'A1', tipo: 'impressora', valor: 3000, data_compra: '2026-01-01', fornecedor_id: null, potencia_w: 100, vida_util_horas: 3000, ativo: true, observacao: null }],
     impressoes: [
-      { id: 'ok', data: '2026-01-10', projeto_id: 'chaveiro', equipamento_id: 'imp', placas: 1, quantidade: 4, resultado: 'ok', tempo_min: 60, observacao: null },
-      { id: 'falha', data: '2026-01-11', projeto_id: 'chaveiro', equipamento_id: 'imp', placas: 1, quantidade: 0, resultado: 'falha', tempo_min: 30, observacao: null },
+      { id: 'ok', data: '2026-01-10', projeto_id: 'chaveiro', equipamento_id: 'imp', placas: 1, quantidade: 4, tipo_id: null, resultado: 'ok', tempo_min: 60, observacao: null },
+      { id: 'falha', data: '2026-01-11', projeto_id: 'chaveiro', equipamento_id: 'imp', placas: 1, quantidade: 0, tipo_id: null, resultado: 'falha', tempo_min: 30, observacao: null },
     ],
     impressaoMateriais: [
       { id: 'a', impressao_id: 'ok', material_id: 'pla-preto', quantidade: 30 },
@@ -128,7 +139,7 @@ describe('produtos, vendas e DRE', () => {
     const d = calcularDre(b, e, p, { inicio: '2026-01-01', fim: '2026-01-31' })
     expect(d.receitaBruta).toBe(30)
     expect(d.cmv).toBe(2)
-    expect(d.perdas).toBe(2) // 20 g × 0,10
+    expect(linha(d.semVenda, 'Perdas com falhas de impressão')).toBe(2) // 20 g × 0,10
     expect(d.totalDespesas).toBe(5)
     expect(d.resultado).toBe(30 - 2 - 2 - 2 - 5)
     expect(d.depreciacao).toBeCloseTo(1.5) // 1,5 h × R$ 1/h
@@ -140,8 +151,8 @@ describe('produtos, vendas e DRE', () => {
       ...b,
       impressoes: [
         ...b.impressoes,
-        { id: 'cubo', data: '2026-01-12', projeto_id: null, equipamento_id: 'imp', placas: 1, quantidade: 0, resultado: 'teste', tempo_min: 15, observacao: 'cubo de calibração' },
-        { id: 'tool', data: '2026-01-13', projeto_id: 'chaveiro', equipamento_id: 'imp', placas: 1, quantidade: 3, resultado: 'uso_proprio', tempo_min: 15, observacao: null },
+        { id: 'cubo', data: '2026-01-12', projeto_id: null, equipamento_id: 'imp', placas: 1, quantidade: 0, tipo_id: null, resultado: 'teste', tempo_min: 15, observacao: 'cubo de calibração' },
+        { id: 'tool', data: '2026-01-13', projeto_id: 'chaveiro', equipamento_id: 'imp', placas: 1, quantidade: 3, tipo_id: null, resultado: 'uso_proprio', tempo_min: 15, observacao: null },
       ],
       impressaoMateriais: [
         ...b.impressaoMateriais,
@@ -157,9 +168,24 @@ describe('produtos, vendas e DRE', () => {
     // nenhuma peça para vender a mais
     expect(p2.projetos.get('chaveiro')).toMatchObject({ produzido: 4, saldo: 2 })
     const d = calcularDre(b2, e2, p2, { inicio: '2026-01-01', fim: '2026-01-31' })
-    expect(d.testes).toBe(1) // 10 g × 0,10
-    expect(d.usoProprio).toBe(5) // 50 g × 0,10
+    expect(linha(d.semVenda, 'Teste / descarte (filamento)')).toBe(1) // 10 g × 0,10
+    expect(linha(d.semVenda, 'Uso próprio (filamento)')).toBe(5) // 50 g × 0,10
     expect(d.resultado).toBe(30 - 2 - 2 - 2 - 5 - 1 - 5)
+  })
+
+  it('tipo cadastrado sem contabilizar: baixa o estoque mas fica fora do resultado', () => {
+    const b2: BaseI3D = {
+      ...b,
+      impressoes: [...b.impressoes, { id: 'pres', data: '2026-01-14', projeto_id: 'chaveiro', equipamento_id: null, placas: 1, quantidade: 1, tipo_id: 't-presente', resultado: null, tempo_min: 10, observacao: null }],
+      impressaoMateriais: [...b.impressaoMateriais, { id: 'g', impressao_id: 'pres', material_id: 'pla-preto', quantidade: 30 }],
+    }
+    const e2 = calcularEstoque(b2)
+    const p2 = calcularProdutos(b2, e2)
+    expect(e2.materiais.get('pla-preto')!.saldo).toBe(1000 - 30 - 20 - 30)
+    expect(p2.projetos.get('chaveiro')).toMatchObject({ produzido: 4 })
+    const d = calcularDre(b2, e2, p2, { inicio: '2026-01-01', fim: '2026-01-31' })
+    expect(linha(d.foraDoResultado, 'Presente pessoal')).toBe(3)
+    expect(d.resultado).toBe(30 - 2 - 2 - 2 - 5)
   })
 
   it('DRE por produto rateia as taxas da venda', () => {

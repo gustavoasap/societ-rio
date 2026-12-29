@@ -3,9 +3,9 @@ import { AlertTriangle, Check, ChevronRight, CircleDashed } from 'lucide-react'
 import { Cabecalho, Progresso } from '../../components/ui'
 import { hoje, mesAtual, ultimoDia } from '../../lib/datas'
 import { dataBR, moeda, percentual } from '../../lib/formato'
-import { calcularDre, calcularRetorno, quantidadeTexto, resultadoVendas } from '../../lib/i3d/calculos'
+import { calcularDre, calcularRetorno, quantidadeTexto, resultadoVendas, tipoImpressao } from '../../lib/i3d/calculos'
 import { Link } from '../../lib/rotas'
-import { Cor, Foto, Kpi, RESULTADOS } from '../comum'
+import { Cor, Foto, Kpi, corTipo } from '../comum'
 import { nomeItem, porId, useI3D } from '../contexto'
 
 export function Painel() {
@@ -88,7 +88,7 @@ export function Painel() {
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Kpi rotulo="Vendas" valor={moeda(dm.receitaBruta)} detalhe={`${dm.pecasVendidas} ${dm.pecasVendidas === 1 ? 'peça' : 'peças'} em ${dm.vendas} ${dm.vendas === 1 ? 'venda' : 'vendas'}`} />
           <Kpi rotulo="Lucro" valor={moeda(dm.resultado)} tom={dm.resultado > 0 ? 'positivo' : dm.resultado < 0 ? 'negativo' : 'neutro'} detalhe={dm.receitaBruta > 0 ? `Margem ${percentual(dm.resultado / dm.receitaBruta)}` : 'Vendas − custos − despesas'} />
-          <Kpi rotulo="Peças impressas" valor={dm.pecasImpressas} detalhe={dm.perdas > 0 ? `Perdas com falhas: ${moeda(dm.perdas)}` : `Custo do material: ${moeda(dm.cmi)}`} />
+          <Kpi rotulo="Peças impressas" valor={dm.pecasImpressas} detalhe={dm.totalSemVenda > 0 ? `Sem venda (falhas, testes…): ${moeda(dm.totalSemVenda)}` : `Custo do material: ${moeda(dm.cmi)}`} />
           <Kpi rotulo="Estoque a custo médio" valor={moeda(ret.estoqueMateriais + ret.estoqueProdutos)} detalhe={`Materiais ${moeda(ret.estoqueMateriais)} · peças prontas ${moeda(ret.estoqueProdutos)}`} />
         </div>
       </section>
@@ -173,7 +173,10 @@ export function Painel() {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-slate-900">{p?.nome ?? i.observacao ?? '—'}</span>
                     <span className="block text-xs text-slate-500">
-                      {dataBR(i.data)} · {i.resultado === 'ok' ? `${i.quantidade} ${i.quantidade === 1 ? 'peça' : 'peças'}` : <span className={RESULTADOS[i.resultado].cor}>{RESULTADOS[i.resultado].curto.toLowerCase()}</span>}
+                      {dataBR(i.data)} · {(() => {
+                        const t = tipoImpressao(i, b.tiposImpressao)
+                        return t.vende ? `${i.quantidade} ${i.quantidade === 1 ? 'peça' : 'peças'}` : <span className={corTipo(t)}>{t.nome.toLowerCase()}</span>
+                      })()}
                     </span>
                   </span>
                   <span className="text-sm text-slate-700 tabular-nums">{moeda(estoque.custoImpressao.get(i.id) ?? 0)}</span>

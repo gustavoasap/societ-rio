@@ -4,9 +4,9 @@ import { Segmentado, Selecao } from '../components/ui'
 import { mesAtual, somarMesesAoMes, ultimoDia } from '../lib/datas'
 import { lerValor, mesPorExtenso } from '../lib/formato'
 import type { Periodo } from '../lib/i3d/calculos'
-import { quantidadeTexto } from '../lib/i3d/calculos'
+import { quantidadeTexto, rotuloDreTipo } from '../lib/i3d/calculos'
 import { urlAssinada } from '../lib/i3d/dados'
-import type { Material, TipoMaterial } from '../lib/i3d/tipos'
+import type { Material, TipoImpressao, TipoMaterial } from '../lib/i3d/tipos'
 
 // ------------------------------------------------------------------ números
 
@@ -226,13 +226,13 @@ export function Tabela({ cabecalho, children, rodape }: { cabecalho: ReactNode; 
   )
 }
 
-/** Como cada tipo de impressão aparece nas listas e o que acontece com o filamento. */
-export const RESULTADOS = {
-  ok: { label: 'Deu certo', curto: 'Para vender', cor: 'text-emerald-700', efeito: 'As peças entram no estoque de peças prontas.' },
-  falha: { label: 'Falhou', curto: 'Falhou', cor: 'text-rose-700', efeito: 'O filamento vai para “Perdas com falhas” na DRE.' },
-  teste: { label: 'Teste / descarte', curto: 'Teste', cor: 'text-amber-700', efeito: 'O filamento vai para “Testes e descartes” na DRE.' },
-  uso_proprio: { label: 'Uso próprio', curto: 'Uso próprio', cor: 'text-sky-700', efeito: 'Não vai para venda: o filamento vai para “Peças para uso próprio” na DRE.' },
-} as const
+/** Cor do tipo de impressão nas listas. */
+export const corTipo = (t: TipoImpressao) => (t.vende ? 'text-emerald-700' : t.chave === 'falha' ? 'text-rose-700' : t.conta_custo ? 'text-amber-700' : 'text-slate-500')
 
-/** Impressão que não gera peça para vender (o material vira custo direto). */
-export const consumoInterno = (r: string) => r === 'teste' || r === 'uso_proprio'
+/** O que acontece com o filamento de cada tipo. */
+export const efeitoTipo = (t: TipoImpressao) =>
+  t.vende
+    ? 'As peças entram no estoque de peças prontas para vender.'
+    : t.conta_custo
+      ? `Não vai para venda: o filamento entra como custo na DRE, na linha “${rotuloDreTipo(t)}”.`
+      : 'Não vai para venda e fica fora do resultado: o filamento só sai do estoque (aparece como informação na DRE).'
