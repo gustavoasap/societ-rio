@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { calcularDre, calcularEstoque, calcularProdutos, calcularRetorno, custoDasLinhas, custoMaterialProjeto, drePorProduto, precificar, resultadoVendas, resumoKit } from './calculos'
+import { calcularDre, calcularEstoque, calcularProdutos, calcularRetorno, custoDasLinhas, custoMaterialProjeto, drePorProduto, precificar, resultadoVendas, resumoKit, gramasProjeto } from './calculos'
 import type { TipoImpressao } from './tipos'
 
 const TIPOS: TipoImpressao[] = [
@@ -187,6 +187,13 @@ describe('produtos, vendas e DRE', () => {
     const d = calcularDre(b2, e2, p2, { inicio: '2026-01-01', fim: '2026-01-31' })
     expect(linha(d.foraDoResultado, 'Presente pessoal')).toBe(3)
     expect(d.resultado).toBe(30 - 2 - 2 - 2 - 5)
+  })
+
+  it('cor sem filamento definido no projeto usa o custo médio do filamento em estoque', () => {
+    const b2: BaseI3D = { ...b, projetoMateriais: [{ id: 'x', projeto_id: 'livre', material_id: null, quantidade: 100, ordem: 0 }] }
+    // em estoque: preto 950 g e branco 990 g, ambos a R$ 0,10/g
+    expect(custoMaterialProjeto('livre', b2, e).porImpressao).toBeCloseTo(10)
+    expect(gramasProjeto('livre', b2)).toBe(100)
   })
 
   it('DRE por produto rateia as taxas da venda', () => {

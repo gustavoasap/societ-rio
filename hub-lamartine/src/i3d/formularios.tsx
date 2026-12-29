@@ -3,7 +3,7 @@ import { Camera, FileBox, Paperclip, Plus, Sparkles, Trash2 } from 'lucide-react
 import { Campo, CampoValor, Erro, Modal, Segmentado, Selecao } from '../components/ui'
 import { hoje } from '../lib/datas'
 import { moeda } from '../lib/formato'
-import { custoDasLinhas, custoMaterialProjeto, custoPecaProjeto, duracao, quantidadeTexto, resumoKit, tipoImpressao } from '../lib/i3d/calculos'
+import { custoDasLinhas, custoMaterialProjeto, custoMedioFilamentos, custoPecaProjeto, duracao, quantidadeTexto, resumoKit, tipoImpressao } from '../lib/i3d/calculos'
 import { apagarArquivos, avisarMudanca, enviarArquivo, excluirI3D, reduzirFoto, salvarI3D, substituirFilhos } from '../lib/i3d/dados'
 import { distanciaCor, ler3MF, type Info3MF } from '../lib/i3d/tresmf'
 import type { TipoImpressao, Canal, CategoriaMaterial, Compra, Despesa, Equipamento, Impressao, Kit, Material, Projeto, Venda } from '../lib/i3d/tipos'
@@ -507,7 +507,7 @@ function FormProjeto({ projeto, onClose }: { projeto?: Projeto; onClose: () => v
   const [origem, setOrigem] = useState(projeto?.origem_url ?? '')
   const [licenca, setLicenca] = useState(projeto?.licenca ?? '')
   const [ativo, setAtivo] = useState(projeto?.ativo ?? true)
-  const [linhas, setLinhas] = useState<LinhaMaterial[]>(() => (projeto ? b.projetoMateriais.filter((m) => m.projeto_id === projeto.id).map((m) => ({ material_id: m.material_id, quantidade: m.quantidade })) : []))
+  const [linhas, setLinhas] = useState<LinhaMaterial[]>(() => (projeto ? b.projetoMateriais.filter((m) => m.projeto_id === projeto.id).map((m) => ({ material_id: m.material_id ?? '', quantidade: m.quantidade })) : []))
   const [foto, setFoto] = useState<{ blob: Blob; url: string } | null>(null)
   const [novos, setNovos] = useState<File[]>([])
   const [removidos, setRemovidos] = useState<string[]>([])
@@ -519,9 +519,9 @@ function FormProjeto({ projeto, onClose }: { projeto?: Projeto; onClose: () => v
 
   const tempoMin = (horas ?? 0) * 60 + (minutos ?? 0)
   const custo = useMemo(() => {
-    const pm = linhas.filter((l) => l.material_id && l.quantidade).map((l, i) => ({ id: String(i), projeto_id: 'x', material_id: l.material_id, quantidade: l.quantidade!, ordem: i }))
-    return custoMaterialProjeto('x', { projetoMateriais: pm }, estoque)
-  }, [linhas, estoque])
+    const pm = linhas.filter((l) => l.quantidade).map((l, i) => ({ id: String(i), projeto_id: 'x', material_id: l.material_id || null, quantidade: l.quantidade!, ordem: i }))
+    return custoMaterialProjeto('x', { projetoMateriais: pm, materiais: b.materiais }, estoque)
+  }, [linhas, estoque, b.materiais])
 
   function aplicar(info: Info3MF) {
     if (info.minutos) {
@@ -598,7 +598,7 @@ function FormProjeto({ projeto, onClose }: { projeto?: Projeto; onClose: () => v
         'i3d_projeto_materiais',
         'projeto_id',
         p.id,
-        linhas.filter((l) => l.material_id && (l.quantidade ?? 0) > 0).map((l, i) => ({ material_id: l.material_id, quantidade: l.quantidade!, ordem: i })),
+        linhas.filter((l) => (l.quantidade ?? 0) > 0).map((l, i) => ({ material_id: l.material_id || null, quantidade: l.quantidade!, ordem: i })),
       )
       avisarMudanca()
     })
@@ -709,15 +709,21 @@ function FormProjeto({ projeto, onClose }: { projeto?: Projeto; onClose: () => v
 
         {/* filamento */}
         <div className="space-y-2">
-          <div className="text-xs font-medium text-slate-600">Filamento por impressão (uma linha por cor)</div>
+          <div className="text-xs font-medium text-slate-600">Filamento por impressão (gramas de cada cor)</div>
           <EditorMateriais
+            cores="projeto"
             linhas={linhas}
             onChange={setLinhas}
             materiais={b.materiais}
             tipos={b.tipos}
             extra={(l) => {
+              if (!l.quantidade) return null
+              if (!l.material_id) {
+                const media = custoMedioFilamentos(b.materiais, estoque)
+                return media ? `≈ ${moeda(media * l.quantidade)} (custo médio do filamento em estoque)` : null
+              }
               const cm = estoque.materiais.get(l.material_id)?.custoMedio
-              return l.material_id && l.quantidade ? (cm ? `${moeda(cm * l.quantidade)} (custo médio ${moeda(cm * 1000)}/kg)` : 'sem compra registrada') : null
+              return cm ? `${moeda(cm * l.quantidade)} (custo médio ${moeda(cm * 1000)}/kg)` : 'sem compra registrada'
             }}
           />
         </div>
@@ -794,7 +800,7 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
   const interno = !tipo.vende && tipo.chave !== 'falha'
   const n = Math.max(1, placas ?? 1)
   // enquanto não mexer, o consumo segue o projeto × nº de impressões
-  const padrao: LinhaMaterial[] = b.projetoMateriais.filter((m) => m.projeto_id === projeto).map((m) => ({ material_id: m.material_id, quantidade: Math.round(m.quantidade * n * 100) / 100 }))
+  const padrao: LinhaMaterial[] = b.projetoMateriais.filter((m) => m.projeto_id === projeto).map((m) => ({ material_id: m.material_id ?? '', quantidade: Math.round(m.quantidade * n * 100) / 100 }))
   const consumo = linhas ?? (projeto ? padrao : [{ material_id: '', quantidade: null }])
   const semPecas = tipo.chave === 'falha' || tipo.chave === 'teste'
   const qtdFinal = qtd ?? (semPecas || !p ? 0 : (p.unidades_por_impressao ?? 1) * n)
@@ -813,6 +819,8 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
     if (!projeto && !obs.trim()) return setErro('Sem projeto, descreva o que foi impresso.')
     const validas = consumo.filter((l) => l.material_id && (l.quantidade ?? 0) > 0)
     if (interno && !validas.length) return setErro('Informe o filamento gasto: é ele que vira custo.')
+    const semFilamento = consumo.findIndex((l) => !l.material_id && (l.quantidade ?? 0) > 0)
+    if (semFilamento >= 0) return setErro(`Escolha o filamento usado na Cor ${consumo.slice(0, semFilamento + 1).filter((l) => !l.material_id || b.materiais.find((m) => m.id === l.material_id)?.categoria === 'filamento').length}.`)
     rodar(async () => {
       const i = await salvarI3D(
         'i3d_impressoes',
@@ -903,7 +911,7 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
         {(projeto || interno) && (
           <div className="space-y-2">
             <div className="text-xs font-medium text-slate-600">Filamento gasto (sai do estoque)</div>
-            <EditorMateriais linhas={consumo} onChange={setLinhas} materiais={b.materiais} tipos={b.tipos} />
+            <EditorMateriais cores="impressao" linhas={consumo} onChange={setLinhas} materiais={b.materiais} tipos={b.tipos} />
           </div>
         )}
         {faltando.length > 0 && (
