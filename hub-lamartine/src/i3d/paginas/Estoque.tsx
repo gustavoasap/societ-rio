@@ -4,7 +4,7 @@ import { Cabecalho, Modal, Vazio } from '../../components/ui'
 import { dataBR, moeda } from '../../lib/formato'
 import { quantidadeTexto } from '../../lib/i3d/calculos'
 import type { Material } from '../../lib/i3d/tipos'
-import { Cor, Kpi, Tabela, dentroDe, rotuloMaterial, usePeriodo } from '../comum'
+import { Cor, Kpi, Tabela, dentroDe, rotuloMaterial, usePeriodo, RESULTADOS } from '../comum'
 import { porId, useI3D } from '../contexto'
 import { FormMaterial } from '../formularios'
 
@@ -39,7 +39,7 @@ export function Estoque() {
       const c = consumo.get(m.id) ?? { qtd: 0, valor: 0, perdas: 0 }
       c.qtd += mv.quantidade
       c.valor += mv.valor
-      if (i.resultado === 'falha') c.perdas += mv.valor
+      if (i.resultado !== 'ok') c.perdas += mv.valor // falhas, testes e uso próprio: não viram peça para vender
       consumo.set(m.id, c)
     }
   }
@@ -180,7 +180,7 @@ export function Estoque() {
                 <th className="px-3 py-2">Material</th>
                 <th className="px-3 py-2 text-right">Consumo</th>
                 <th className="px-3 py-2 text-right">Custo</th>
-                <th className="px-3 py-2 text-right">Em falhas</th>
+                <th className="px-3 py-2 text-right">Sem venda</th>
               </tr>
             }
             rodape={
@@ -233,7 +233,7 @@ function Kardex({ material: m, onClose }: { material: Material; onClose: () => v
       return `Compra${c?.fornecedor_id ? ` · ${forn.get(c.fornecedor_id)?.nome ?? ''}` : ''}`
     }
     const i = imps.get(id)
-    return `${i?.resultado === 'falha' ? 'Falha' : 'Impressão'} · ${projetos.get(i?.projeto_id ?? '')?.nome ?? ''}`
+    return `${!i || i.resultado === 'ok' ? 'Impressão' : RESULTADOS[i.resultado].curto} · ${projetos.get(i?.projeto_id ?? '')?.nome ?? i?.observacao ?? ''}`
   }
   if (editar) return <FormMaterial material={m} onClose={onClose} />
   return (

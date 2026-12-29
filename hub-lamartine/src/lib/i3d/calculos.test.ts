@@ -135,6 +135,33 @@ describe('produtos, vendas e DRE', () => {
     expect(d.cmi).toBe(4)
   })
 
+  it('teste/descarte e uso próprio: o filamento sai do estoque e vira custo, sem gerar peça', () => {
+    const b2: BaseI3D = {
+      ...b,
+      impressoes: [
+        ...b.impressoes,
+        { id: 'cubo', data: '2026-01-12', projeto_id: null, equipamento_id: 'imp', placas: 1, quantidade: 0, resultado: 'teste', tempo_min: 15, observacao: 'cubo de calibração' },
+        { id: 'tool', data: '2026-01-13', projeto_id: 'chaveiro', equipamento_id: 'imp', placas: 1, quantidade: 3, resultado: 'uso_proprio', tempo_min: 15, observacao: null },
+      ],
+      impressaoMateriais: [
+        ...b.impressaoMateriais,
+        { id: 'd', impressao_id: 'cubo', material_id: 'pla-preto', quantidade: 10 },
+        { id: 'f', impressao_id: 'tool', material_id: 'pla-branco', quantidade: 50 },
+      ],
+    }
+    const e2 = calcularEstoque(b2)
+    const p2 = calcularProdutos(b2, e2)
+    // o estoque de filamento baixa
+    expect(e2.materiais.get('pla-preto')!.saldo).toBe(1000 - 30 - 20 - 10)
+    expect(e2.materiais.get('pla-branco')!.saldo).toBe(1000 - 10 - 50)
+    // nenhuma peça para vender a mais
+    expect(p2.projetos.get('chaveiro')).toMatchObject({ produzido: 4, saldo: 2 })
+    const d = calcularDre(b2, e2, p2, { inicio: '2026-01-01', fim: '2026-01-31' })
+    expect(d.testes).toBe(1) // 10 g × 0,10
+    expect(d.usoProprio).toBe(5) // 50 g × 0,10
+    expect(d.resultado).toBe(30 - 2 - 2 - 2 - 5 - 1 - 5)
+  })
+
   it('DRE por produto rateia as taxas da venda', () => {
     const [x] = drePorProduto(b, p, null)
     expect(x).toMatchObject({ chave: 'p:chaveiro', projeto_id: 'chaveiro', quantidade: 2, receita: 30, deducoes: 2, cmv: 2, lucro: 26 })

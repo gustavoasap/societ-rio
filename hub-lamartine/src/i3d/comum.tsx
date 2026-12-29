@@ -225,3 +225,14 @@ export function Tabela({ cabecalho, children, rodape }: { cabecalho: ReactNode; 
     </div>
   )
 }
+
+/** Como cada tipo de impressão aparece nas listas e o que acontece com o filamento. */
+export const RESULTADOS = {
+  ok: { label: 'Deu certo', curto: 'Para vender', cor: 'text-emerald-700', efeito: 'As peças entram no estoque de peças prontas.' },
+  falha: { label: 'Falhou', curto: 'Falhou', cor: 'text-rose-700', efeito: 'O filamento vai para “Perdas com falhas” na DRE.' },
+  teste: { label: 'Teste / descarte', curto: 'Teste', cor: 'text-amber-700', efeito: 'O filamento vai para “Testes e descartes” na DRE.' },
+  uso_proprio: { label: 'Uso próprio', curto: 'Uso próprio', cor: 'text-sky-700', efeito: 'Não vai para venda: o filamento vai para “Peças para uso próprio” na DRE.' },
+} as const
+
+/** Impressão que não gera peça para vender (o material vira custo direto). */
+export const consumoInterno = (r: string) => r === 'teste' || r === 'uso_proprio'

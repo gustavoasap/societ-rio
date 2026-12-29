@@ -77,6 +77,8 @@ function linhasDre(d: Dre): { rotulo: string; valor: number; nivel: 'total' | 'l
     { rotulo: 'Despesas gerais', valor: neg(d.totalDespesas), nivel: 'linha', sinal: '−' },
     ...d.despesas.map((x) => ({ rotulo: x.rotulo, valor: neg(x.valor), nivel: 'sub' as const })),
     { rotulo: 'Perdas com falhas de impressão', valor: neg(d.perdas), nivel: 'linha', sinal: '−' },
+    { rotulo: 'Testes e descartes (filamento)', valor: neg(d.testes), nivel: 'linha', sinal: '−' },
+    { rotulo: 'Peças para uso próprio (filamento)', valor: neg(d.usoProprio), nivel: 'linha', sinal: '−' },
     { rotulo: 'Resultado operacional', valor: d.resultado, nivel: 'total' },
     { rotulo: 'Depreciação estimada das impressoras', valor: neg(d.depreciacao), nivel: 'linha', sinal: '−' },
     { rotulo: 'Resultado após depreciação', valor: d.resultadoAposDepreciacao, nivel: 'total' },
@@ -304,7 +306,7 @@ function PorMes() {
         />
       </div>
       <div className="cartao">
-        <GraficoMensal meses={visiveis.map((m) => ({ mes: m.mes, receitas: m.d.receitaLiquida, despesas: m.d.cmv + m.d.totalDespesas + m.d.perdas + m.d.fretesPagos, resultado: m.d.resultado }))} />
+        <GraficoMensal meses={visiveis.map((m) => ({ mes: m.mes, receitas: m.d.receitaLiquida, despesas: m.d.cmv + m.d.totalDespesas + m.d.perdas + m.d.testes + m.d.usoProprio + m.d.fretesPagos, resultado: m.d.resultado }))} />
         <Legenda />
       </div>
       <Tabela
