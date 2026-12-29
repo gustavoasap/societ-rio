@@ -167,6 +167,18 @@ export interface Pasta {
   id: string
   nome: string
   pai_id: string | null
+  /** id da cor (ver CORES_PASTA) */
+  cor?: string | null
+  /** caminho da foto no storage */
+  foto?: string | null
+  /** nome do ícone (biblioteca lucide) */
+  icone?: string | null
+}
+
+/** Ícone guardado para reutilizar nas pastas. */
+export interface IconeSalvo {
+  id: string
+  icone: string
 }
 
 export interface Marca {
@@ -238,6 +250,7 @@ export interface BaseI3D {
   projetoMateriais: ProjetoMaterial[]
   arquivos: ProjetoArquivo[]
   pastas: Pasta[]
+  icones: IconeSalvo[]
   marcas: Marca[]
   kits: Kit[]
   kitItens: KitItem[]

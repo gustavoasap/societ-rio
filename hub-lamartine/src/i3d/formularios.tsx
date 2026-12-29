@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Camera, FileBox, Paperclip, Plus, Sparkles, Trash2 } from 'lucide-react'
+import { Camera, FileBox, Paperclip, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
 import { Campo, CampoValor, Erro, Modal, Segmentado, Selecao } from '../components/ui'
 import { hoje } from '../lib/datas'
 import { moeda } from '../lib/formato'
@@ -8,7 +8,8 @@ import { custoDasLinhas, custoMaterialProjeto, custoMedioFilamentos, custoPecaPr
 import { apagarArquivos, avisarMudanca, enviarArquivo, excluirI3D, reduzirFoto, salvarI3D, substituirFilhos } from '../lib/i3d/dados'
 import { distanciaCor, ler3MF, type Info3MF } from '../lib/i3d/tresmf'
 import type { Pasta, TipoImpressao, Canal, CategoriaMaterial, Compra, Despesa, Equipamento, Impressao, Kit, Material, Projeto, Venda } from '../lib/i3d/tipos'
-import { CampoNumero, Cor, EditorMateriais, Foto, corTipo, efeitoTipo, rotuloMaterial, type LinhaMaterial } from './comum'
+import { CampoNumero, Cor, EditorMateriais, Foto, corTipo, efeitoTipo, rotuloMaterial, useUrl, type LinhaMaterial } from './comum'
+import { CORES_PASTA, Icone, IconePasta, buscarIcones, corPasta, iconeValido } from './icones'
 import { porId, useI3D, type FormI3D } from './contexto'
 
 // ------------------------------------------------------------------ base dos formulários
@@ -1411,14 +1412,70 @@ function FormPasta({ pasta, paiId, onClose }: { pasta?: Pasta; paiId?: string | 
   const { b } = useI3D()
   const [nome, setNome] = useState(pasta?.nome ?? '')
   const [pai, setPai] = useState(pasta ? (pasta.pai_id ?? '') : (paiId ?? ''))
+  const [cor, setCor] = useState(pasta?.cor ?? CORES_PASTA[0].id)
+  const [icone, setIcone] = useState(pasta?.icone ?? '')
+  const [visual, setVisual] = useState<'icone' | 'foto'>(pasta?.foto ? 'foto' : 'icone')
+  const [foto, setFoto] = useState<{ blob: Blob; url: string } | null>(null)
+  const [tirarFoto, setTirarFoto] = useState(false)
+  const [termo, setTermo] = useState('')
+  const refFoto = useRef<HTMLInputElement>(null)
+  const urlAtual = useUrl(pasta?.foto && !tirarFoto ? pasta.foto : null)
   const { salvando, erro, rodar } = useEnvio(onClose)
   // não dá para pôr a pasta dentro dela mesma nem de uma subpasta dela
   const opcoes = opcoesPastas(b.pastas, pasta ? comDescendentes(pasta.id, b.pastas) : new Set())
+  const resultados = useMemo(() => buscarIcones(termo), [termo])
+  const salvos = b.icones.map((i) => i.icone).filter(iconeValido)
+  const temFoto = visual === 'foto' && (foto || urlAtual)
+  const c = corPasta(cor)
 
   function enviar(e: FormEvent) {
     e.preventDefault()
-    rodar(() => salvarI3D('i3d_pastas', pasta?.id, { nome: nome.trim(), pai_id: pai || null }))
+    rodar(async () => {
+      const valores: Record<string, unknown> = { nome: nome.trim(), pai_id: pai || null, cor, icone: icone || null }
+      const usarFoto = visual === 'foto'
+      if (!usarFoto || tirarFoto) valores.foto = null
+      const p = await salvarI3D('i3d_pastas', pasta?.id, valores, false)
+      if (usarFoto && foto) {
+        const reduzida = await reduzirFoto(foto.blob, 800)
+        const caminho = await enviarArquivo(`pastas/${p.id}`, reduzida, reduzida.type === 'image/png' ? 'capa.png' : 'capa.jpg')
+        await salvarI3D('i3d_pastas', p.id, { foto: caminho }, false)
+      }
+      // foto antiga trocada ou removida: apaga do armazenamento
+      if (pasta?.foto && (!usarFoto || tirarFoto || foto)) await apagarArquivos([pasta.foto])
+      // guarda o ícone para usar em outras pastas
+      if (icone && !b.icones.some((i) => i.icone === icone)) await salvarI3D('i3d_icones', null, { icone }, false)
+      avisarMudanca()
+    })
   }
+
+  function escolherFoto(arq: File | undefined) {
+    if (!arq) return
+    setFoto({ blob: arq, url: URL.createObjectURL(arq) })
+    setTirarFoto(false)
+  }
+
+  async function esquecerIcone(nomeIcone: string) {
+    const salvo = b.icones.find((i) => i.icone === nomeIcone)
+    if (salvo && confirm('Tirar este ícone da lista de ícones guardados? As pastas que já usam continuam com ele.')) await excluirI3D('i3d_icones', salvo.id)
+  }
+
+  const grade = (lista: string[], podeEsquecer = false) => (
+    <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-8">
+      {lista.map((n) => (
+        <button
+          key={n}
+          type="button"
+          title={n}
+          onClick={() => setIcone(icone === n ? '' : n)}
+          onContextMenu={podeEsquecer ? (e) => (e.preventDefault(), void esquecerIcone(n)) : undefined}
+          className={`flex aspect-square items-center justify-center rounded-lg border transition-colors ${icone === n ? 'border-transparent' : 'border-slate-200 text-slate-600 hover:bg-slate-100'}`}
+          style={icone === n ? { background: c.fundo, color: c.cor, outline: `2px solid ${c.cor}` } : undefined}
+        >
+          <Icone nome={n} tamanho={20} />
+        </button>
+      ))}
+    </div>
+  )
 
   function excluir() {
     if (!pasta) return
@@ -1440,12 +1497,89 @@ function FormPasta({ pasta, paiId, onClose }: { pasta?: Pasta; paiId?: string | 
   return (
     <Modal titulo={pasta ? 'Editar pasta' : 'Nova pasta'} onClose={onClose} rodape={<Rodape salvando={salvando} onClose={onClose} form="form-pasta" onExcluir={pasta ? excluir : undefined} />}>
       <form id="form-pasta" onSubmit={enviar} className="space-y-4">
-        <Campo label="Nome da pasta">
-          <input className="input" required autoFocus value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Católicos, Séries, Chaveiros" />
-        </Campo>
+        <div className="flex items-end gap-3">
+          {temFoto ? (
+            <img src={foto?.url ?? urlAtual ?? ''} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" />
+          ) : (
+            <IconePasta pasta={{ cor, icone, foto: null }} className="h-16 w-16" tamanho={30} />
+          )}
+          <div className="min-w-0 flex-1">
+            <Campo label="Nome da pasta">
+              <input className="input" required autoFocus={!pasta} value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Católicos, Séries, Chaveiros" />
+            </Campo>
+          </div>
+        </div>
         <Campo label="Dentro de">
           <Selecao value={pai} onChange={setPai} vazio="Projetos (fica no topo)" opcoes={opcoes} />
         </Campo>
+
+        <div className="space-y-3">
+          <Segmentado
+            valor={visual}
+            onChange={setVisual}
+            opcoes={[
+              { value: 'icone', label: 'Ícone e cor' },
+              { value: 'foto', label: 'Foto' },
+            ]}
+          />
+          {visual === 'foto' ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="btn-secondary btn-sm" onClick={() => refFoto.current?.click()}>
+                <Camera className="h-3.5 w-3.5" /> {temFoto ? 'Trocar foto' : 'Escolher foto'}
+              </button>
+              {temFoto && (
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  onClick={() => {
+                    setFoto(null)
+                    setTirarFoto(true)
+                  }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Remover foto
+                </button>
+              )}
+              <input ref={refFoto} type="file" accept="image/*" className="hidden" onChange={(e) => escolherFoto(e.target.files?.[0])} />
+              {!temFoto && <p className="w-full text-xs text-slate-500">Sem foto, a pasta mostra o ícone e a cor.</p>}
+            </div>
+          ) : (
+            <>
+              <div>
+                <div className="mb-1.5 text-xs font-medium text-slate-600">Cor</div>
+                <div className="flex flex-wrap gap-2">
+                  {CORES_PASTA.map((k) => (
+                    <button
+                      key={k.id}
+                      type="button"
+                      title={k.nome}
+                      aria-label={k.nome}
+                      onClick={() => setCor(k.id)}
+                      className="h-8 w-8 rounded-full border border-slate-200"
+                      style={{ background: k.fundo, boxShadow: cor === k.id ? `0 0 0 2px var(--color-superficie, #fff), 0 0 0 4px ${k.cor}` : undefined }}
+                    >
+                      <span className="mx-auto block h-3 w-3 rounded-full" style={{ background: k.cor }} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {salvos.length > 0 && (
+                <div>
+                  <div className="mb-1.5 text-xs font-medium text-slate-600">Seus ícones</div>
+                  {grade(salvos, true)}
+                </div>
+              )}
+              <div>
+                <Campo label="Procurar ícone" dica="Digite o que quer (ex.: cruz, estrela, carro, gato, série) e toque no ícone. Ele fica guardado em “Seus ícones”.">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input className="input pl-9" value={termo} onChange={(e) => setTermo(e.target.value)} placeholder="Ex.: cruz" />
+                  </div>
+                </Campo>
+                {termo.trim().length >= 2 && <div className="mt-2">{resultados.length ? grade(resultados) : <p className="text-xs text-slate-500">Nenhum ícone para “{termo}”. Tente outra palavra (ou em inglês).</p>}</div>}
+              </div>
+            </>
+          )}
+        </div>
         <Erro>{erro}</Erro>
       </form>
     </Modal>

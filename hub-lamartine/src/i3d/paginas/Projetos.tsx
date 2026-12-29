@@ -7,6 +7,7 @@ import { avisarMudanca, salvarI3D, urlAssinada } from '../../lib/i3d/dados'
 import { Link } from '../../lib/rotas'
 import { Cor, Foto, Kpi, corTipo, rotuloMaterial, useUrl } from '../comum'
 import { porId, useI3D } from '../contexto'
+import { IconePasta } from '../icones'
 import { caminhoPasta, comDescendentes, filhas, nomeCaminho, opcoesPastas, projetosNaPasta } from '../../lib/i3d/pastas'
 import type { Pasta } from '../../lib/i3d/tipos'
 
@@ -234,9 +235,7 @@ export function Projetos({ pastaId }: { pastaId?: string }) {
                 className={`cartao flex items-center gap-3 transition-colors hover:border-slate-300 ${realce(f.id)} ${sel.pastas.has(f.id) ? 'border-blue-500 bg-blue-50/50' : ''}`}
               >
                 {selecionando && <Marca marcado={sel.pastas.has(f.id)} />}
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-                  <Folder className="h-6 w-6" />
-                </span>
+                <IconePasta pasta={f} className="h-12 w-12" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium text-slate-900">{f.nome}</div>
                   <div className="text-xs text-slate-500">

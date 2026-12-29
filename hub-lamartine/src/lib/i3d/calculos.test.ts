@@ -30,6 +30,7 @@ function base(parcial: Partial<BaseI3D> = {}): BaseI3D {
     ],
     arquivos: [],
     pastas: [],
+    icones: [],
     marcas: [],
     kits: [],
     kitItens: [],
