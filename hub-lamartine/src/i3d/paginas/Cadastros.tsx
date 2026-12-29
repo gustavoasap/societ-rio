@@ -25,7 +25,7 @@ export function Cadastros() {
               { value: 'materiais', label: 'Materiais' },
               { value: 'fornecedores', label: 'Fornecedores' },
               { value: 'canais', label: 'Canais' },
-              { value: 'tipos', label: 'Tipos' },
+              { value: 'tipos', label: 'Tipos e marcas' },
               { value: 'custos', label: 'Custos' },
             ]}
           />
@@ -314,8 +314,18 @@ function Tipos() {
   return (
     <div className="space-y-6">
       <TiposImpressao />
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
       <ListaTipos titulo="Tipos de filamento" tabela="i3d_tipos_material" itens={b.tipos} placeholder="Ex.: PLA-CF, Nylon, PC" />
+      <ListaTipos
+        titulo="Marcas"
+        tabela="i3d_marcas"
+        itens={b.marcas}
+        placeholder="Ex.: Voolt3D, Bambu, eSun"
+        aoRenomear={async (antigo, novo) => {
+          // os materiais guardam o nome da marca: renomeia junto
+          for (const m of b.materiais.filter((x) => x.marca === antigo)) await salvarI3D('i3d_materiais', m.id, { marca: novo }, false)
+        }}
+      />
       <ListaTipos titulo="Tipos de despesa" tabela="i3d_tipos_despesa" itens={b.tiposDespesa} placeholder="Ex.: Brindes, Fotos de produto" />
       </div>
     </div>
@@ -355,7 +365,19 @@ function TiposImpressao() {
   )
 }
 
-function ListaTipos({ titulo, tabela, itens, placeholder }: { titulo: string; tabela: TabelaI3D; itens: { id: string; nome: string }[]; placeholder: string }) {
+function ListaTipos({
+  titulo,
+  tabela,
+  itens,
+  placeholder,
+  aoRenomear,
+}: {
+  titulo: string
+  tabela: TabelaI3D
+  itens: { id: string; nome: string }[]
+  placeholder: string
+  aoRenomear?: (antigo: string, novo: string) => Promise<void>
+}) {
   const [novo, setNovo] = useState('')
   const [editando, setEditando] = useState<{ id: string; nome: string } | null>(null)
   const [erro, setErro] = useState<string | null>(null)
@@ -391,7 +413,11 @@ function ListaTipos({ titulo, tabela, itens, placeholder }: { titulo: string; ta
                 className="flex flex-1 gap-2"
                 onSubmit={(e) => {
                   e.preventDefault()
-                  tentar(() => salvarI3D(tabela, t.id, { nome: editando.nome.trim() }).then(() => setEditando(null)))
+                  tentar(async () => {
+                    await aoRenomear?.(t.nome, editando.nome.trim())
+                    await salvarI3D(tabela, t.id, { nome: editando.nome.trim() })
+                    setEditando(null)
+                  })
                 }}
               >
                 <input className="input" autoFocus value={editando.nome} onChange={(e) => setEditando({ ...editando, nome: e.target.value })} />

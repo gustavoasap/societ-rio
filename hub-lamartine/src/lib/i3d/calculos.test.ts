@@ -29,6 +29,7 @@ function base(parcial: Partial<BaseI3D> = {}): BaseI3D {
       { id: 'pm2', projeto_id: 'chaveiro', material_id: 'pla-branco', quantidade: 10, ordem: 1 },
     ],
     arquivos: [],
+    marcas: [],
     kits: [],
     kitItens: [],
     tiposImpressao: TIPOS,

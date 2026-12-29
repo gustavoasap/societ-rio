@@ -158,6 +158,12 @@ export interface Venda {
   criado_em?: string
 }
 
+export interface Marca {
+  id: string
+  nome: string
+  ativo: boolean
+}
+
 export interface Kit {
   id: string
   nome: string
@@ -220,6 +226,7 @@ export interface BaseI3D {
   projetos: Projeto[]
   projetoMateriais: ProjetoMaterial[]
   arquivos: ProjetoArquivo[]
+  marcas: Marca[]
   kits: Kit[]
   kitItens: KitItem[]
   tiposImpressao: TipoImpressao[]

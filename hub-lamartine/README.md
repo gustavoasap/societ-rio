@@ -34,9 +34,9 @@ Painel de gestão das impressões 3D: quanto foi investido, quanto já voltou, e
 | **Despesas** | Anúncios, taxas, embalagens… com tipos livres. |
 | **Relatórios** | DRE gerencial, por produto, por venda, por mês (gráfico) e **retorno do investimento** (caixa acumulado mês a mês). Tudo exporta CSV para o Excel. |
 | **Precificação** | Filamento (custo médio) + reserva de falhas + energia + depreciação + mão de obra + embalagem; preço = custos ÷ (1 − taxas − margem); compara canais e grava o preço no projeto. |
-| **Cadastros** | Materiais, fornecedores, canais de venda, tipos de filamento e de despesa, parâmetros de custo. |
+| **Cadastros** | Materiais (cor livre ou de uma paleta, marca escolhida da lista), fornecedores, canais de venda, tipos de impressão, de filamento e de despesa, **marcas** (renomear atualiza os materiais), parâmetros de custo. |
 
-Banco: migrations `20261229100000_impressao3d.sql` , `20261229110000_impressao3d_kits.sql` , `20261229120000_impressao3d_consumo_interno.sql` e `20261229130000_impressao3d_tipos_impressao.sql` (tabelas `i3d_*`, mesma regra de acesso do dono, bucket privado `i3d`). Os custos são calculados no app (`src/lib/i3d/calculos.ts`, com testes): nada fica congelado no banco, então corrigir uma compra antiga recalcula tudo.
+Banco: migrations `20261229100000_impressao3d.sql` , `20261229110000_impressao3d_kits.sql` , `20261229120000_impressao3d_consumo_interno.sql` , `20261229130000_impressao3d_tipos_impressao.sql` e `20261229140000_impressao3d_marcas.sql` (tabelas `i3d_*`, mesma regra de acesso do dono, bucket privado `i3d`). Os custos são calculados no app (`src/lib/i3d/calculos.ts`, com testes): nada fica congelado no banco, então corrigir uma compra antiga recalcula tudo.
 
 ## Banco de dados (Supabase “Gustavo - Pessoal”)
 
