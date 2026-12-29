@@ -25,6 +25,7 @@ import { Objetivos } from './paginas/Objetivos'
 import { Orcamento } from './paginas/Orcamento'
 import { Plano } from './paginas/Plano'
 import { Hub } from './paginas/Hub'
+import { AreaImpressao3D, BASE_I3D } from './i3d/Modulo'
 
 function NovaSenha({ onDone }: { onDone: () => void }) {
   const [senha, setSenha] = useState('')
@@ -97,6 +98,13 @@ function AreaDoDono({ session }: { session: Session }) {
     return (
       <BaseModulo.Provider value={FINANCEIRO}>
         <AreaFinanceira session={session} nomeCompleto={nomeCompleto} rotaInicial={antiga ? caminho : undefined} />
+      </BaseModulo.Provider>
+    )
+  }
+  if (caminho === BASE_I3D || caminho.startsWith(`${BASE_I3D}/`)) {
+    return (
+      <BaseModulo.Provider value={BASE_I3D}>
+        <AreaImpressao3D nomeCompleto={nomeCompleto} />
       </BaseModulo.Provider>
     )
   }

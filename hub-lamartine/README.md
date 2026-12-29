@@ -1,6 +1,6 @@
 # Hub Lamartine
 
-Hub pessoal do Gustavo: um início com **módulos** para organizar a vida pessoal (como o Portal ASAP, só que pessoal). O primeiro módulo é o **Assistente financeiro** (finanças, metas e objetivos), que fica em `/financeiro`; os endereços antigos (`/plano`, `/cartoes`...) redirecionam para lá. Tarefas, agenda, saúde e notas aparecem no início como “em breve”. Segue os mesmos moldes do Portal ASAP: React + Vite + Tailwind, com deploy na Vercel e banco no Supabase. As cores são o azul e o branco do Cruzeiro. Funciona no computador e no celular, e pode ser instalado como app na tela inicial.
+Hub pessoal do Gustavo: um início com **módulos** para organizar a vida pessoal (como o Portal ASAP, só que pessoal). O primeiro módulo é o **Assistente financeiro** (finanças, metas e objetivos), que fica em `/financeiro`; os endereços antigos (`/plano`, `/cartoes`...) redirecionam para lá. O segundo é o **Impressão 3D** (`/impressao3d`). Tarefas, agenda, saúde e notas aparecem no início como “em breve”. Segue os mesmos moldes do Portal ASAP: React + Vite + Tailwind, com deploy na Vercel e banco no Supabase. As cores são o azul e o branco do Cruzeiro. Funciona no computador e no celular, e pode ser instalado como app na tela inicial.
 
 É um projeto separado do Portal ASAP: tem seu próprio `package.json`, build e deploy. Por enquanto só está guardado na mesma pasta do repositório.
 
@@ -17,6 +17,25 @@ Hub pessoal do Gustavo: um início com **módulos** para organizar a vida pessoa
 | **Cartões** | Cartão com limite e dias de fechamento/vencimento. Fatura mês a mês (compra no dia do fechamento ou depois vai para a próxima), quem gastou o quê, parcelas futuras e o botão “Pagar fatura”. |
 | **A receber de terceiros** | Despesas lançadas em nome de outra pessoa (responsável), com o botão “fulano me pagou”. |
 | **Contas / Orçamento / Metas / Objetivos / Ajustes** | Contas bancárias, limite por categoria, metas com aporte mensal sugerido, objetivos de vida com etapas, categorias (com classificação) e pessoas. |
+
+## Módulo Impressão 3D (`/impressao3d`)
+
+Painel de gestão das impressões 3D: quanto foi investido, quanto já voltou, estoque a custo médio, custo de cada peça, precificação e DRE.
+
+| Tela | Para quê |
+|---|---|
+| **Painel** | % do investimento que já voltou (com projeção de quando a operação se paga), vendas/lucro/peças do mês, estoque, alertas (filamento acabando, consumo sem compra, modelo “só uso pessoal” sendo vendido) e primeiros passos. |
+| **Projetos** | Foto (reduzida no celular), arquivos STL/3MF/STEP (bucket privado `i3d`), filamento **por cor** com o total em gramas, tempo, peças por mesa, acabamento, preço, link e licença do modelo. Um **3MF fatiado** (Bambu Studio/Orca: “Exportar arquivo de placa fatiada”) preenche sozinho cores, gramas, tempo e a miniatura. |
+| **Impressões** | Produção: projeto × nº de mesas, peças boas ou **falha** (vira perda na DRE). Baixa o filamento do estoque pelo custo médio do dia. |
+| **Estoque** | Saldo, custo médio ponderado e valor de cada material; ficha de estoque (kardex) por material; peças prontas a custo; **custo das mercadorias impressas** por período. |
+| **Compras** | Materiais (vários itens por pedido, fornecedor, data, frete e desconto rateados no custo) e equipamentos (impressora com potência e vida útil para energia e depreciação). |
+| **Vendas** | Avulsa ou marketplace (comissão, tarifa fixa, anúncios e imposto sugeridos pelo canal), frete cobrado/pago, desconto. CMV pelo custo médio das peças prontas. |
+| **Despesas** | Anúncios, taxas, embalagens… com tipos livres. |
+| **Relatórios** | DRE gerencial, por produto, por venda, por mês (gráfico) e **retorno do investimento** (caixa acumulado mês a mês). Tudo exporta CSV para o Excel. |
+| **Precificação** | Filamento (custo médio) + reserva de falhas + energia + depreciação + mão de obra + embalagem; preço = custos ÷ (1 − taxas − margem); compara canais e grava o preço no projeto. |
+| **Cadastros** | Materiais, fornecedores, canais de venda, tipos de filamento e de despesa, parâmetros de custo. |
+
+Banco: migration `20261229100000_impressao3d.sql` (tabelas `i3d_*`, mesma regra de acesso do dono, bucket privado `i3d`). Os custos são calculados no app (`src/lib/i3d/calculos.ts`, com testes): nada fica congelado no banco, então corrigir uma compra antiga recalcula tudo.
 
 ## Banco de dados (Supabase “Gustavo - Pessoal”)
 

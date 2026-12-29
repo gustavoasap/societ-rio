@@ -1,0 +1,1104 @@
+import { useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Camera, FileBox, Paperclip, Plus, Sparkles, Trash2 } from 'lucide-react'
+import { Campo, CampoValor, Erro, Modal, Segmentado, Selecao } from '../components/ui'
+import { hoje } from '../lib/datas'
+import { moeda } from '../lib/formato'
+import { custoDasLinhas, custoMaterialProjeto, duracao, quantidadeTexto } from '../lib/i3d/calculos'
+import { apagarArquivos, avisarMudanca, enviarArquivo, excluirI3D, reduzirFoto, salvarI3D, substituirFilhos } from '../lib/i3d/dados'
+import { distanciaCor, ler3MF, type Info3MF } from '../lib/i3d/tresmf'
+import type { Canal, CategoriaMaterial, Compra, Despesa, Equipamento, Impressao, Material, Projeto, Venda } from '../lib/i3d/tipos'
+import { CampoNumero, Cor, EditorMateriais, Foto, rotuloMaterial, type LinhaMaterial } from './comum'
+import { porId, useI3D, type FormI3D } from './contexto'
+
+// ------------------------------------------------------------------ base dos formulários
+
+function Rodape({ salvando, onExcluir, onClose, rotulo = 'Salvar' }: { salvando: boolean; onExcluir?: () => void; onClose: () => void; rotulo?: string }) {
+  return (
+    <>
+      {onExcluir && (
+        <button type="button" className="btn-ghost mr-auto text-rose-700" onClick={onExcluir} disabled={salvando}>
+          <Trash2 className="h-4 w-4" /> Excluir
+        </button>
+      )}
+      <button type="button" className="btn-secondary" onClick={onClose}>
+        Cancelar
+      </button>
+      <button type="submit" form="form-i3d" className="btn-primary" disabled={salvando}>
+        {salvando ? 'Salvando…' : rotulo}
+      </button>
+    </>
+  )
+}
+
+function useEnvio(onClose: () => void) {
+  const [salvando, setSalvando] = useState(false)
+  const [erro, setErro] = useState<string | null>(null)
+  async function rodar(f: () => Promise<unknown>, fechar = true) {
+    setSalvando(true)
+    setErro(null)
+    try {
+      await f()
+      if (fechar) onClose()
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSalvando(false)
+    }
+  }
+  return { salvando, erro, setErro, rodar }
+}
+
+function Grade({ children }: { children: ReactNode }) {
+  return <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">{children}</div>
+}
+
+const vazioParaNull = (s: string) => (s.trim() ? s.trim() : null)
+
+/** Abre o formulário certo. */
+export function FormulariosI3D({ form, onClose }: { form: FormI3D; onClose: () => void }) {
+  switch (form.tipo) {
+    case 'compra':
+      return <FormCompra compra={form.compra} onClose={onClose} />
+    case 'equipamento':
+      return <FormEquipamento equipamento={form.equipamento} onClose={onClose} />
+    case 'projeto':
+      return <FormProjeto projeto={form.projeto} onClose={onClose} />
+    case 'impressao':
+      return <FormImpressao impressao={form.impressao} projetoId={form.projetoId} onClose={onClose} />
+    case 'venda':
+      return <FormVenda venda={form.venda} projetoId={form.projetoId} onClose={onClose} />
+    case 'despesa':
+      return <FormDespesa despesa={form.despesa} onClose={onClose} />
+  }
+}
+
+// ------------------------------------------------------------------ material (cadastro rápido)
+
+const CORES_RAPIDAS: [string, string][] = [
+  ['Preto', '#1a1a1a'],
+  ['Branco', '#f5f5f5'],
+  ['Cinza', '#8a8d91'],
+  ['Vermelho', '#d32f2f'],
+  ['Laranja', '#f57c00'],
+  ['Amarelo', '#fbc02d'],
+  ['Verde', '#388e3c'],
+  ['Azul', '#1565c0'],
+  ['Roxo', '#7b1fa2'],
+  ['Rosa', '#ec407a'],
+  ['Marrom', '#6d4c41'],
+  ['Dourado', '#c9a227'],
+]
+
+export function FormMaterial({ material, categoria = 'filamento', onClose, onSalvo }: { material?: Material; categoria?: CategoriaMaterial; onClose: () => void; onSalvo?: (m: Material) => void }) {
+  const { b } = useI3D()
+  const [cat, setCat] = useState<CategoriaMaterial>(material?.categoria ?? categoria)
+  const [tipoId, setTipoId] = useState(material?.tipo_id ?? b.tipos.find((t) => t.nome === 'PLA')?.id ?? '')
+  const [cor, setCor] = useState(material?.cor ?? '')
+  const [hex, setHex] = useState(material?.cor_hex ?? '#1a1a1a')
+  const [marca, setMarca] = useState(material?.marca ?? '')
+  const [nome, setNome] = useState(material?.nome ?? '')
+  const [unidade, setUnidade] = useState(material?.unidade ?? (cat === 'filamento' ? 'g' : 'un'))
+  const [minimo, setMinimo] = useState<number | null>(material?.estoque_minimo ?? null)
+  const [ativo, setAtivo] = useState(material?.ativo ?? true)
+  const [novoTipo, setNovoTipo] = useState<string | null>(null)
+  const { salvando, erro, rodar } = useEnvio(onClose)
+
+  const tipoNome = b.tipos.find((t) => t.id === tipoId)?.nome ?? ''
+  const nomeSugerido = cat === 'filamento' ? [tipoNome, cor, marca].filter(Boolean).join(' ') : nome
+
+  function enviar(e: FormEvent) {
+    e.preventDefault()
+    rodar(async () => {
+      let tipo = cat === 'filamento' ? tipoId || null : null
+      if (cat === 'filamento' && novoTipo?.trim()) tipo = (await salvarI3D('i3d_tipos_material', null, { nome: novoTipo.trim() }, false)).id
+      const nomeFinal = (nome.trim() || nomeSugerido || 'Material').trim()
+      const m = await salvarI3D('i3d_materiais', material?.id, {
+        nome: nomeFinal,
+        categoria: cat,
+        tipo_id: tipo,
+        cor: cat === 'filamento' ? vazioParaNull(cor) : null,
+        cor_hex: cat === 'filamento' ? hex : null,
+        marca: vazioParaNull(marca),
+        unidade: cat === 'filamento' ? 'g' : unidade.trim() || 'un',
+        estoque_minimo: minimo,
+        ativo,
+      })
+      onSalvo?.(m as unknown as Material)
+    })
+  }
+
+  return (
+    <Modal titulo={material ? 'Editar material' : 'Novo material'} onClose={onClose} rodape={<Rodape salvando={salvando} onClose={onClose} />}>
+      <form id="form-i3d" onSubmit={enviar} className="space-y-4">
+        {!material && (
+          <Segmentado
+            valor={cat}
+            onChange={(v) => {
+              setCat(v)
+              setUnidade(v === 'filamento' ? 'g' : 'un')
+            }}
+            opcoes={[
+              { value: 'filamento', label: 'Filamento' },
+              { value: 'insumo', label: 'Outro material' },
+            ]}
+          />
+        )}
+        {cat === 'filamento' ? (
+          <>
+            <Grade>
+              <Campo label="Tipo">
+                {novoTipo === null ? (
+                  <Selecao
+                    value={tipoId}
+                    onChange={(v) => (v === '+novo' ? setNovoTipo('') : setTipoId(v))}
+                    opcoes={[...b.tipos.map((t) => ({ value: t.id, label: t.nome })), { value: '+novo', label: '+ Adicionar tipo…' }]}
+                  />
+                ) : (
+                  <input className="input" autoFocus placeholder="Ex.: PLA-CF, Nylon, PC" value={novoTipo} onChange={(e) => setNovoTipo(e.target.value)} />
+                )}
+              </Campo>
+              <Campo label="Marca (opcional)">
+                <input className="input" value={marca} onChange={(e) => setMarca(e.target.value)} placeholder="Ex.: Bambu, Voolt3D, 3D Lab" />
+              </Campo>
+            </Grade>
+            <Campo label="Cor">
+              <div className="flex items-center gap-2">
+                <input type="color" className="h-10 w-12 shrink-0 cursor-pointer rounded-lg border border-slate-200 bg-superficie p-1" value={hex} onChange={(e) => setHex(e.target.value)} aria-label="Escolher cor" />
+                <input className="input" value={cor} onChange={(e) => setCor(e.target.value)} placeholder="Nome da cor" />
+              </div>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {CORES_RAPIDAS.map(([n, h]) => (
+                  <button
+                    key={n}
+                    type="button"
+                    className={`flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${hex === h ? 'border-azul-500 text-azul-700' : 'border-slate-200 text-slate-600'}`}
+                    onClick={() => {
+                      setHex(h)
+                      setCor(n)
+                    }}
+                  >
+                    <Cor hex={h} className="h-3 w-3" /> {n}
+                  </button>
+                ))}
+              </div>
+            </Campo>
+            <Campo label="Nome" dica={nome ? undefined : `Se ficar em branco: “${nomeSugerido || '—'}”`}>
+              <input className="input" value={nome} onChange={(e) => setNome(e.target.value)} placeholder={nomeSugerido} />
+            </Campo>
+          </>
+        ) : (
+          <Grade>
+            <Campo label="Nome">
+              <input className="input" required autoFocus value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: argola de chaveiro, ímã 10 mm, tinta" />
+            </Campo>
+            <Campo label="Unidade de controle">
+              <input className="input" value={unidade} onChange={(e) => setUnidade(e.target.value)} placeholder="un, g, ml, m" />
+            </Campo>
+            <Campo label="Marca / modelo (opcional)">
+              <input className="input" value={marca} onChange={(e) => setMarca(e.target.value)} />
+            </Campo>
+          </Grade>
+        )}
+        <Grade>
+          <Campo label="Avisar quando o estoque ficar abaixo de" dica="Opcional. Aparece no painel.">
+            <CampoNumero valor={minimo} onChange={setMinimo} sufixo={cat === 'filamento' ? 'g' : unidade} />
+          </Campo>
+          {material && (
+            <label className="flex items-center gap-2 self-end pb-2 text-sm text-slate-700">
+              <input type="checkbox" checked={ativo} onChange={(e) => setAtivo(e.target.checked)} /> Em uso
+            </label>
+          )}
+        </Grade>
+        <Erro>{erro}</Erro>
+      </form>
+    </Modal>
+  )
+}
+
+// ------------------------------------------------------------------ fornecedor (escolha + cadastro rápido)
+
+function EscolhaFornecedor({ valor, onChange, novo, setNovo }: { valor: string; onChange: (v: string) => void; novo: string | null; setNovo: (v: string | null) => void }) {
+  const { b } = useI3D()
+  if (novo !== null)
+    return (
+      <div className="flex gap-2">
+        <input className="input" autoFocus placeholder="Nome do fornecedor" value={novo} onChange={(e) => setNovo(e.target.value)} />
+        <button type="button" className="btn-ghost btn-sm" onClick={() => setNovo(null)}>
+          Voltar
+        </button>
+      </div>
+    )
+  return (
+    <Selecao
+      value={valor}
+      onChange={(v) => (v === '+novo' ? setNovo('') : onChange(v))}
+      vazio="Sem fornecedor"
+      opcoes={[...b.fornecedores.filter((f) => f.ativo || f.id === valor).map((f) => ({ value: f.id, label: f.nome })), { value: '+novo', label: '+ Novo fornecedor…' }]}
+    />
+  )
+}
+
+async function fornecedorFinal(id: string, novo: string | null) {
+  if (novo?.trim()) return (await salvarI3D('i3d_fornecedores', null, { nome: novo.trim() }, false)).id
+  return id || null
+}
+
+// ------------------------------------------------------------------ compra de materiais
+
+interface LinhaCompra {
+  material_id: string
+  quantidade: number | null
+  valor: number | null
+}
+
+function FormCompra({ compra, onClose }: { compra?: Compra; onClose: () => void }) {
+  const { b } = useI3D()
+  const [data, setData] = useState(compra?.data ?? hoje())
+  const [fornecedor, setFornecedor] = useState(compra?.fornecedor_id ?? '')
+  const [novoForn, setNovoForn] = useState<string | null>(null)
+  const [frete, setFrete] = useState<number | null>(compra?.frete ?? null)
+  const [desconto, setDesconto] = useState<number | null>(compra?.desconto ?? null)
+  const [obs, setObs] = useState(compra?.observacao ?? '')
+  const [linhas, setLinhas] = useState<LinhaCompra[]>(() =>
+    compra ? b.compraItens.filter((i) => i.compra_id === compra.id).map((i) => ({ material_id: i.material_id, quantidade: i.quantidade, valor: i.valor })) : [{ material_id: '', quantidade: 1000, valor: null }],
+  )
+  const [novoMaterial, setNovoMaterial] = useState<number | null>(null)
+  const { salvando, erro, setErro, rodar } = useEnvio(onClose)
+  const mats = porId(b.materiais)
+
+  const subtotal = linhas.reduce((s, l) => s + (l.valor ?? 0), 0)
+  const total = Math.max(0, subtotal + (frete ?? 0) - (desconto ?? 0))
+  const custos = custoDasLinhas(
+    { frete: frete ?? 0, desconto: desconto ?? 0 },
+    linhas.map((l, i) => ({ id: String(i), valor: l.valor ?? 0, quantidade: l.quantidade ?? 0 })),
+  )
+  const mudar = (i: number, p: Partial<LinhaCompra>) => setLinhas(linhas.map((l, j) => (j === i ? { ...l, ...p } : l)))
+  const opcoes = [
+    ...b.materiais.filter((m) => m.ativo || linhas.some((l) => l.material_id === m.id)).map((m) => ({ value: m.id, label: m.categoria === 'filamento' ? rotuloMaterial(m, b.tipos) : `${m.nome} (${m.unidade})` })),
+    { value: '+novo', label: '+ Cadastrar material…' },
+  ]
+
+  function enviar(e: FormEvent) {
+    e.preventDefault()
+    const validas = linhas.filter((l) => l.material_id && (l.quantidade ?? 0) > 0)
+    if (!validas.length) return setErro('Informe ao menos um material com quantidade.')
+    if (validas.some((l) => l.valor === null)) return setErro('Informe o valor de cada material.')
+    rodar(async () => {
+      const forn = await fornecedorFinal(fornecedor, novoForn)
+      const c = await salvarI3D('i3d_compras', compra?.id, { data, fornecedor_id: forn, frete: frete ?? 0, desconto: desconto ?? 0, observacao: vazioParaNull(obs) }, false)
+      await substituirFilhos('i3d_compra_itens', 'compra_id', c.id, validas.map((l) => ({ material_id: l.material_id, quantidade: l.quantidade!, valor: l.valor! })))
+      avisarMudanca()
+    })
+  }
+
+  return (
+    <>
+      <Modal
+        titulo={compra ? 'Editar compra' : 'Compra de material'}
+        onClose={onClose}
+        rodape={<Rodape salvando={salvando} onClose={onClose} onExcluir={compra ? () => confirm('Excluir esta compra? O estoque e os custos serão recalculados.') && rodar(() => excluirI3D('i3d_compras', compra.id)) : undefined} />}
+      >
+        <form id="form-i3d" onSubmit={enviar} className="space-y-4">
+          <Grade>
+            <Campo label="Data da compra">
+              <input type="date" className="input" required value={data} onChange={(e) => setData(e.target.value)} />
+            </Campo>
+            <Campo label="Fornecedor">
+              <EscolhaFornecedor valor={fornecedor} onChange={setFornecedor} novo={novoForn} setNovo={setNovoForn} />
+            </Campo>
+          </Grade>
+
+          <div className="space-y-3">
+            <div className="text-xs font-medium text-slate-600">O que você comprou</div>
+            {linhas.map((l, i) => {
+              const m = mats.get(l.material_id)
+              const custo = custos.get(String(i)) ?? 0
+              const unit = l.quantidade ? custo / l.quantidade : 0
+              return (
+                <div key={i} className="space-y-2 rounded-lg border border-slate-200 p-3">
+                  <div className="flex items-center gap-2">
+                    <Cor hex={m?.cor_hex} />
+                    <div className="min-w-0 flex-1">
+                      <Selecao value={l.material_id} onChange={(v) => (v === '+novo' ? setNovoMaterial(i) : mudar(i, { material_id: v }))} opcoes={opcoes} vazio="Escolha o material…" />
+                    </div>
+                    {linhas.length > 1 && (
+                      <button type="button" className="icon-btn" onClick={() => setLinhas(linhas.filter((_, j) => j !== i))} aria-label="Remover">
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Campo label={m?.categoria === 'insumo' ? `Quantidade (${m.unidade})` : 'Peso (g)'}>
+                      <CampoNumero valor={l.quantidade} onChange={(v) => mudar(i, { quantidade: v })} sufixo={m?.unidade ?? 'g'} />
+                    </Campo>
+                    <Campo label="Valor pago">
+                      <CampoValor valor={l.valor} onChange={(v) => mudar(i, { valor: v })} />
+                    </Campo>
+                  </div>
+                  {(m?.categoria ?? 'filamento') === 'filamento' && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {[250, 500, 1000, 2000].map((g) => (
+                        <button key={g} type="button" className={`cursor-pointer rounded-full border px-2 py-0.5 text-xs ${l.quantidade === g ? 'border-azul-500 text-azul-700' : 'border-slate-200 text-slate-600'}`} onClick={() => mudar(i, { quantidade: g })}>
+                          {g >= 1000 ? `${g / 1000} kg` : `${g} g`}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {unit > 0 && (
+                    <div className="text-xs text-slate-500">
+                      Custo com frete: <b className="text-slate-700">{moeda(custo)}</b> · {m?.categoria === 'insumo' ? `${moeda(unit)} por ${m.unidade}` : `${moeda(unit * 1000)} por kg`}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+            <button type="button" className="btn-secondary btn-sm" onClick={() => setLinhas([...linhas, { material_id: '', quantidade: 1000, valor: null }])}>
+              <Plus className="h-3.5 w-3.5" /> Outro material
+            </button>
+          </div>
+
+          <Grade>
+            <Campo label="Frete" dica="Rateado entre os itens pelo valor.">
+              <CampoValor valor={frete} onChange={setFrete} />
+            </Campo>
+            <Campo label="Desconto">
+              <CampoValor valor={desconto} onChange={setDesconto} />
+            </Campo>
+          </Grade>
+          <Campo label="Observação">
+            <input className="input" value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Nº do pedido, cupom…" />
+          </Campo>
+          <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm">
+            <span className="text-slate-600">Total da compra</span>
+            <b className="text-base font-semibold text-slate-900 tabular-nums">{moeda(total)}</b>
+          </div>
+          <Erro>{erro}</Erro>
+        </form>
+      </Modal>
+      {novoMaterial !== null && <FormMaterial onClose={() => setNovoMaterial(null)} onSalvo={(m) => mudar(novoMaterial, { material_id: m.id })} />}
+    </>
+  )
+}
+
+// ------------------------------------------------------------------ equipamento
+
+function FormEquipamento({ equipamento: eq, onClose }: { equipamento?: Equipamento; onClose: () => void }) {
+  const [nome, setNome] = useState(eq?.nome ?? '')
+  const [tipo, setTipo] = useState(eq?.tipo ?? 'impressora')
+  const [valor, setValor] = useState<number | null>(eq?.valor ?? null)
+  const [data, setData] = useState(eq?.data_compra ?? hoje())
+  const [fornecedor, setFornecedor] = useState(eq?.fornecedor_id ?? '')
+  const [novoForn, setNovoForn] = useState<string | null>(null)
+  const [potencia, setPotencia] = useState<number | null>(eq?.potencia_w ?? null)
+  const [vida, setVida] = useState<number | null>(eq?.vida_util_horas ?? null)
+  const [obs, setObs] = useState(eq?.observacao ?? '')
+  const [ativo, setAtivo] = useState(eq?.ativo ?? true)
+  const { salvando, erro, rodar } = useEnvio(onClose)
+
+  function enviar(e: FormEvent) {
+    e.preventDefault()
+    rodar(async () => {
+      const forn = await fornecedorFinal(fornecedor, novoForn)
+      await salvarI3D('i3d_equipamentos', eq?.id, { nome: nome.trim(), tipo, valor: valor ?? 0, data_compra: data, fornecedor_id: forn, potencia_w: potencia, vida_util_horas: vida, observacao: vazioParaNull(obs), ativo })
+    })
+  }
+
+  return (
+    <Modal
+      titulo={eq ? 'Editar equipamento' : 'Compra de equipamento'}
+      onClose={onClose}
+      rodape={<Rodape salvando={salvando} onClose={onClose} onExcluir={eq ? () => confirm('Excluir este equipamento?') && rodar(() => excluirI3D('i3d_equipamentos', eq.id)) : undefined} />}
+    >
+      <form id="form-i3d" onSubmit={enviar} className="space-y-4">
+        <Segmentado
+          valor={tipo}
+          onChange={setTipo}
+          opcoes={[
+            { value: 'impressora', label: 'Impressora' },
+            { value: 'ferramenta', label: 'Ferramenta' },
+            { value: 'acessorio', label: 'Acessório' },
+            { value: 'outro', label: 'Outro' },
+          ]}
+        />
+        <Campo label="Nome / modelo">
+          <input className="input" required autoFocus value={nome} onChange={(e) => setNome(e.target.value)} placeholder={tipo === 'impressora' ? 'Ex.: Bambu Lab A1 combo' : 'Ex.: secador de filamento, estilete, lixas'} />
+        </Campo>
+        <Grade>
+          <Campo label="Valor pago">
+            <CampoValor valor={valor} onChange={setValor} />
+          </Campo>
+          <Campo label="Data da compra">
+            <input type="date" className="input" required value={data} onChange={(e) => setData(e.target.value)} />
+          </Campo>
+        </Grade>
+        <Campo label="Fornecedor">
+          <EscolhaFornecedor valor={fornecedor} onChange={setFornecedor} novo={novoForn} setNovo={setNovoForn} />
+        </Campo>
+        {tipo === 'impressora' && (
+          <Grade>
+            <Campo label="Consumo médio" dica="Usado no custo de energia. Ex.: A1 ≈ 95 W, P1S ≈ 140 W.">
+              <CampoNumero valor={potencia} onChange={setPotencia} sufixo="W" />
+            </Campo>
+            <Campo label="Vida útil estimada" dica="Para a depreciação por hora. Ex.: 5.000 h.">
+              <CampoNumero valor={vida} onChange={setVida} sufixo="h" inteiro />
+            </Campo>
+          </Grade>
+        )}
+        {tipo === 'impressora' && valor && vida ? (
+          <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
+            Depreciação: <b className="text-slate-900">{moeda(valor / vida)}</b> por hora de impressão.
+          </p>
+        ) : null}
+        <Campo label="Observação">
+          <input className="input" value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Garantia, nº de série…" />
+        </Campo>
+        {eq && (
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={ativo} onChange={(e) => setAtivo(e.target.checked)} /> Em uso
+          </label>
+        )}
+        <Erro>{erro}</Erro>
+      </form>
+    </Modal>
+  )
+}
+
+// ------------------------------------------------------------------ projeto
+
+export const LICENCAS = ['Projeto próprio', 'Uso comercial permitido', 'Somente uso pessoal', 'Verificar licença']
+
+function FormProjeto({ projeto, onClose }: { projeto?: Projeto; onClose: () => void }) {
+  const { b, estoque } = useI3D()
+  const [nome, setNome] = useState(projeto?.nome ?? '')
+  const [descricao, setDescricao] = useState(projeto?.descricao ?? '')
+  const [horas, setHoras] = useState<number | null>(projeto?.tempo_min ? Math.floor(projeto.tempo_min / 60) : null)
+  const [minutos, setMinutos] = useState<number | null>(projeto?.tempo_min ? projeto.tempo_min % 60 : null)
+  const [unidades, setUnidades] = useState<number | null>(projeto?.unidades_por_impressao ?? 1)
+  const [pos, setPos] = useState<number | null>(projeto?.pos_processo_min ?? null)
+  const [preco, setPreco] = useState<number | null>(projeto?.preco_venda ?? null)
+  const [origem, setOrigem] = useState(projeto?.origem_url ?? '')
+  const [licenca, setLicenca] = useState(projeto?.licenca ?? '')
+  const [ativo, setAtivo] = useState(projeto?.ativo ?? true)
+  const [linhas, setLinhas] = useState<LinhaMaterial[]>(() => (projeto ? b.projetoMateriais.filter((m) => m.projeto_id === projeto.id).map((m) => ({ material_id: m.material_id, quantidade: m.quantidade })) : []))
+  const [foto, setFoto] = useState<{ blob: Blob; url: string } | null>(null)
+  const [novos, setNovos] = useState<File[]>([])
+  const [removidos, setRemovidos] = useState<string[]>([])
+  const [lido, setLido] = useState<{ nome: string; info: Info3MF; aplicado: boolean } | null>(null)
+  const { salvando, erro, rodar } = useEnvio(onClose)
+  const refFoto = useRef<HTMLInputElement>(null)
+  const refArq = useRef<HTMLInputElement>(null)
+  const existentes = projeto ? b.arquivos.filter((a) => a.projeto_id === projeto.id && !removidos.includes(a.id)) : []
+
+  const tempoMin = (horas ?? 0) * 60 + (minutos ?? 0)
+  const custo = useMemo(() => {
+    const pm = linhas.filter((l) => l.material_id && l.quantidade).map((l, i) => ({ id: String(i), projeto_id: 'x', material_id: l.material_id, quantidade: l.quantidade!, ordem: i }))
+    return custoMaterialProjeto('x', { projetoMateriais: pm }, estoque)
+  }, [linhas, estoque])
+
+  function aplicar(info: Info3MF) {
+    if (info.minutos) {
+      setHoras(Math.floor(info.minutos / 60))
+      setMinutos(info.minutos % 60)
+    }
+    const usados = new Set<string>()
+    const filamentos = b.materiais.filter((m) => m.categoria === 'filamento' && m.ativo)
+    const tipoDe = (m: Material) => b.tipos.find((t) => t.id === m.tipo_id)?.nome.toLowerCase() ?? ''
+    const novasLinhas = info.filamentos.map((f) => {
+      // material cadastrado mais parecido: mesmo tipo e cor próxima
+      const cand = filamentos
+        .filter((m) => !usados.has(m.id))
+        .map((m) => ({ m, d: distanciaCor(m.cor_hex, f.cor) + (f.tipo && tipoDe(m) && tipoDe(m) !== f.tipo.toLowerCase() ? 80 : 0) }))
+        .sort((x, y) => x.d - y.d)[0]
+      const escolha = cand && cand.d < 90 ? cand.m.id : ''
+      if (escolha) usados.add(escolha)
+      return { material_id: escolha, quantidade: f.gramas }
+    })
+    if (novasLinhas.length) setLinhas(novasLinhas)
+    if (info.miniatura && !foto && !projeto?.foto) setFoto({ blob: info.miniatura, url: URL.createObjectURL(info.miniatura) })
+  }
+
+  async function escolherArquivos(lista: FileList | null) {
+    const arqs = [...(lista ?? [])]
+    setNovos((n) => [...n, ...arqs])
+    for (const a of arqs) {
+      if (!/\.3mf$/i.test(a.name)) continue
+      const info = await ler3MF(a)
+      if (!info) continue
+      const vazio = linhas.length === 0 && !tempoMin
+      setLido({ nome: a.name, info, aplicado: vazio })
+      if (vazio) aplicar(info)
+      break
+    }
+  }
+
+  function enviar(e: FormEvent) {
+    e.preventDefault()
+    rodar(async () => {
+      const p = await salvarI3D(
+        'i3d_projetos',
+        projeto?.id,
+        {
+          nome: nome.trim(),
+          descricao: vazioParaNull(descricao),
+          tempo_min: tempoMin || null,
+          unidades_por_impressao: Math.max(1, unidades ?? 1),
+          pos_processo_min: pos ?? 0,
+          preco_venda: preco,
+          origem_url: vazioParaNull(origem),
+          licenca: licenca || null,
+          ativo,
+        },
+        false,
+      )
+      const pasta = `projetos/${p.id}`
+      if (foto) {
+        const reduzida = await reduzirFoto(foto.blob)
+        const caminho = await enviarArquivo(pasta, reduzida, reduzida.type === 'image/png' ? 'foto.png' : 'foto.jpg')
+        if (projeto?.foto) await apagarArquivos([projeto.foto])
+        await salvarI3D('i3d_projetos', p.id, { foto: caminho }, false)
+      }
+      for (const a of novos) {
+        const caminho = await enviarArquivo(pasta, a, a.name)
+        await salvarI3D('i3d_projeto_arquivos', null, { projeto_id: p.id, nome: a.name, caminho, tamanho: a.size }, false)
+      }
+      if (removidos.length) {
+        const sair = b.arquivos.filter((a) => removidos.includes(a.id))
+        await apagarArquivos(sair.map((a) => a.caminho))
+        for (const a of sair) await excluirI3D('i3d_projeto_arquivos', a.id)
+      }
+      await substituirFilhos(
+        'i3d_projeto_materiais',
+        'projeto_id',
+        p.id,
+        linhas.filter((l) => l.material_id && (l.quantidade ?? 0) > 0).map((l, i) => ({ material_id: l.material_id, quantidade: l.quantidade!, ordem: i })),
+      )
+      avisarMudanca()
+    })
+  }
+
+  async function excluirProjeto() {
+    if (!projeto) return
+    if (b.impressoes.some((i) => i.projeto_id === projeto.id) || b.vendaItens.some((i) => i.projeto_id === projeto.id)) {
+      if (confirm('Este projeto já tem impressões ou vendas e não pode ser excluído. Quer arquivá-lo (deixar de mostrar na lista)?')) rodar(() => salvarI3D('i3d_projetos', projeto.id, { ativo: false }))
+      return
+    }
+    if (!confirm('Excluir este projeto e os arquivos dele?')) return
+    rodar(async () => {
+      await apagarArquivos([...b.arquivos.filter((a) => a.projeto_id === projeto.id).map((a) => a.caminho), ...(projeto.foto ? [projeto.foto] : [])])
+      await excluirI3D('i3d_projetos', projeto.id)
+    })
+  }
+
+  const porUnidade = (v: number) => v / Math.max(1, unidades ?? 1)
+
+  return (
+    <Modal titulo={projeto ? 'Editar projeto' : 'Novo projeto'} onClose={onClose} rodape={<Rodape salvando={salvando} onClose={onClose} onExcluir={projeto ? excluirProjeto : undefined} />}>
+      <form id="form-i3d" onSubmit={enviar} className="space-y-4">
+        <div className="flex items-start gap-3">
+          <button type="button" className="relative cursor-pointer" onClick={() => refFoto.current?.click()} aria-label="Escolher foto">
+            <Foto caminho={projeto?.foto} local={foto?.url} className="h-20 w-20" />
+            <span className="absolute -right-1 -bottom-1 flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-superficie text-slate-600">
+              <Camera className="h-3.5 w-3.5" />
+            </span>
+          </button>
+          <input
+            ref={refFoto}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) setFoto({ blob: f, url: URL.createObjectURL(f) })
+            }}
+          />
+          <div className="min-w-0 flex-1 space-y-3">
+            <Campo label="Nome do projeto">
+              <input className="input" required value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Vaso low poly, chaveiro personalizado" />
+            </Campo>
+          </div>
+        </div>
+        <Campo label="Descrição (opcional)">
+          <textarea className="input min-h-16" value={descricao} onChange={(e) => setDescricao(e.target.value)} />
+        </Campo>
+
+        {/* arquivos */}
+        <div className="space-y-2">
+          <div className="text-xs font-medium text-slate-600">Arquivos (STL, 3MF…)</div>
+          {[...existentes.map((a) => ({ chave: a.id, nome: a.nome, tamanho: a.tamanho, remover: () => setRemovidos([...removidos, a.id]) })), ...novos.map((a, i) => ({ chave: `n${i}`, nome: a.name, tamanho: a.size, remover: () => setNovos(novos.filter((_, j) => j !== i)) }))].map((a) => (
+            <div key={a.chave} className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm">
+              <FileBox className="h-4 w-4 shrink-0 text-slate-500" />
+              <span className="min-w-0 flex-1 truncate text-slate-800">{a.nome}</span>
+              {a.tamanho ? <span className="text-xs text-slate-400 tabular-nums">{a.tamanho < 1024 * 1024 ? `${Math.max(1, Math.round(a.tamanho / 1024))} KB` : `${(a.tamanho / 1024 / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB`}</span> : null}
+              <button type="button" className="icon-btn h-7 w-7" onClick={a.remover} aria-label={`Remover ${a.nome}`}>
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+          <button type="button" className="btn-secondary btn-sm" onClick={() => refArq.current?.click()}>
+            <Paperclip className="h-3.5 w-3.5" /> Anexar arquivos
+          </button>
+          <input ref={refArq} type="file" multiple accept=".stl,.3mf,.step,.stp,.obj,.gcode,model/stl,model/3mf,application/octet-stream" className="hidden" onChange={(e) => escolherArquivos(e.target.files).finally(() => (e.target.value = ''))} />
+          {lido && (
+            <div className="rounded-lg border border-azul-200 bg-azul-50 px-3 py-2 text-sm text-azul-900">
+              <div className="flex items-start gap-2">
+                <Sparkles className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  {lido.info.fatiado ? (
+                    <>
+                      Li o <b>{lido.nome}</b>: {duracao(lido.info.minutos)} de impressão, {quantidadeTexto(lido.info.gramas ?? 0, 'g')} em {lido.info.filamentos.length} {lido.info.filamentos.length === 1 ? 'cor' : 'cores'}
+                      {lido.info.placas > 1 ? ` (${lido.info.placas} placas)` : ''}.
+                      <div className="mt-1 flex flex-wrap gap-2">
+                        {lido.info.filamentos.map((f, i) => (
+                          <span key={i} className="inline-flex items-center gap-1 text-xs">
+                            <Cor hex={f.cor} className="h-3 w-3" /> {f.tipo} {quantidadeTexto(f.gramas ?? 0, 'g')}
+                          </span>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      O <b>{lido.nome}</b> não está fatiado, então não traz o peso nem o tempo. Para preencher sozinho, no Bambu Studio/Orca use “Exportar arquivo de placa fatiada (.gcode.3mf)”.
+                    </>
+                  )}
+                  {lido.info.fatiado && !lido.aplicado && (
+                    <button
+                      type="button"
+                      className="btn-primary btn-sm mt-2"
+                      onClick={() => {
+                        aplicar(lido.info)
+                        setLido({ ...lido, aplicado: true })
+                      }}
+                    >
+                      Preencher cores, gramas e tempo
+                    </button>
+                  )}
+                  {lido.aplicado && lido.info.fatiado && <div className="mt-1 text-xs">Preenchido. Confira se cada cor ficou com o filamento certo.</div>}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* filamento */}
+        <div className="space-y-2">
+          <div className="text-xs font-medium text-slate-600">Filamento por impressão (uma linha por cor)</div>
+          <EditorMateriais
+            linhas={linhas}
+            onChange={setLinhas}
+            materiais={b.materiais}
+            tipos={b.tipos}
+            extra={(l) => {
+              const cm = estoque.materiais.get(l.material_id)?.custoMedio
+              return l.material_id && l.quantidade ? (cm ? `${moeda(cm * l.quantidade)} (custo médio ${moeda(cm * 1000)}/kg)` : 'sem compra registrada') : null
+            }}
+          />
+        </div>
+
+        <Grade>
+          <Campo label="Tempo de impressão">
+            <div className="grid grid-cols-2 gap-2">
+              <CampoNumero valor={horas} onChange={setHoras} sufixo="h" inteiro />
+              <CampoNumero valor={minutos} onChange={setMinutos} sufixo="min" inteiro />
+            </div>
+          </Campo>
+          <Campo label="Peças por impressão" dica="Quantas saem de uma vez na mesa.">
+            <CampoNumero valor={unidades} onChange={setUnidades} sufixo="un" inteiro />
+          </Campo>
+          <Campo label="Acabamento por peça" dica="Tempo seu para tirar suportes, lixar, montar.">
+            <CampoNumero valor={pos} onChange={setPos} sufixo="min" inteiro />
+          </Campo>
+          <Campo label="Preço de venda (por peça)" dica="Opcional. Use a Precificação para calcular.">
+            <CampoValor valor={preco} onChange={setPreco} />
+          </Campo>
+        </Grade>
+
+        <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
+          Custo de material: <b className="text-slate-900">{moeda(custo.porImpressao)}</b> por impressão
+          {(unidades ?? 1) > 1 && (
+            <>
+              {' '}
+              · <b className="text-slate-900">{moeda(porUnidade(custo.porImpressao))}</b> por peça
+            </>
+          )}
+          {!custo.completo && linhas.some((l) => l.material_id) && <span className="block text-xs text-amber-700">Algum material ainda não tem compra registrada: o custo está incompleto.</span>}
+        </div>
+
+        <Grade>
+          <Campo label="Link do modelo (opcional)">
+            <input className="input" type="url" value={origem} onChange={(e) => setOrigem(e.target.value)} placeholder="MakerWorld, Printables, Thingiverse…" />
+          </Campo>
+          <Campo label="Licença" dica="Muitos modelos gratuitos não permitem venda.">
+            <Selecao value={licenca} onChange={setLicenca} vazio="Não informada" opcoes={LICENCAS.map((l) => ({ value: l, label: l }))} />
+          </Campo>
+        </Grade>
+        {projeto && (
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={ativo} onChange={(e) => setAtivo(e.target.checked)} /> Projeto ativo (aparece nas listas)
+          </label>
+        )}
+        <Erro>{erro}</Erro>
+      </form>
+    </Modal>
+  )
+}
+
+// ------------------------------------------------------------------ impressão (produção)
+
+function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressao; projetoId?: string; onClose: () => void }) {
+  const { b, estoque } = useI3D()
+  const projetos = porId(b.projetos)
+  const impressoras = b.equipamentos.filter((e) => e.tipo === 'impressora' && (e.ativo || e.id === impressao?.equipamento_id))
+  const [data, setData] = useState(impressao?.data ?? hoje())
+  const [projeto, setProjeto] = useState(impressao?.projeto_id ?? projetoId ?? '')
+  const [equip, setEquip] = useState(impressao?.equipamento_id ?? impressoras[0]?.id ?? '')
+  const [placas, setPlacas] = useState<number | null>(impressao?.placas ?? 1)
+  const [resultado, setResultado] = useState(impressao?.resultado ?? 'ok')
+  const [qtd, setQtd] = useState<number | null>(impressao?.quantidade ?? null)
+  const [tempo, setTempo] = useState<number | null>(impressao?.tempo_min ?? null)
+  const [obs, setObs] = useState(impressao?.observacao ?? '')
+  const [linhas, setLinhas] = useState<LinhaMaterial[] | null>(() => (impressao ? b.impressaoMateriais.filter((m) => m.impressao_id === impressao.id).map((m) => ({ material_id: m.material_id, quantidade: m.quantidade })) : null))
+  const { salvando, erro, setErro, rodar } = useEnvio(onClose)
+
+  const p = projetos.get(projeto)
+  const n = Math.max(1, placas ?? 1)
+  // enquanto não mexer, o consumo segue o projeto × nº de impressões
+  const padrao: LinhaMaterial[] = b.projetoMateriais.filter((m) => m.projeto_id === projeto).map((m) => ({ material_id: m.material_id, quantidade: Math.round(m.quantidade * n * 100) / 100 }))
+  const consumo = linhas ?? padrao
+  const qtdFinal = qtd ?? (resultado === 'falha' ? 0 : (p?.unidades_por_impressao ?? 1) * n)
+  const tempoFinal = tempo ?? (p?.tempo_min ? p.tempo_min * n : null)
+  const custo = consumo.reduce((s, l) => s + (estoque.materiais.get(l.material_id)?.custoMedio ?? 0) * (l.quantidade ?? 0), 0)
+  const mats = porId(b.materiais)
+  const faltando = consumo.filter((l) => {
+    const pos = estoque.materiais.get(l.material_id)
+    const ja = impressao ? b.impressaoMateriais.filter((m) => m.impressao_id === impressao.id && m.material_id === l.material_id).reduce((s, m) => s + m.quantidade, 0) : 0
+    return l.material_id && (pos?.saldo ?? 0) + ja < (l.quantidade ?? 0)
+  })
+
+  function enviar(e: FormEvent) {
+    e.preventDefault()
+    if (!projeto) return setErro('Escolha o projeto.')
+    const validas = consumo.filter((l) => l.material_id && (l.quantidade ?? 0) > 0)
+    rodar(async () => {
+      const i = await salvarI3D(
+        'i3d_impressoes',
+        impressao?.id,
+        { data, projeto_id: projeto, equipamento_id: equip || null, placas: n, quantidade: qtdFinal, resultado, tempo_min: tempoFinal, observacao: vazioParaNull(obs) },
+        false,
+      )
+      await substituirFilhos('i3d_impressao_materiais', 'impressao_id', i.id, validas.map((l) => ({ material_id: l.material_id, quantidade: l.quantidade! })))
+      avisarMudanca()
+    })
+  }
+
+  return (
+    <Modal
+      titulo={impressao ? 'Editar impressão' : 'Registrar impressão'}
+      onClose={onClose}
+      rodape={<Rodape salvando={salvando} onClose={onClose} onExcluir={impressao ? () => confirm('Excluir esta impressão? O material volta para o estoque.') && rodar(() => excluirI3D('i3d_impressoes', impressao.id)) : undefined} />}
+    >
+      <form id="form-i3d" onSubmit={enviar} className="space-y-4">
+        <Grade>
+          <Campo label="Projeto">
+            <Selecao
+              value={projeto}
+              onChange={(v) => {
+                setProjeto(v)
+                setLinhas(null)
+                setTempo(null)
+                setQtd(null)
+              }}
+              vazio="Escolha…"
+              opcoes={b.projetos.filter((x) => x.ativo || x.id === projeto).map((x) => ({ value: x.id, label: x.nome }))}
+            />
+          </Campo>
+          <Campo label="Data da impressão">
+            <input type="date" className="input" required value={data} onChange={(e) => setData(e.target.value)} />
+          </Campo>
+        </Grade>
+        <Segmentado
+          valor={resultado}
+          onChange={(v) => {
+            setResultado(v)
+            setQtd(null)
+          }}
+          opcoes={[
+            { value: 'ok', label: 'Deu certo', ativo: 'text-emerald-700' },
+            { value: 'falha', label: 'Falhou (perda)', ativo: 'text-rose-700' },
+          ]}
+        />
+        <Grade>
+          <Campo label="Quantas impressões (mesas)">
+            <CampoNumero
+              valor={placas}
+              onChange={(v) => {
+                setPlacas(v)
+                setLinhas(null)
+                setTempo(null)
+                setQtd(null)
+              }}
+              inteiro
+              sufixo="×"
+            />
+          </Campo>
+          <Campo label={resultado === 'falha' ? 'Peças aproveitadas' : 'Peças boas'}>
+            <CampoNumero valor={qtdFinal} onChange={setQtd} inteiro sufixo="un" />
+          </Campo>
+          <Campo label="Tempo total">
+            <CampoNumero valor={tempoFinal} onChange={setTempo} inteiro sufixo="min" />
+          </Campo>
+          {impressoras.length > 0 && (
+            <Campo label="Impressora">
+              <Selecao value={equip} onChange={setEquip} vazio="—" opcoes={impressoras.map((x) => ({ value: x.id, label: x.nome }))} />
+            </Campo>
+          )}
+        </Grade>
+        {projeto && (
+          <div className="space-y-2">
+            <div className="text-xs font-medium text-slate-600">Filamento gasto (sai do estoque)</div>
+            <EditorMateriais linhas={consumo} onChange={setLinhas} materiais={b.materiais} tipos={b.tipos} />
+          </div>
+        )}
+        {faltando.length > 0 && (
+          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            Estoque insuficiente de {faltando.map((l) => mats.get(l.material_id)?.nome).join(', ')}. Dá para salvar, mas lance a compra para o custo ficar certo.
+          </p>
+        )}
+        <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
+          Custo de material (estimado): <b className="text-slate-900">{moeda(custo)}</b>
+          {qtdFinal > 0 && resultado === 'ok' && <> · {moeda(custo / qtdFinal)} por peça</>}
+          {resultado === 'falha' && <span className="block text-xs">Vai para “Perdas com falhas” na DRE.</span>}
+        </div>
+        <Campo label="Observação">
+          <input className="input" value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Ex.: soltou da mesa, entupiu o bico" />
+        </Campo>
+        <Erro>{erro}</Erro>
+      </form>
+    </Modal>
+  )
+}
+
+// ------------------------------------------------------------------ venda
+
+interface LinhaVenda {
+  projeto_id: string
+  quantidade: number | null
+  preco: number | null
+}
+
+function FormVenda({ venda, projetoId, onClose }: { venda?: Venda; projetoId?: string; onClose: () => void }) {
+  const { b, produtos } = useI3D()
+  const projetos = porId(b.projetos)
+  const canais = b.canais.filter((c) => c.ativo || c.id === venda?.canal_id)
+  const [data, setData] = useState(venda?.data ?? hoje())
+  const [canalId, setCanalId] = useState(venda?.canal_id ?? canais[0]?.id ?? '')
+  const [cliente, setCliente] = useState(venda?.cliente ?? '')
+  const [linhas, setLinhas] = useState<LinhaVenda[]>(() =>
+    venda
+      ? b.vendaItens.filter((i) => i.venda_id === venda.id).map((i) => ({ projeto_id: i.projeto_id, quantidade: i.quantidade, preco: i.preco_unitario }))
+      : [{ projeto_id: projetoId ?? '', quantidade: 1, preco: projetoId ? (projetos.get(projetoId)?.preco_venda ?? null) : null }],
+  )
+  const [freteCobrado, setFreteCobrado] = useState<number | null>(venda?.frete_cobrado ?? null)
+  const [desconto, setDesconto] = useState<number | null>(venda?.desconto ?? null)
+  const [taxas, setTaxas] = useState<number | null>(venda?.taxas ?? null)
+  const [impostos, setImpostos] = useState<number | null>(venda?.impostos ?? null)
+  const [fretePago, setFretePago] = useState<number | null>(venda?.frete_pago ?? null)
+  const [obs, setObs] = useState(venda?.observacao ?? '')
+  const { salvando, erro, setErro, rodar } = useEnvio(onClose)
+
+  const canal: Canal | undefined = canais.find((c) => c.id === canalId)
+  const marketplace = canal?.tipo === 'marketplace'
+  const subtotal = linhas.reduce((s, l) => s + (l.quantidade ?? 0) * (l.preco ?? 0), 0)
+  const pecas = linhas.reduce((s, l) => s + (l.quantidade ?? 0), 0)
+  // sugestões pelo cadastro do canal (você pode corrigir com o valor real do repasse)
+  const taxasSug = canal ? Math.round((subtotal * (canal.comissao_pct + canal.anuncio_pct) / 100 + canal.tarifa_fixa * pecas) * 100) / 100 : 0
+  const impostosSug = canal ? Math.round(((subtotal + (freteCobrado ?? 0)) * canal.imposto_pct) / 100 * 100) / 100 : 0
+  const taxasFinal = taxas ?? (marketplace ? taxasSug : 0)
+  const impostosFinal = impostos ?? impostosSug
+  const custoEst = linhas.reduce((s, l) => {
+    const pos = produtos.projetos.get(l.projeto_id)
+    return s + (pos?.custoMedio ?? 0) * (l.quantidade ?? 0)
+  }, 0)
+  const liquido = subtotal + (freteCobrado ?? 0) - (desconto ?? 0) - taxasFinal - impostosFinal - (fretePago ?? 0)
+  const mudar = (i: number, p: Partial<LinhaVenda>) => setLinhas(linhas.map((l, j) => (j === i ? { ...l, ...p } : l)))
+
+  function enviar(e: FormEvent) {
+    e.preventDefault()
+    const validas = linhas.filter((l) => l.projeto_id && (l.quantidade ?? 0) > 0)
+    if (!canalId) return setErro('Escolha o canal de venda.')
+    if (!validas.length) return setErro('Informe ao menos uma peça vendida.')
+    rodar(async () => {
+      const v = await salvarI3D(
+        'i3d_vendas',
+        venda?.id,
+        { data, canal_id: canalId, cliente: vazioParaNull(cliente), frete_cobrado: freteCobrado ?? 0, desconto: desconto ?? 0, taxas: taxasFinal, impostos: impostosFinal, frete_pago: fretePago ?? 0, observacao: vazioParaNull(obs) },
+        false,
+      )
+      await substituirFilhos('i3d_venda_itens', 'venda_id', v.id, validas.map((l) => ({ projeto_id: l.projeto_id, quantidade: Math.round(l.quantidade!), preco_unitario: l.preco ?? 0 })))
+      avisarMudanca()
+    })
+  }
+
+  return (
+    <Modal
+      titulo={venda ? 'Editar venda' : 'Nova venda'}
+      onClose={onClose}
+      rodape={<Rodape salvando={salvando} onClose={onClose} onExcluir={venda ? () => confirm('Excluir esta venda? As peças voltam ao estoque.') && rodar(() => excluirI3D('i3d_vendas', venda.id)) : undefined} />}
+    >
+      <form id="form-i3d" onSubmit={enviar} className="space-y-4">
+        <Grade>
+          <Campo label="Data da venda">
+            <input type="date" className="input" required value={data} onChange={(e) => setData(e.target.value)} />
+          </Campo>
+          <Campo label="Canal">
+            <Selecao value={canalId} onChange={setCanalId} opcoes={canais.map((c) => ({ value: c.id, label: c.nome }))} />
+          </Campo>
+        </Grade>
+        <Campo label="Cliente (opcional)">
+          <input className="input" value={cliente} onChange={(e) => setCliente(e.target.value)} />
+        </Campo>
+        <div className="space-y-3">
+          <div className="text-xs font-medium text-slate-600">Peças vendidas</div>
+          {linhas.map((l, i) => {
+            const pos = produtos.projetos.get(l.projeto_id)
+            return (
+              <div key={i} className="space-y-2 rounded-lg border border-slate-200 p-3">
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <Selecao
+                      value={l.projeto_id}
+                      onChange={(v) => mudar(i, { projeto_id: v, preco: l.preco ?? projetos.get(v)?.preco_venda ?? null })}
+                      vazio="Escolha o projeto…"
+                      opcoes={b.projetos.filter((x) => x.ativo || x.id === l.projeto_id).map((x) => ({ value: x.id, label: x.nome }))}
+                    />
+                  </div>
+                  {linhas.length > 1 && (
+                    <button type="button" className="icon-btn" onClick={() => setLinhas(linhas.filter((_, j) => j !== i))} aria-label="Remover">
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <Campo label="Quantidade">
+                    <CampoNumero valor={l.quantidade} onChange={(v) => mudar(i, { quantidade: v })} inteiro sufixo="un" />
+                  </Campo>
+                  <Campo label="Preço por peça">
+                    <CampoValor valor={l.preco} onChange={(v) => mudar(i, { preco: v })} />
+                  </Campo>
+                </div>
+                {l.projeto_id && (
+                  <div className="text-xs text-slate-500">
+                    Em estoque: {pos?.saldo ?? 0} un{pos?.custoMedio ? ` · custo médio ${moeda(pos.custoMedio)}/un` : ''}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          <button type="button" className="btn-secondary btn-sm" onClick={() => setLinhas([...linhas, { projeto_id: '', quantidade: 1, preco: null }])}>
+            <Plus className="h-3.5 w-3.5" /> Outra peça
+          </button>
+        </div>
+        <Grade>
+          <Campo label="Frete cobrado do cliente">
+            <CampoValor valor={freteCobrado} onChange={setFreteCobrado} />
+          </Campo>
+          <Campo label="Desconto dado">
+            <CampoValor valor={desconto} onChange={setDesconto} />
+          </Campo>
+        </Grade>
+        <details className="rounded-lg border border-slate-200 px-3 py-2" open={marketplace || Boolean(venda?.taxas || venda?.impostos || venda?.frete_pago)}>
+          <summary className="cursor-pointer text-sm font-medium text-slate-700">Taxas, impostos e frete pago</summary>
+          <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Campo label="Comissão e tarifas do marketplace" dica={marketplace && taxas === null ? `Sugerido pelo cadastro do canal: ${moeda(taxasSug)}` : undefined}>
+              <CampoValor valor={taxasFinal} onChange={setTaxas} />
+            </Campo>
+            <Campo label="Impostos sobre a venda" dica={canal?.imposto_pct ? `${canal.imposto_pct}% do canal` : 'Ex.: DAS do Simples, se vender com CNPJ.'}>
+              <CampoValor valor={impostosFinal} onChange={setImpostos} />
+            </Campo>
+            <Campo label="Frete pago por você">
+              <CampoValor valor={fretePago} onChange={setFretePago} />
+            </Campo>
+          </div>
+        </details>
+        <Campo label="Observação">
+          <input className="input" value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Nº do pedido, forma de pagamento…" />
+        </Campo>
+        <div className="space-y-1 rounded-lg bg-slate-50 px-3 py-2 text-sm">
+          <div className="flex justify-between text-slate-600">
+            <span>Você recebe (líquido)</span>
+            <b className="text-slate-900 tabular-nums">{moeda(liquido)}</b>
+          </div>
+          <div className="flex justify-between text-slate-600">
+            <span>Custo das peças (estimado)</span>
+            <span className="tabular-nums">{moeda(custoEst)}</span>
+          </div>
+          <div className="flex justify-between font-medium">
+            <span>Lucro da venda</span>
+            <span className={`tabular-nums ${liquido - custoEst >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>{moeda(liquido - custoEst)}</span>
+          </div>
+        </div>
+        <Erro>{erro}</Erro>
+      </form>
+    </Modal>
+  )
+}
+
+// ------------------------------------------------------------------ despesa geral
+
+function FormDespesa({ despesa, onClose }: { despesa?: Despesa; onClose: () => void }) {
+  const { b } = useI3D()
+  const [data, setData] = useState(despesa?.data ?? hoje())
+  const [tipo, setTipo] = useState(despesa?.tipo_id ?? b.tiposDespesa[0]?.id ?? '')
+  const [novoTipo, setNovoTipo] = useState<string | null>(null)
+  const [descricao, setDescricao] = useState(despesa?.descricao ?? '')
+  const [valor, setValor] = useState<number | null>(despesa?.valor ?? null)
+  const [canal, setCanal] = useState(despesa?.canal_id ?? '')
+  const [obs, setObs] = useState(despesa?.observacao ?? '')
+  const { salvando, erro, setErro, rodar } = useEnvio(onClose)
+
+  function enviar(e: FormEvent) {
+    e.preventDefault()
+    if (!valor) return setErro('Informe o valor.')
+    rodar(async () => {
+      let t = tipo
+      if (novoTipo?.trim()) t = (await salvarI3D('i3d_tipos_despesa', null, { nome: novoTipo.trim() }, false)).id
+      const nomeTipo = b.tiposDespesa.find((x) => x.id === t)?.nome ?? novoTipo ?? ''
+      await salvarI3D('i3d_despesas', despesa?.id, { data, tipo_id: t, descricao: descricao.trim() || nomeTipo, valor, canal_id: canal || null, observacao: vazioParaNull(obs) })
+    })
+  }
+
+  return (
+    <Modal
+      titulo={despesa ? 'Editar despesa' : 'Nova despesa'}
+      onClose={onClose}
+      rodape={<Rodape salvando={salvando} onClose={onClose} onExcluir={despesa ? () => confirm('Excluir esta despesa?') && rodar(() => excluirI3D('i3d_despesas', despesa.id)) : undefined} />}
+    >
+      <form id="form-i3d" onSubmit={enviar} className="space-y-4">
+        <Grade>
+          <Campo label="Tipo de despesa">
+            {novoTipo === null ? (
+              <Selecao value={tipo} onChange={(v) => (v === '+novo' ? setNovoTipo('') : setTipo(v))} opcoes={[...b.tiposDespesa.map((t) => ({ value: t.id, label: t.nome })), { value: '+novo', label: '+ Novo tipo…' }]} />
+            ) : (
+              <input className="input" autoFocus placeholder="Nome do tipo" value={novoTipo} onChange={(e) => setNovoTipo(e.target.value)} />
+            )}
+          </Campo>
+          <Campo label="Data">
+            <input type="date" className="input" required value={data} onChange={(e) => setData(e.target.value)} />
+          </Campo>
+          <Campo label="Valor">
+            <CampoValor valor={valor} onChange={setValor} autoFocus={!despesa} />
+          </Campo>
+          <Campo label="Canal (opcional)" dica="Para ver o custo de cada marketplace.">
+            <Selecao value={canal} onChange={setCanal} vazio="Geral" opcoes={b.canais.map((c) => ({ value: c.id, label: c.nome }))} />
+          </Campo>
+        </Grade>
+        <Campo label="Descrição">
+          <input className="input" value={descricao} onChange={(e) => setDescricao(e.target.value)} placeholder="Ex.: Shopee Ads dezembro, caixas 15×15" />
+        </Campo>
+        <Campo label="Observação">
+          <input className="input" value={obs} onChange={(e) => setObs(e.target.value)} />
+        </Campo>
+        <Erro>{erro}</Erro>
+      </form>
+    </Modal>
+  )
+}

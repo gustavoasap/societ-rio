@@ -1,0 +1,196 @@
+// Tipos do módulo Impressão 3D (espelham as tabelas i3d_* do banco).
+
+export interface TipoMaterial {
+  id: string
+  nome: string
+}
+
+export interface Fornecedor {
+  id: string
+  nome: string
+  contato: string | null
+  site: string | null
+  observacao: string | null
+  ativo: boolean
+}
+
+export type CategoriaMaterial = 'filamento' | 'insumo'
+
+export interface Material {
+  id: string
+  nome: string
+  categoria: CategoriaMaterial
+  tipo_id: string | null
+  cor: string | null
+  cor_hex: string | null
+  marca: string | null
+  unidade: string
+  estoque_minimo: number | null
+  ativo: boolean
+  observacao: string | null
+  criado_em?: string
+}
+
+export type TipoEquipamento = 'impressora' | 'ferramenta' | 'acessorio' | 'outro'
+
+export interface Equipamento {
+  id: string
+  nome: string
+  tipo: TipoEquipamento
+  valor: number
+  data_compra: string
+  fornecedor_id: string | null
+  potencia_w: number | null
+  vida_util_horas: number | null
+  ativo: boolean
+  observacao: string | null
+}
+
+export interface Compra {
+  id: string
+  data: string
+  fornecedor_id: string | null
+  frete: number
+  desconto: number
+  observacao: string | null
+  criado_em?: string
+}
+
+export interface CompraItem {
+  id: string
+  compra_id: string
+  material_id: string
+  quantidade: number
+  valor: number
+}
+
+export interface Projeto {
+  id: string
+  nome: string
+  descricao: string | null
+  foto: string | null
+  origem_url: string | null
+  licenca: string | null
+  tempo_min: number | null
+  unidades_por_impressao: number
+  pos_processo_min: number
+  preco_venda: number | null
+  ativo: boolean
+  criado_em?: string
+}
+
+export interface ProjetoMaterial {
+  id: string
+  projeto_id: string
+  material_id: string
+  quantidade: number
+  ordem: number
+}
+
+export interface ProjetoArquivo {
+  id: string
+  projeto_id: string
+  nome: string
+  caminho: string
+  tamanho: number | null
+  criado_em?: string
+}
+
+export type Resultado = 'ok' | 'falha'
+
+export interface Impressao {
+  id: string
+  data: string
+  projeto_id: string
+  equipamento_id: string | null
+  placas: number
+  quantidade: number
+  resultado: Resultado
+  tempo_min: number | null
+  observacao: string | null
+  criado_em?: string
+}
+
+export interface ImpressaoMaterial {
+  id: string
+  impressao_id: string
+  material_id: string
+  quantidade: number
+}
+
+export interface Canal {
+  id: string
+  nome: string
+  tipo: 'avulsa' | 'marketplace'
+  comissao_pct: number
+  tarifa_fixa: number
+  anuncio_pct: number
+  imposto_pct: number
+  ativo: boolean
+}
+
+export interface Venda {
+  id: string
+  data: string
+  canal_id: string
+  cliente: string | null
+  frete_cobrado: number
+  desconto: number
+  taxas: number
+  impostos: number
+  frete_pago: number
+  observacao: string | null
+  criado_em?: string
+}
+
+export interface VendaItem {
+  id: string
+  venda_id: string
+  projeto_id: string
+  quantidade: number
+  preco_unitario: number
+}
+
+export interface TipoDespesa {
+  id: string
+  nome: string
+}
+
+export interface Despesa {
+  id: string
+  data: string
+  tipo_id: string
+  descricao: string
+  valor: number
+  canal_id: string | null
+  observacao: string | null
+}
+
+export interface ConfigI3D {
+  kwh: number
+  mao_obra_hora: number
+  margem_pct: number
+  falha_pct: number
+  embalagem: number
+}
+
+/** Tudo do módulo, carregado de uma vez (volume pequeno, uso pessoal). */
+export interface BaseI3D {
+  tipos: TipoMaterial[]
+  fornecedores: Fornecedor[]
+  materiais: Material[]
+  equipamentos: Equipamento[]
+  compras: Compra[]
+  compraItens: CompraItem[]
+  projetos: Projeto[]
+  projetoMateriais: ProjetoMaterial[]
+  arquivos: ProjetoArquivo[]
+  impressoes: Impressao[]
+  impressaoMateriais: ImpressaoMaterial[]
+  canais: Canal[]
+  vendas: Venda[]
+  vendaItens: VendaItem[]
+  tiposDespesa: TipoDespesa[]
+  despesas: Despesa[]
+  config: ConfigI3D
+}

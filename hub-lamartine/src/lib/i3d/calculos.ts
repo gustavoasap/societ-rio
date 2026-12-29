@@ -1,0 +1,587 @@
+// Cálculos do módulo Impressão 3D: custo médio, estoque, CMV, DRE, retorno e precificação.
+// Funções puras (sem banco), testadas em calculos.test.ts.
+import type { BaseI3D, Canal, Compra, CompraItem, ConfigI3D, Equipamento, Impressao, Projeto, Venda } from './tipos'
+
+const r2 = (v: number) => Math.round(v * 100) / 100
+const quase0 = (v: number) => Math.abs(v) < 1e-9
+
+// ---------------------------------------------------------------- compras
+
+/** Custo de cada linha da compra já com o frete e o desconto rateados pelo valor (ou pela quantidade, se tudo for zero). */
+export function custoDasLinhas(compra: Pick<Compra, 'frete' | 'desconto'>, itens: Pick<CompraItem, 'id' | 'valor' | 'quantidade'>[]) {
+  const extra = (compra.frete || 0) - (compra.desconto || 0)
+  const totalValor = itens.reduce((s, i) => s + i.valor, 0)
+  const totalQtd = itens.reduce((s, i) => s + i.quantidade, 0)
+  const mapa = new Map<string, number>()
+  for (const i of itens) {
+    const peso = totalValor > 0 ? i.valor / totalValor : totalQtd > 0 ? i.quantidade / totalQtd : 0
+    mapa.set(i.id, Math.max(0, i.valor + extra * peso))
+  }
+  return mapa
+}
+
+export function totalDaCompra(compra: Pick<Compra, 'frete' | 'desconto'>, itens: Pick<CompraItem, 'valor'>[]) {
+  return r2(Math.max(0, itens.reduce((s, i) => s + i.valor, 0) + (compra.frete || 0) - (compra.desconto || 0)))
+}
+
+// ---------------------------------------------------------------- estoque de materiais (custo médio móvel)
+
+export interface Movimento {
+  data: string
+  tipo: 'entrada' | 'saida'
+  quantidade: number
+  /** valor do movimento (entrada: custo pago; saída: custo médio × quantidade) */
+  valor: number
+  /** compra ou impressão de origem */
+  origem: string
+  saldo: number
+  saldoValor: number
+  custoMedio: number
+}
+
+export interface PosicaoMaterial {
+  saldo: number
+  valor: number
+  /** custo médio por unidade (R$/g no filamento); último conhecido se o saldo zerou */
+  custoMedio: number | null
+  entradas: number
+  saidas: number
+  /** consumo maior que o comprado (falta lançar compra) */
+  negativo: boolean
+  movimentos: Movimento[]
+}
+
+export interface Estoque {
+  materiais: Map<string, PosicaoMaterial>
+  /** custo de material de cada impressão (id → R$) */
+  custoImpressao: Map<string, number>
+  /** impressões que consumiram material sem custo conhecido */
+  semCusto: Set<string>
+}
+
+export function calcularEstoque(b: Pick<BaseI3D, 'materiais' | 'compras' | 'compraItens' | 'impressoes' | 'impressaoMateriais'>): Estoque {
+  type Ev = { data: string; ordem: number; criado: string; material: string; tipo: 'entrada' | 'saida'; qtd: number; valor: number; origem: string; ref?: string }
+  const eventos: Ev[] = []
+  const compras = new Map(b.compras.map((c) => [c.id, c]))
+  const porCompra = new Map<string, CompraItem[]>()
+  for (const i of b.compraItens) porCompra.set(i.compra_id, [...(porCompra.get(i.compra_id) ?? []), i])
+  for (const [id, itens] of porCompra) {
+    const c = compras.get(id)
+    if (!c) continue
+    const custos = custoDasLinhas(c, itens)
+    for (const i of itens) eventos.push({ data: c.data, ordem: 0, criado: c.criado_em ?? '', material: i.material_id, tipo: 'entrada', qtd: i.quantidade, valor: custos.get(i.id) ?? i.valor, origem: c.id })
+  }
+  const impressoes = new Map(b.impressoes.map((i) => [i.id, i]))
+  for (const m of b.impressaoMateriais) {
+    const imp = impressoes.get(m.impressao_id)
+    if (!imp) continue
+    eventos.push({ data: imp.data, ordem: 1, criado: imp.criado_em ?? '', material: m.material_id, tipo: 'saida', qtd: m.quantidade, valor: 0, origem: imp.id, ref: m.id })
+  }
+  // no mesmo dia, as compras entram antes do consumo
+  eventos.sort((a, b) => a.data.localeCompare(b.data) || a.ordem - b.ordem || a.criado.localeCompare(b.criado))
+
+  const materiais = new Map<string, PosicaoMaterial>()
+  for (const m of b.materiais) materiais.set(m.id, { saldo: 0, valor: 0, custoMedio: null, entradas: 0, saidas: 0, negativo: false, movimentos: [] })
+  const custoImpressao = new Map<string, number>()
+  const semCusto = new Set<string>()
+  // consumo sem custo (impressão antes de qualquer compra): recebe o custo da próxima compra do material
+  const pendentes = new Map<string, { origem: string; qtd: number; mov: Movimento }[]>()
+
+  for (const e of eventos) {
+    let p = materiais.get(e.material)
+    if (!p) {
+      p = { saldo: 0, valor: 0, custoMedio: null, entradas: 0, saidas: 0, negativo: false, movimentos: [] }
+      materiais.set(e.material, p)
+    }
+    let valor = e.valor
+    if (e.tipo === 'entrada') {
+      p.entradas += e.qtd
+      const unit = e.qtd > 0 ? e.valor / e.qtd : 0
+      for (const pend of pendentes.get(e.material) ?? []) {
+        const v = pend.qtd * unit
+        pend.mov.valor = v
+        custoImpressao.set(pend.origem, (custoImpressao.get(pend.origem) ?? 0) + v)
+        semCusto.delete(pend.origem)
+      }
+      pendentes.delete(e.material)
+      if (p.saldo < 0) {
+        // havia consumo sem compra: a entrada cobre o buraco ao custo novo
+        p.saldo += e.qtd
+        p.valor = p.saldo > 0 ? (p.saldo * e.valor) / e.qtd : 0
+      } else {
+        p.saldo += e.qtd
+        p.valor += e.valor
+      }
+      p.custoMedio = e.qtd > 0 ? (p.saldo > 0 ? p.valor / p.saldo : e.valor / e.qtd) : p.custoMedio
+    } else {
+      p.saidas += e.qtd
+      const cm = p.custoMedio
+      if (cm === null) semCusto.add(e.origem)
+      valor = (cm ?? 0) * e.qtd
+      p.saldo -= e.qtd
+      p.valor -= valor
+      if (p.saldo <= 1e-9) {
+        if (p.saldo < -1e-6) p.negativo = true
+        p.valor = 0
+      }
+      custoImpressao.set(e.origem, (custoImpressao.get(e.origem) ?? 0) + valor)
+    }
+    if (quase0(p.saldo)) p.saldo = 0
+    const mov: Movimento = { data: e.data, tipo: e.tipo, quantidade: e.qtd, valor, origem: e.origem, saldo: p.saldo, saldoValor: p.valor, custoMedio: p.custoMedio ?? 0 }
+    p.movimentos.push(mov)
+    if (e.tipo === 'saida' && p.custoMedio === null) pendentes.set(e.material, [...(pendentes.get(e.material) ?? []), { origem: e.origem, qtd: e.qtd, mov }])
+  }
+  for (const p of materiais.values()) p.valor = Math.max(0, p.valor)
+  return { materiais, custoImpressao, semCusto }
+}
+
+// ---------------------------------------------------------------- projetos
+
+/** Custo estimado de material de UMA impressão do projeto, pelo custo médio atual. */
+export function custoMaterialProjeto(projetoId: string, b: Pick<BaseI3D, 'projetoMateriais'>, estoque: Estoque) {
+  let total = 0
+  let completo = true
+  for (const pm of b.projetoMateriais) {
+    if (pm.projeto_id !== projetoId) continue
+    const cm = estoque.materiais.get(pm.material_id)?.custoMedio
+    if (cm === null || cm === undefined) completo = false
+    else total += cm * pm.quantidade
+  }
+  return { porImpressao: total, completo }
+}
+
+export function gramasProjeto(projetoId: string, b: Pick<BaseI3D, 'projetoMateriais' | 'materiais'>) {
+  const filamentos = new Set(b.materiais.filter((m) => m.categoria === 'filamento').map((m) => m.id))
+  return b.projetoMateriais.filter((pm) => pm.projeto_id === projetoId && filamentos.has(pm.material_id)).reduce((s, pm) => s + pm.quantidade, 0)
+}
+
+// ---------------------------------------------------------------- produtos prontos (estoque de peças) e CMV
+
+export interface PosicaoProduto {
+  produzido: number
+  vendido: number
+  saldo: number
+  valor: number
+  custoMedio: number | null
+}
+
+export interface Produtos {
+  projetos: Map<string, PosicaoProduto>
+  /** custo de cada item vendido (id do item → R$) */
+  cmvItem: Map<string, number>
+  /** itens vendidos sem peça produzida antes: custo pela estimativa do projeto */
+  estimados: Set<string>
+}
+
+export function calcularProdutos(b: Pick<BaseI3D, 'impressoes' | 'vendas' | 'vendaItens' | 'projetos' | 'projetoMateriais'>, estoque: Estoque): Produtos {
+  type Ev = { data: string; ordem: number; criado: string; projeto: string; tipo: 'entrada' | 'saida'; qtd: number; valor: number; ref: string }
+  const ev: Ev[] = []
+  for (const i of b.impressoes) {
+    if (i.resultado !== 'ok' || i.quantidade <= 0) continue
+    ev.push({ data: i.data, ordem: 0, criado: i.criado_em ?? '', projeto: i.projeto_id, tipo: 'entrada', qtd: i.quantidade, valor: estoque.custoImpressao.get(i.id) ?? 0, ref: i.id })
+  }
+  const vendas = new Map(b.vendas.map((v) => [v.id, v]))
+  for (const it of b.vendaItens) {
+    const v = vendas.get(it.venda_id)
+    if (!v) continue
+    ev.push({ data: v.data, ordem: 1, criado: v.criado_em ?? '', projeto: it.projeto_id, tipo: 'saida', qtd: it.quantidade, valor: 0, ref: it.id })
+  }
+  ev.sort((a, b) => a.data.localeCompare(b.data) || a.ordem - b.ordem || a.criado.localeCompare(b.criado))
+
+  const projetos = new Map<string, PosicaoProduto>()
+  for (const p of b.projetos) projetos.set(p.id, { produzido: 0, vendido: 0, saldo: 0, valor: 0, custoMedio: null })
+  const cmvItem = new Map<string, number>()
+  const estimados = new Set<string>()
+  const unidades = new Map(b.projetos.map((p) => [p.id, p.unidades_por_impressao || 1]))
+
+  for (const e of ev) {
+    let p = projetos.get(e.projeto)
+    if (!p) {
+      p = { produzido: 0, vendido: 0, saldo: 0, valor: 0, custoMedio: null }
+      projetos.set(e.projeto, p)
+    }
+    if (e.tipo === 'entrada') {
+      p.produzido += e.qtd
+      if (p.saldo < 0) {
+        p.saldo += e.qtd
+        p.valor = p.saldo > 0 ? (p.saldo * e.valor) / e.qtd : 0
+      } else {
+        p.saldo += e.qtd
+        p.valor += e.valor
+      }
+      p.custoMedio = p.saldo > 0 ? p.valor / p.saldo : e.valor / e.qtd
+    } else {
+      p.vendido += e.qtd
+      let unit: number
+      if (p.saldo >= e.qtd && p.custoMedio !== null) unit = p.custoMedio
+      else if (p.custoMedio !== null && p.saldo > 0) {
+        // parte do estoque, parte sem produção registrada (usa o mesmo custo)
+        unit = p.custoMedio
+      } else {
+        const est = custoMaterialProjeto(e.projeto, b, estoque).porImpressao / (unidades.get(e.projeto) ?? 1)
+        unit = p.custoMedio ?? est
+        estimados.add(e.ref)
+      }
+      const custo = unit * e.qtd
+      cmvItem.set(e.ref, custo)
+      p.saldo -= e.qtd
+      p.valor -= custo
+      if (p.saldo <= 0) p.valor = 0
+    }
+  }
+  for (const p of projetos.values()) p.valor = Math.max(0, p.valor)
+  return { projetos, cmvItem, estimados }
+}
+
+// ---------------------------------------------------------------- resultado de cada venda
+
+export interface ResultadoVenda {
+  venda: Venda
+  receitaProdutos: number
+  receitaBruta: number
+  deducoes: number
+  receitaLiquida: number
+  cmv: number
+  lucroBruto: number
+  fretePago: number
+  lucro: number
+  margem: number | null
+  estimado: boolean
+}
+
+export function resultadoVendas(b: Pick<BaseI3D, 'vendas' | 'vendaItens'>, produtos: Produtos): ResultadoVenda[] {
+  const itens = new Map<string, typeof b.vendaItens>()
+  for (const i of b.vendaItens) itens.set(i.venda_id, [...(itens.get(i.venda_id) ?? []), i])
+  return b.vendas.map((v) => {
+    const its = itens.get(v.id) ?? []
+    const receitaProdutos = its.reduce((s, i) => s + i.quantidade * i.preco_unitario, 0)
+    const receitaBruta = receitaProdutos + v.frete_cobrado
+    const deducoes = v.desconto + v.taxas + v.impostos
+    const receitaLiquida = receitaBruta - deducoes
+    const cmv = its.reduce((s, i) => s + (produtos.cmvItem.get(i.id) ?? 0), 0)
+    const lucroBruto = receitaLiquida - cmv
+    const lucro = lucroBruto - v.frete_pago
+    return {
+      venda: v,
+      receitaProdutos: r2(receitaProdutos),
+      receitaBruta: r2(receitaBruta),
+      deducoes: r2(deducoes),
+      receitaLiquida: r2(receitaLiquida),
+      cmv: r2(cmv),
+      lucroBruto: r2(lucroBruto),
+      fretePago: r2(v.frete_pago),
+      lucro: r2(lucro),
+      margem: receitaBruta > 0 ? lucro / receitaBruta : null,
+      estimado: its.some((i) => produtos.estimados.has(i.id)),
+    }
+  })
+}
+
+// ---------------------------------------------------------------- depreciação das impressoras
+
+export function custoHoraEquipamento(e: Pick<Equipamento, 'valor' | 'vida_util_horas'> | undefined | null) {
+  return e && e.vida_util_horas && e.vida_util_horas > 0 ? e.valor / e.vida_util_horas : 0
+}
+
+export function minutosDaImpressao(i: Impressao, projeto: Projeto | undefined) {
+  return i.tempo_min ?? (projeto?.tempo_min ?? 0) * (i.placas || 1)
+}
+
+// ---------------------------------------------------------------- DRE gerencial
+
+export interface Linha {
+  rotulo: string
+  valor: number
+}
+
+export interface Dre {
+  receitaProdutos: number
+  fretesCobrados: number
+  receitaBruta: number
+  descontos: number
+  taxas: number
+  impostos: number
+  receitaLiquida: number
+  cmv: number
+  lucroBruto: number
+  fretesPagos: number
+  despesas: Linha[]
+  totalDespesas: number
+  perdas: number
+  resultado: number
+  depreciacao: number
+  resultadoAposDepreciacao: number
+  /** custo das mercadorias impressas no período (material consumido nas impressões boas) */
+  cmi: number
+  pecasVendidas: number
+  pecasImpressas: number
+  vendas: number
+}
+
+export type Periodo = { inicio: string; fim: string } | null
+
+const dentro = (data: string, p: Periodo) => !p || (data >= p.inicio && data <= p.fim)
+
+export function calcularDre(b: BaseI3D, estoque: Estoque, produtos: Produtos, periodo: Periodo): Dre {
+  const rv = resultadoVendas(b, produtos).filter((r) => dentro(r.venda.data, periodo))
+  const soma = (f: (r: ResultadoVenda) => number) => rv.reduce((s, r) => s + f(r), 0)
+  const receitaProdutos = soma((r) => r.receitaProdutos)
+  const fretesCobrados = soma((r) => r.venda.frete_cobrado)
+  const descontos = soma((r) => r.venda.desconto)
+  const taxas = soma((r) => r.venda.taxas)
+  const impostos = soma((r) => r.venda.impostos)
+  const receitaBruta = receitaProdutos + fretesCobrados
+  const receitaLiquida = receitaBruta - descontos - taxas - impostos
+  const cmv = soma((r) => r.cmv)
+  const lucroBruto = receitaLiquida - cmv
+  const fretesPagos = soma((r) => r.venda.frete_pago)
+
+  const nomes = new Map(b.tiposDespesa.map((t) => [t.id, t.nome]))
+  const porTipo = new Map<string, number>()
+  for (const d of b.despesas) if (dentro(d.data, periodo)) porTipo.set(d.tipo_id, (porTipo.get(d.tipo_id) ?? 0) + d.valor)
+  const despesas = [...porTipo].map(([id, v]) => ({ rotulo: nomes.get(id) ?? 'Outras', valor: r2(v) })).sort((a, b) => b.valor - a.valor)
+  const totalDespesas = despesas.reduce((s, d) => s + d.valor, 0)
+
+  const imps = b.impressoes.filter((i) => dentro(i.data, periodo))
+  const perdas = imps.filter((i) => i.resultado === 'falha').reduce((s, i) => s + (estoque.custoImpressao.get(i.id) ?? 0), 0)
+  const cmi = imps.filter((i) => i.resultado === 'ok').reduce((s, i) => s + (estoque.custoImpressao.get(i.id) ?? 0), 0)
+
+  const projetos = new Map(b.projetos.map((p) => [p.id, p]))
+  const equips = new Map(b.equipamentos.map((e) => [e.id, e]))
+  const impressoraPadrao = b.equipamentos.find((e) => e.tipo === 'impressora' && e.ativo)
+  const depreciacao = imps.reduce((s, i) => {
+    const e = (i.equipamento_id && equips.get(i.equipamento_id)) || impressoraPadrao
+    return s + (custoHoraEquipamento(e) * minutosDaImpressao(i, projetos.get(i.projeto_id))) / 60
+  }, 0)
+
+  const resultado = lucroBruto - fretesPagos - totalDespesas - perdas
+  return {
+    receitaProdutos: r2(receitaProdutos),
+    fretesCobrados: r2(fretesCobrados),
+    receitaBruta: r2(receitaBruta),
+    descontos: r2(descontos),
+    taxas: r2(taxas),
+    impostos: r2(impostos),
+    receitaLiquida: r2(receitaLiquida),
+    cmv: r2(cmv),
+    lucroBruto: r2(lucroBruto),
+    fretesPagos: r2(fretesPagos),
+    despesas,
+    totalDespesas: r2(totalDespesas),
+    perdas: r2(perdas),
+    resultado: r2(resultado),
+    depreciacao: r2(depreciacao),
+    resultadoAposDepreciacao: r2(resultado - depreciacao),
+    cmi: r2(cmi),
+    pecasVendidas: b.vendaItens.filter((i) => rv.some((r) => r.venda.id === i.venda_id)).reduce((s, i) => s + i.quantidade, 0),
+    pecasImpressas: imps.filter((i) => i.resultado === 'ok').reduce((s, i) => s + i.quantidade, 0),
+    vendas: rv.length,
+  }
+}
+
+// ---------------------------------------------------------------- DRE por produto
+
+export interface DreProduto {
+  projeto_id: string
+  quantidade: number
+  receita: number
+  deducoes: number
+  cmv: number
+  lucro: number
+  margem: number | null
+  estimado: boolean
+}
+
+export function drePorProduto(b: BaseI3D, produtos: Produtos, periodo: Periodo): DreProduto[] {
+  const vendas = new Map(b.vendas.filter((v) => dentro(v.data, periodo)).map((v) => [v.id, v]))
+  const itensPorVenda = new Map<string, typeof b.vendaItens>()
+  for (const i of b.vendaItens) if (vendas.has(i.venda_id)) itensPorVenda.set(i.venda_id, [...(itensPorVenda.get(i.venda_id) ?? []), i])
+  const acc = new Map<string, DreProduto>()
+  for (const [vid, its] of itensPorVenda) {
+    const v = vendas.get(vid)!
+    const total = its.reduce((s, i) => s + i.quantidade * i.preco_unitario, 0)
+    // descontos, taxas, impostos e o frete líquido (pago − cobrado) da venda divididos pelo valor de cada item
+    const extras = v.desconto + v.taxas + v.impostos + v.frete_pago - v.frete_cobrado
+    for (const i of its) {
+      const receita = i.quantidade * i.preco_unitario
+      const peso = total > 0 ? receita / total : 1 / its.length
+      const p = acc.get(i.projeto_id) ?? { projeto_id: i.projeto_id, quantidade: 0, receita: 0, deducoes: 0, cmv: 0, lucro: 0, margem: null, estimado: false }
+      p.quantidade += i.quantidade
+      p.receita += receita
+      p.deducoes += extras * peso
+      p.cmv += produtos.cmvItem.get(i.id) ?? 0
+      p.estimado ||= produtos.estimados.has(i.id)
+      acc.set(i.projeto_id, p)
+    }
+  }
+  return [...acc.values()]
+    .map((p) => {
+      const lucro = p.receita - p.deducoes - p.cmv
+      return { ...p, receita: r2(p.receita), deducoes: r2(p.deducoes), cmv: r2(p.cmv), lucro: r2(lucro), margem: p.receita > 0 ? lucro / p.receita : null }
+    })
+    .sort((a, b) => b.lucro - a.lucro)
+}
+
+// ---------------------------------------------------------------- retorno do investimento
+
+export interface Retorno {
+  equipamentos: number
+  materiais: number
+  despesas: number
+  totalInvestido: number
+  recebido: number
+  lucroAcumulado: number
+  estoqueMateriais: number
+  estoqueProdutos: number
+  /** quanto do que foi gasto já voltou em dinheiro (receita líquida − fretes pagos) */
+  fracaoRecuperada: number
+  faltaRecuperar: number
+  /** lucro operacional médio dos últimos 3 meses com movimento */
+  lucroMensalMedio: number | null
+  mesesParaRetorno: number | null
+}
+
+export function calcularRetorno(b: BaseI3D, estoque: Estoque, produtos: Produtos, hojeISO: string): Retorno {
+  const equipamentos = b.equipamentos.reduce((s, e) => s + e.valor, 0)
+  const porCompra = new Map<string, CompraItem[]>()
+  for (const i of b.compraItens) porCompra.set(i.compra_id, [...(porCompra.get(i.compra_id) ?? []), i])
+  const materiais = b.compras.reduce((s, c) => s + totalDaCompra(c, porCompra.get(c.id) ?? []), 0)
+  const despesas = b.despesas.reduce((s, d) => s + d.valor, 0)
+  const rv = resultadoVendas(b, produtos)
+  const fretesPagos = rv.reduce((s, r) => s + r.fretePago, 0)
+  const totalInvestido = equipamentos + materiais + despesas + fretesPagos
+  const recebido = rv.reduce((s, r) => s + r.receitaLiquida, 0)
+  const tudo = calcularDre(b, estoque, produtos, null)
+
+  let estoqueMateriais = 0
+  for (const p of estoque.materiais.values()) estoqueMateriais += p.valor
+  let estoqueProdutos = 0
+  for (const p of produtos.projetos.values()) estoqueProdutos += p.valor
+
+  // média dos últimos 3 meses fechados + o atual, só meses com algum movimento
+  const mesHoje = hojeISO.slice(0, 7)
+  const meses: string[] = []
+  for (let k = 0; k < 3; k++) {
+    const [a, m] = mesHoje.split('-').map(Number)
+    const d = new Date(a, m - 1 - k, 1)
+    meses.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
+  }
+  const resultados = meses
+    .map((m) => {
+      const [a, mm] = m.split('-').map(Number)
+      const fim = `${m}-${String(new Date(a, mm, 0).getDate()).padStart(2, '0')}`
+      const d = calcularDre(b, estoque, produtos, { inicio: `${m}-01`, fim })
+      return d.vendas > 0 || d.totalDespesas > 0 ? d.resultado : null
+    })
+    .filter((v): v is number => v !== null)
+  const lucroMensalMedio = resultados.length ? resultados.reduce((s, v) => s + v, 0) / resultados.length : null
+  const faltaRecuperar = Math.max(0, totalInvestido - recebido)
+  return {
+    equipamentos: r2(equipamentos),
+    materiais: r2(materiais),
+    despesas: r2(despesas + fretesPagos),
+    totalInvestido: r2(totalInvestido),
+    recebido: r2(recebido),
+    lucroAcumulado: tudo.resultado,
+    estoqueMateriais: r2(estoqueMateriais),
+    estoqueProdutos: r2(estoqueProdutos),
+    fracaoRecuperada: totalInvestido > 0 ? recebido / totalInvestido : 0,
+    faltaRecuperar: r2(faltaRecuperar),
+    lucroMensalMedio: lucroMensalMedio === null ? null : r2(lucroMensalMedio),
+    mesesParaRetorno: faltaRecuperar <= 0 ? 0 : lucroMensalMedio && lucroMensalMedio > 0 ? Math.ceil(faltaRecuperar / lucroMensalMedio) : null,
+  }
+}
+
+// ---------------------------------------------------------------- precificação
+
+export interface EntradaPreco {
+  /** custo de material de UMA peça */
+  custoMaterial: number
+  /** tempo de impressão de UMA peça (min) */
+  minutos: number
+  posProcessoMin: number
+  potenciaW: number
+  custoHoraMaquina: number
+  config: ConfigI3D
+  canal: Pick<Canal, 'comissao_pct' | 'tarifa_fixa' | 'anuncio_pct' | 'imposto_pct'>
+  /** frete que você paga por peça (frete grátis / subsídio) */
+  fretePorPeca?: number
+  margemPct?: number
+  /** preço informado para conferir o lucro */
+  precoInformado?: number | null
+}
+
+export interface Preco {
+  material: number
+  reservaFalhas: number
+  energia: number
+  maquina: number
+  maoObra: number
+  embalagem: number
+  custoProducao: number
+  tarifaFixa: number
+  frete: number
+  pctVariavel: number
+  margemPct: number
+  /** preço sugerido; null se as taxas + margem passam de 100% */
+  sugerido: number | null
+  /** análise do preço (sugerido ou informado) */
+  analise: { preco: number; comissao: number; anuncio: number; imposto: number; lucro: number; margem: number; markup: number } | null
+}
+
+export function precificar(e: EntradaPreco): Preco {
+  const horas = e.minutos / 60
+  const material = e.custoMaterial
+  const reservaFalhas = material * (e.config.falha_pct / 100)
+  const energia = (e.potenciaW / 1000) * horas * e.config.kwh
+  const maquina = e.custoHoraMaquina * horas
+  const maoObra = (e.posProcessoMin / 60) * e.config.mao_obra_hora
+  const embalagem = e.config.embalagem
+  const custoProducao = material + reservaFalhas + energia + maquina + maoObra + embalagem
+  const tarifaFixa = e.canal.tarifa_fixa
+  const frete = e.fretePorPeca ?? 0
+  const pctVariavel = (e.canal.comissao_pct + e.canal.anuncio_pct + e.canal.imposto_pct) / 100
+  const margemPct = e.margemPct ?? e.config.margem_pct
+  const divisor = 1 - pctVariavel - margemPct / 100
+  const sugerido = divisor > 0 ? r2((custoProducao + tarifaFixa + frete) / divisor) : null
+  const preco = e.precoInformado ?? sugerido
+  const analise =
+    preco === null || preco === undefined
+      ? null
+      : (() => {
+          const comissao = (preco * e.canal.comissao_pct) / 100
+          const anuncio = (preco * e.canal.anuncio_pct) / 100
+          const imposto = (preco * e.canal.imposto_pct) / 100
+          const lucro = preco - comissao - anuncio - imposto - tarifaFixa - frete - custoProducao
+          return { preco, comissao: r2(comissao), anuncio: r2(anuncio), imposto: r2(imposto), lucro: r2(lucro), margem: preco > 0 ? lucro / preco : 0, markup: custoProducao > 0 ? preco / custoProducao : 0 }
+        })()
+  return {
+    material: r2(material),
+    reservaFalhas: r2(reservaFalhas),
+    energia: r2(energia),
+    maquina: r2(maquina),
+    maoObra: r2(maoObra),
+    embalagem: r2(embalagem),
+    custoProducao: r2(custoProducao),
+    tarifaFixa,
+    frete,
+    pctVariavel,
+    margemPct,
+    sugerido,
+    analise,
+  }
+}
+
+// ---------------------------------------------------------------- utilidades de exibição
+
+export function duracao(min: number | null | undefined) {
+  if (!min) return '—'
+  const h = Math.floor(min / 60)
+  const m = Math.round(min % 60)
+  return h ? `${h}h${m ? String(m).padStart(2, '0') : ''}` : `${m} min`
+}
+
+export function quantidadeTexto(q: number, unidade: string) {
+  if (unidade === 'g' && Math.abs(q) >= 1000) return `${(q / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} kg`
+  return `${q.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} ${unidade}`
+}
