@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowLeft, Box, Calculator, Download, ExternalLink, FileBox, Package, Pencil, Plus, Printer, Search, Store } from 'lucide-react'
 import { Cabecalho, Segmentado, Vazio } from '../../components/ui'
 import { dataBR, moeda, percentual } from '../../lib/formato'
-import { custoMaterialProjeto, duracao, gramasProjeto, quantidadeTexto, resultadoVendas, resumoKit, tipoImpressao } from '../../lib/i3d/calculos'
+import { custoMaterialProjeto, duracao, gramasProjeto, quantidadeTexto, resultadoVendas, resumoKit, tipoImpressao, custoMedioFilamentos } from '../../lib/i3d/calculos'
 import { urlAssinada } from '../../lib/i3d/dados'
 import { Link } from '../../lib/rotas'
 import { Cor, Foto, Kpi, corTipo, rotuloMaterial, useUrl } from '../comum'
@@ -255,13 +255,15 @@ export function ProjetoDetalhe({ id }: { id: string }) {
             <div className="divide-y divide-slate-100">
               {b.projetoMateriais
                 .filter((m) => m.projeto_id === p.id)
-                .map((m) => {
-                  const mat = mats.get(m.material_id)
-                  const cm = estoque.materiais.get(m.material_id)?.custoMedio
+                .map((m, i) => {
+                  const mat = m.material_id ? mats.get(m.material_id) : undefined
+                  const cm = m.material_id ? estoque.materiais.get(m.material_id)?.custoMedio : custoMedioFilamentos(b.materiais, estoque)
                   return (
                     <div key={m.id} className="flex items-center gap-3 py-2 text-sm">
                       <Cor hex={mat?.cor_hex} />
-                      <span className="min-w-0 flex-1 truncate text-slate-800">{rotuloMaterial(mat, b.tipos)}</span>
+                      <span className="min-w-0 flex-1 truncate text-slate-800">
+                        {mat ? rotuloMaterial(mat, b.tipos) : <>Cor {i + 1} <span className="text-slate-500">· filamento escolhido na impressão</span></>}
+                      </span>
                       <span className="text-slate-600 tabular-nums">{quantidadeTexto(m.quantidade, mat?.unidade ?? 'g')}</span>
                       <span className="w-24 text-right font-medium text-slate-900 tabular-nums">{cm ? moeda(cm * m.quantidade) : '—'}</span>
                     </div>

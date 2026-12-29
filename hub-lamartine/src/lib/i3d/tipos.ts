@@ -82,7 +82,8 @@ export interface Projeto {
 export interface ProjetoMaterial {
   id: string
   projeto_id: string
-  material_id: string
+  /** vazio = cor a escolher na impressão (conta como filamento) */
+  material_id: string | null
   quantidade: number
   ordem: number
 }

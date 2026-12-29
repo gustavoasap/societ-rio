@@ -90,6 +90,7 @@ export function EditorMateriais({
   materiais,
   tipos,
   extra,
+  cores,
 }: {
   linhas: LinhaMaterial[]
   onChange: (l: LinhaMaterial[]) => void
@@ -97,6 +98,8 @@ export function EditorMateriais({
   tipos: TipoMaterial[]
   /** conteúdo extra por linha (ex.: custo) */
   extra?: (l: LinhaMaterial) => ReactNode
+  /** "projeto": pergunta quantas cores e deixa o filamento para a impressão; "impressao": pede o filamento de cada cor */
+  cores?: 'projeto' | 'impressao'
 }) {
   const ativos = materiais.filter((m) => m.ativo || linhas.some((l) => l.material_id === m.id))
   const opcoes = [
@@ -104,25 +107,63 @@ export function EditorMateriais({
     ...ativos.filter((m) => m.categoria === 'insumo').map((m) => ({ value: m.id, label: `${m.nome} (${m.unidade})` })),
   ]
   const mapa = new Map(materiais.map((m) => [m.id, m]))
-  const gramas = linhas.reduce((s, l) => s + (mapa.get(l.material_id)?.categoria === 'filamento' ? (l.quantidade ?? 0) : 0), 0)
+  // linha de cor = filamento ou ainda sem material escolhido
+  const ehCor = (l: LinhaMaterial) => !l.material_id || mapa.get(l.material_id)?.categoria === 'filamento'
+  const gramas = linhas.reduce((s, l) => s + (ehCor(l) ? (l.quantidade ?? 0) : 0), 0)
+  const nCores = linhas.filter(ehCor).length
   const mudar = (i: number, p: Partial<LinhaMaterial>) => onChange(linhas.map((l, j) => (j === i ? { ...l, ...p } : l)))
+  function definirCores(n: number | null) {
+    const alvo = Math.max(0, Math.min(16, Math.round(n ?? 0)))
+    if (alvo > nCores) onChange([...linhas, ...Array.from({ length: alvo - nCores }, () => ({ material_id: '', quantidade: null }))])
+    else if (alvo < nCores) {
+      // remove as últimas cores (primeiro as que estão sem gramas)
+      let sobra = nCores - alvo
+      const fora = new Set<number>()
+      for (const vazias of [true, false])
+        for (let i = linhas.length - 1; i >= 0 && sobra > 0; i--)
+          if (!fora.has(i) && ehCor(linhas[i]) && (!vazias || !linhas[i].quantidade)) {
+            fora.add(i)
+            sobra--
+          }
+      onChange(linhas.filter((_, i) => !fora.has(i)))
+    }
+  }
+  let cor = 0
   return (
     <div className="space-y-2">
+      {cores === 'projeto' && (
+        <div>
+          <div className="flex items-center gap-3">
+            <span className="shrink-0 text-sm text-slate-700">Quantas cores?</span>
+            <div className="w-24">
+              <CampoNumero valor={nCores || null} onChange={definirCores} inteiro />
+            </div>
+          </div>
+          <p className="mt-1 text-xs text-slate-500">Informe os gramas de cada cor. O filamento você escolhe ao registrar a impressão (ou já deixa sugerido aqui).</p>
+        </div>
+      )}
       {linhas.map((l, i) => {
-        const m = mapa.get(l.material_id)
+        const m = l.material_id ? mapa.get(l.material_id) : undefined
+        const numero = ehCor(l) ? ++cor : 0
         return (
           <div key={i} className="flex items-start gap-2">
             <span className="mt-3">
-              <Cor hex={m?.cor_hex} />
+              {m?.cor_hex || !cores || !numero ? <Cor hex={m?.cor_hex} /> : <span className="flex h-4 w-4 items-center justify-center rounded-full bg-slate-200 text-[10px] font-semibold text-slate-600">{numero}</span>}
             </span>
             <div className="min-w-0 flex-1">
-              <Selecao value={l.material_id} onChange={(v) => mudar(i, { material_id: v })} opcoes={opcoes} vazio="Escolha o material…" />
+              {cores && numero > 0 && <div className="mb-0.5 text-xs font-medium text-slate-500">Cor {numero}</div>}
+              <Selecao
+                value={l.material_id}
+                onChange={(v) => mudar(i, { material_id: v })}
+                opcoes={opcoes}
+                vazio={cores === 'projeto' ? 'Escolher na impressão' : cores === 'impressao' ? 'Escolha o filamento usado…' : 'Escolha o material…'}
+              />
               {extra && <div className="mt-0.5 text-xs text-slate-500">{extra(l)}</div>}
             </div>
-            <div className="w-28 shrink-0">
+            <div className={`w-28 shrink-0 ${cores && numero > 0 ? 'mt-5' : ''}`}>
               <CampoNumero valor={l.quantidade} onChange={(v) => mudar(i, { quantidade: v })} sufixo={m?.unidade ?? 'g'} />
             </div>
-            <button type="button" className="icon-btn mt-1" onClick={() => onChange(linhas.filter((_, j) => j !== i))} aria-label="Remover material">
+            <button type="button" className={`icon-btn mt-1 ${cores && numero > 0 ? 'mt-6' : ''}`} onClick={() => onChange(linhas.filter((_, j) => j !== i))} aria-label="Remover">
               <Trash2 className="h-4 w-4" />
             </button>
           </div>
@@ -130,7 +171,7 @@ export function EditorMateriais({
       })}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button type="button" className="btn-secondary btn-sm" onClick={() => onChange([...linhas, { material_id: '', quantidade: null }])}>
-          <Plus className="h-3.5 w-3.5" /> Adicionar cor ou material
+          <Plus className="h-3.5 w-3.5" /> {cores === 'projeto' ? 'Adicionar cor ou outro material' : 'Adicionar cor ou material'}
         </button>
         {gramas > 0 && (
           <span className="text-sm text-slate-600">
@@ -138,7 +179,7 @@ export function EditorMateriais({
           </span>
         )}
       </div>
-      {!opcoes.length && <p className="text-xs text-slate-500">Cadastre seus filamentos em Cadastros → Materiais (ou já na primeira compra).</p>}
+      {!opcoes.length && cores !== 'projeto' && <p className="text-xs text-slate-500">Cadastre seus filamentos em Cadastros → Materiais (ou já na primeira compra).</p>}
     </div>
   )
 }
