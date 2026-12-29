@@ -80,15 +80,27 @@ const CORES_RAPIDAS: [string, string][] = [
   ['Preto', '#1a1a1a'],
   ['Branco', '#f5f5f5'],
   ['Cinza', '#8a8d91'],
+  ['Grafite', '#3c3f44'],
+  ['Prata', '#c0c4c8'],
+  ['Bege', '#d8c3a5'],
+  ['Creme', '#f3e9d2'],
+  ['Natural', '#ece6d6'],
+  ['Transparente', '#e8f1f5'],
   ['Vermelho', '#d32f2f'],
+  ['Vinho', '#7b1e2b'],
   ['Laranja', '#f57c00'],
   ['Amarelo', '#fbc02d'],
   ['Verde', '#388e3c'],
+  ['Verde-claro', '#8bc34a'],
   ['Azul', '#1565c0'],
+  ['Azul-claro', '#64b5f6'],
+  ['Turquesa', '#26a69a'],
   ['Roxo', '#7b1fa2'],
+  ['Lilás', '#b39ddb'],
   ['Rosa', '#ec407a'],
   ['Marrom', '#6d4c41'],
   ['Dourado', '#c9a227'],
+  ['Cobre', '#b87333'],
 ]
 
 export function FormMaterial({ material, categoria = 'filamento', onClose, onSalvo }: { material?: Material; categoria?: CategoriaMaterial; onClose: () => void; onSalvo?: (m: Material) => void }) {
@@ -103,16 +115,26 @@ export function FormMaterial({ material, categoria = 'filamento', onClose, onSal
   const [minimo, setMinimo] = useState<number | null>(material?.estoque_minimo ?? null)
   const [ativo, setAtivo] = useState(material?.ativo ?? true)
   const [novoTipo, setNovoTipo] = useState<string | null>(null)
+  const [novaMarca, setNovaMarca] = useState<string | null>(null)
   const { salvando, erro, rodar } = useEnvio(onClose)
+  const marcaFinal = (novaMarca ?? marca).trim()
+  const opcoesMarca = [
+    ...b.marcas.filter((x) => x.ativo || x.nome === marca).map((x) => ({ value: x.nome, label: x.nome })),
+    ...(marca && !b.marcas.some((x) => x.nome === marca) ? [{ value: marca, label: marca }] : []),
+    { value: '+nova', label: '+ Cadastrar marca…' },
+  ]
+  // cores próprias já usadas nos seus materiais (ex.: "Azul Horizonte")
+  const suasCores = [...new Map(b.materiais.filter((m) => m.cor && m.cor_hex && !CORES_RAPIDAS.some(([n]) => n === m.cor)).map((m) => [m.cor!, m.cor_hex!])).entries()]
 
   const tipoNome = b.tipos.find((t) => t.id === tipoId)?.nome ?? ''
-  const nomeSugerido = cat === 'filamento' ? [tipoNome, cor, marca].filter(Boolean).join(' ') : nome
+  const nomeSugerido = cat === 'filamento' ? [tipoNome, cor, marcaFinal].filter(Boolean).join(' ') : nome
 
   function enviar(e: FormEvent) {
     e.preventDefault()
     rodar(async () => {
       let tipo = cat === 'filamento' ? tipoId || null : null
       if (cat === 'filamento' && novoTipo?.trim()) tipo = (await salvarI3D('i3d_tipos_material', null, { nome: novoTipo.trim() }, false)).id
+      if (novaMarca?.trim() && !b.marcas.some((x) => x.nome.toLowerCase() === novaMarca.trim().toLowerCase())) await salvarI3D('i3d_marcas', null, { nome: novaMarca.trim() }, false)
       const nomeFinal = (nome.trim() || nomeSugerido || 'Material').trim()
       const m = await salvarI3D('i3d_materiais', material?.id, {
         nome: nomeFinal,
@@ -120,7 +142,7 @@ export function FormMaterial({ material, categoria = 'filamento', onClose, onSal
         tipo_id: tipo,
         cor: cat === 'filamento' ? vazioParaNull(cor) : null,
         cor_hex: cat === 'filamento' ? hex : null,
-        marca: vazioParaNull(marca),
+        marca: vazioParaNull(b.marcas.find((x) => x.nome.toLowerCase() === marcaFinal.toLowerCase())?.nome ?? marcaFinal),
         unidade: cat === 'filamento' ? 'g' : unidade.trim() || 'un',
         estoque_minimo: minimo,
         ativo,
@@ -160,20 +182,24 @@ export function FormMaterial({ material, categoria = 'filamento', onClose, onSal
                 )}
               </Campo>
               <Campo label="Marca (opcional)">
-                <input className="input" value={marca} onChange={(e) => setMarca(e.target.value)} placeholder="Ex.: Bambu, Voolt3D, 3D Lab" />
+                {novaMarca === null ? (
+                  <Selecao value={marca} onChange={(v) => (v === '+nova' ? setNovaMarca('') : setMarca(v))} vazio="Sem marca" opcoes={opcoesMarca} />
+                ) : (
+                  <input className="input" autoFocus placeholder="Nome da marca (ex.: Voolt3D)" value={novaMarca} onChange={(e) => setNovaMarca(e.target.value)} />
+                )}
               </Campo>
             </Grade>
-            <Campo label="Cor">
+            <Campo label="Cor" dica="Toque numa cor acima ou escreva qualquer outra (ex.: Azul Horizonte) e escolha o tom no quadrado.">
               <div className="flex items-center gap-2">
-                <input type="color" className="h-10 w-12 shrink-0 cursor-pointer rounded-lg border border-slate-200 bg-superficie p-1" value={hex} onChange={(e) => setHex(e.target.value)} aria-label="Escolher cor" />
-                <input className="input" value={cor} onChange={(e) => setCor(e.target.value)} placeholder="Nome da cor" />
+                <input type="color" className="h-10 w-12 shrink-0 cursor-pointer rounded-lg border border-slate-200 bg-superficie p-1" value={hex} onChange={(e) => setHex(e.target.value)} aria-label="Escolher o tom da cor" />
+                <input className="input" value={cor} onChange={(e) => setCor(e.target.value)} placeholder="Nome da cor (qualquer uma)" />
               </div>
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {CORES_RAPIDAS.map(([n, h]) => (
+                {[...suasCores, ...CORES_RAPIDAS].map(([n, h]) => (
                   <button
                     key={n}
                     type="button"
-                    className={`flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${hex === h ? 'border-azul-500 text-azul-700' : 'border-slate-200 text-slate-600'}`}
+                    className={`flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${cor === n ? 'border-azul-500 text-azul-700' : 'border-slate-200 text-slate-600'}`}
                     onClick={() => {
                       setHex(h)
                       setCor(n)
