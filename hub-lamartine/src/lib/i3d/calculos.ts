@@ -204,7 +204,7 @@ export function calcularProdutos(b: Pick<BaseI3D, 'impressoes' | 'vendas' | 'ven
   type Ev = { data: string; ordem: number; criado: string; projeto: string; tipo: 'entrada' | 'saida'; qtd: number; valor: number; ref: string }
   const ev: Ev[] = []
   for (const i of b.impressoes) {
-    if (i.resultado !== 'ok' || i.quantidade <= 0) continue
+    if (i.resultado !== 'ok' || !i.projeto_id || i.quantidade <= 0) continue
     ev.push({ data: i.data, ordem: 0, criado: i.criado_em ?? '', projeto: i.projeto_id, tipo: 'entrada', qtd: i.quantidade, valor: estoque.custoImpressao.get(i.id) ?? 0, ref: i.id })
   }
   const vendas = new Map(b.vendas.map((v) => [v.id, v]))
@@ -339,6 +339,10 @@ export interface Dre {
   despesas: Linha[]
   totalDespesas: number
   perdas: number
+  /** filamento de impressões de teste/descarte */
+  testes: number
+  /** filamento de ferramentas e peças para uso próprio */
+  usoProprio: number
   resultado: number
   depreciacao: number
   resultadoAposDepreciacao: number
@@ -375,17 +379,21 @@ export function calcularDre(b: BaseI3D, estoque: Estoque, produtos: Produtos, pe
 
   const imps = b.impressoes.filter((i) => dentro(i.data, periodo))
   const perdas = imps.filter((i) => i.resultado === 'falha').reduce((s, i) => s + (estoque.custoImpressao.get(i.id) ?? 0), 0)
-  const cmi = imps.filter((i) => i.resultado === 'ok').reduce((s, i) => s + (estoque.custoImpressao.get(i.id) ?? 0), 0)
+  const custoDe = (r: Impressao['resultado']) => imps.filter((i) => i.resultado === r).reduce((s, i) => s + (estoque.custoImpressao.get(i.id) ?? 0), 0)
+  // material consumido sem gerar peça para vender: entra direto como custo do período
+  const testes = custoDe('teste')
+  const usoProprio = custoDe('uso_proprio')
+  const cmi = custoDe('ok')
 
   const projetos = new Map(b.projetos.map((p) => [p.id, p]))
   const equips = new Map(b.equipamentos.map((e) => [e.id, e]))
   const impressoraPadrao = b.equipamentos.find((e) => e.tipo === 'impressora' && e.ativo)
   const depreciacao = imps.reduce((s, i) => {
     const e = (i.equipamento_id && equips.get(i.equipamento_id)) || impressoraPadrao
-    return s + (custoHoraEquipamento(e) * minutosDaImpressao(i, projetos.get(i.projeto_id))) / 60
+    return s + (custoHoraEquipamento(e) * minutosDaImpressao(i, projetos.get(i.projeto_id ?? ''))) / 60
   }, 0)
 
-  const resultado = lucroBruto - fretesPagos - totalDespesas - perdas
+  const resultado = lucroBruto - fretesPagos - totalDespesas - perdas - testes - usoProprio
   return {
     receitaProdutos: r2(receitaProdutos),
     fretesCobrados: r2(fretesCobrados),
@@ -400,6 +408,8 @@ export function calcularDre(b: BaseI3D, estoque: Estoque, produtos: Produtos, pe
     despesas,
     totalDespesas: r2(totalDespesas),
     perdas: r2(perdas),
+    testes: r2(testes),
+    usoProprio: r2(usoProprio),
     resultado: r2(resultado),
     depreciacao: r2(depreciacao),
     resultadoAposDepreciacao: r2(resultado - depreciacao),

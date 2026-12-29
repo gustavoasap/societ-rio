@@ -96,12 +96,14 @@ export interface ProjetoArquivo {
   criado_em?: string
 }
 
-export type Resultado = 'ok' | 'falha'
+/** ok = peças para vender; falha = perda; teste = descarte/calibração; uso_proprio = ferramenta que não será vendida */
+export type Resultado = 'ok' | 'falha' | 'teste' | 'uso_proprio'
 
 export interface Impressao {
   id: string
   data: string
-  projeto_id: string
+  /** opcional em teste e uso próprio */
+  projeto_id: string | null
   equipamento_id: string | null
   placas: number
   quantidade: number

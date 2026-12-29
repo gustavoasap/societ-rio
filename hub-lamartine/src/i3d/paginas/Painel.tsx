@@ -5,7 +5,7 @@ import { hoje, mesAtual, ultimoDia } from '../../lib/datas'
 import { dataBR, moeda, percentual } from '../../lib/formato'
 import { calcularDre, calcularRetorno, quantidadeTexto, resultadoVendas } from '../../lib/i3d/calculos'
 import { Link } from '../../lib/rotas'
-import { Cor, Foto, Kpi } from '../comum'
+import { Cor, Foto, Kpi, RESULTADOS } from '../comum'
 import { nomeItem, porId, useI3D } from '../contexto'
 
 export function Painel() {
@@ -166,14 +166,14 @@ export function Painel() {
           {ultimasImpressoes.length === 0 && <p className="py-4 text-sm text-slate-500">Nenhuma impressão registrada.</p>}
           <div className="divide-y divide-slate-100">
             {ultimasImpressoes.map((i) => {
-              const p = projetos.get(i.projeto_id)
+              const p = i.projeto_id ? projetos.get(i.projeto_id) : undefined
               return (
                 <button key={i.id} className="flex w-full cursor-pointer items-center gap-3 py-2.5 text-left" onClick={() => abrir({ tipo: 'impressao', impressao: i })}>
                   <Foto caminho={p?.foto} className="h-10 w-10" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-slate-900">{p?.nome ?? '—'}</span>
+                    <span className="block truncate text-sm font-medium text-slate-900">{p?.nome ?? i.observacao ?? '—'}</span>
                     <span className="block text-xs text-slate-500">
-                      {dataBR(i.data)} · {i.resultado === 'falha' ? <span className="text-rose-700">falhou</span> : `${i.quantidade} ${i.quantidade === 1 ? 'peça' : 'peças'}`}
+                      {dataBR(i.data)} · {i.resultado === 'ok' ? `${i.quantidade} ${i.quantidade === 1 ? 'peça' : 'peças'}` : <span className={RESULTADOS[i.resultado].cor}>{RESULTADOS[i.resultado].curto.toLowerCase()}</span>}
                     </span>
                   </span>
                   <span className="text-sm text-slate-700 tabular-nums">{moeda(estoque.custoImpressao.get(i.id) ?? 0)}</span>

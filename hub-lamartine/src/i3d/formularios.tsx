@@ -6,8 +6,8 @@ import { moeda } from '../lib/formato'
 import { custoDasLinhas, custoMaterialProjeto, custoPecaProjeto, duracao, quantidadeTexto, resumoKit } from '../lib/i3d/calculos'
 import { apagarArquivos, avisarMudanca, enviarArquivo, excluirI3D, reduzirFoto, salvarI3D, substituirFilhos } from '../lib/i3d/dados'
 import { distanciaCor, ler3MF, type Info3MF } from '../lib/i3d/tresmf'
-import type { Canal, CategoriaMaterial, Compra, Despesa, Equipamento, Impressao, Kit, Material, Projeto, Venda } from '../lib/i3d/tipos'
-import { CampoNumero, Cor, EditorMateriais, Foto, rotuloMaterial, type LinhaMaterial } from './comum'
+import type { Resultado, Canal, CategoriaMaterial, Compra, Despesa, Equipamento, Impressao, Kit, Material, Projeto, Venda } from '../lib/i3d/tipos'
+import { CampoNumero, Cor, EditorMateriais, Foto, RESULTADOS, consumoInterno, rotuloMaterial, type LinhaMaterial } from './comum'
 import { porId, useI3D, type FormI3D } from './contexto'
 
 // ------------------------------------------------------------------ base dos formulários
@@ -754,7 +754,7 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
   const [projeto, setProjeto] = useState(impressao?.projeto_id ?? projetoId ?? '')
   const [equip, setEquip] = useState(impressao?.equipamento_id ?? impressoras[0]?.id ?? '')
   const [placas, setPlacas] = useState<number | null>(impressao?.placas ?? 1)
-  const [resultado, setResultado] = useState(impressao?.resultado ?? 'ok')
+  const [resultado, setResultado] = useState<Resultado>(impressao?.resultado ?? 'ok')
   const [qtd, setQtd] = useState<number | null>(impressao?.quantidade ?? null)
   const [tempo, setTempo] = useState<number | null>(impressao?.tempo_min ?? null)
   const [obs, setObs] = useState(impressao?.observacao ?? '')
@@ -762,11 +762,12 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
   const { salvando, erro, setErro, rodar } = useEnvio(onClose)
 
   const p = projetos.get(projeto)
+  const interno = consumoInterno(resultado)
   const n = Math.max(1, placas ?? 1)
   // enquanto não mexer, o consumo segue o projeto × nº de impressões
   const padrao: LinhaMaterial[] = b.projetoMateriais.filter((m) => m.projeto_id === projeto).map((m) => ({ material_id: m.material_id, quantidade: Math.round(m.quantidade * n * 100) / 100 }))
-  const consumo = linhas ?? padrao
-  const qtdFinal = qtd ?? (resultado === 'falha' ? 0 : (p?.unidades_por_impressao ?? 1) * n)
+  const consumo = linhas ?? (projeto ? padrao : [{ material_id: '', quantidade: null }])
+  const qtdFinal = qtd ?? (resultado === 'falha' || resultado === 'teste' || !p ? 0 : (p.unidades_por_impressao ?? 1) * n)
   const tempoFinal = tempo ?? (p?.tempo_min ? p.tempo_min * n : null)
   const custo = consumo.reduce((s, l) => s + (estoque.materiais.get(l.material_id)?.custoMedio ?? 0) * (l.quantidade ?? 0), 0)
   const mats = porId(b.materiais)
@@ -778,13 +779,15 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
 
   function enviar(e: FormEvent) {
     e.preventDefault()
-    if (!projeto) return setErro('Escolha o projeto.')
+    if (!projeto && !interno) return setErro('Escolha o projeto.')
+    if (!projeto && !obs.trim()) return setErro('Sem projeto, descreva o que foi impresso.')
     const validas = consumo.filter((l) => l.material_id && (l.quantidade ?? 0) > 0)
+    if (interno && !validas.length) return setErro('Informe o filamento gasto: é ele que vira custo.')
     rodar(async () => {
       const i = await salvarI3D(
         'i3d_impressoes',
         impressao?.id,
-        { data, projeto_id: projeto, equipamento_id: equip || null, placas: n, quantidade: qtdFinal, resultado, tempo_min: tempoFinal, observacao: vazioParaNull(obs) },
+        { data, projeto_id: projeto || null, equipamento_id: equip || null, placas: n, quantidade: qtdFinal, resultado, tempo_min: tempoFinal, observacao: vazioParaNull(obs) },
         false,
       )
       await substituirFilhos('i3d_impressao_materiais', 'impressao_id', i.id, validas.map((l) => ({ material_id: l.material_id, quantidade: l.quantidade! })))
@@ -809,7 +812,7 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
                 setTempo(null)
                 setQtd(null)
               }}
-              vazio="Escolha…"
+              vazio={interno ? 'Sem projeto (descreva abaixo)' : 'Escolha…'}
               opcoes={b.projetos.filter((x) => x.ativo || x.id === projeto).map((x) => ({ value: x.id, label: x.nome }))}
             />
           </Campo>
@@ -817,17 +820,24 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
             <input type="date" className="input" required value={data} onChange={(e) => setData(e.target.value)} />
           </Campo>
         </Grade>
-        <Segmentado
-          valor={resultado}
-          onChange={(v) => {
-            setResultado(v)
-            setQtd(null)
-          }}
-          opcoes={[
-            { value: 'ok', label: 'Deu certo', ativo: 'text-emerald-700' },
-            { value: 'falha', label: 'Falhou (perda)', ativo: 'text-rose-700' },
-          ]}
-        />
+        <div>
+          <div className="mb-1.5 text-xs font-medium text-slate-600">O que foi essa impressão</div>
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-0.5 sm:grid-cols-4">
+            {(Object.keys(RESULTADOS) as (keyof typeof RESULTADOS)[]).map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => {
+                  setResultado(r)
+                  setQtd(null)
+                }}
+                className={`cursor-pointer rounded-md px-2 py-1.5 text-sm font-medium transition-colors ${resultado === r ? `bg-superficie shadow-sm ring-1 ring-slate-200 ${RESULTADOS[r].cor}` : 'text-slate-500 hover:text-slate-800'}`}
+              >
+                {r === 'ok' ? 'Para vender' : RESULTADOS[r].label}
+              </button>
+            ))}
+          </div>
+        </div>
         <Grade>
           <Campo label="Quantas impressões (mesas)">
             <CampoNumero
@@ -842,9 +852,11 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
               sufixo="×"
             />
           </Campo>
-          <Campo label={resultado === 'falha' ? 'Peças aproveitadas' : 'Peças boas'}>
-            <CampoNumero valor={qtdFinal} onChange={setQtd} inteiro sufixo="un" />
-          </Campo>
+          {resultado !== 'teste' && (
+            <Campo label={resultado === 'falha' ? 'Peças aproveitadas' : resultado === 'uso_proprio' ? 'Peças' : 'Peças boas'}>
+              <CampoNumero valor={qtdFinal} onChange={setQtd} inteiro sufixo="un" />
+            </Campo>
+          )}
           <Campo label="Tempo total">
             <CampoNumero valor={tempoFinal} onChange={setTempo} inteiro sufixo="min" />
           </Campo>
@@ -854,7 +866,7 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
             </Campo>
           )}
         </Grade>
-        {projeto && (
+        {(projeto || interno) && (
           <div className="space-y-2">
             <div className="text-xs font-medium text-slate-600">Filamento gasto (sai do estoque)</div>
             <EditorMateriais linhas={consumo} onChange={setLinhas} materiais={b.materiais} tipos={b.tipos} />
@@ -868,10 +880,15 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
         <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
           Custo de material (estimado): <b className="text-slate-900">{moeda(custo)}</b>
           {qtdFinal > 0 && resultado === 'ok' && <> · {moeda(custo / qtdFinal)} por peça</>}
-          {resultado === 'falha' && <span className="block text-xs">Vai para “Perdas com falhas” na DRE.</span>}
+          <span className="block text-xs">{RESULTADOS[resultado].efeito}</span>
         </div>
-        <Campo label="Observação">
-          <input className="input" value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Ex.: soltou da mesa, entupiu o bico" />
+        <Campo label={!projeto && interno ? 'O que foi impresso' : 'Observação'}>
+          <input
+            className="input"
+            value={obs}
+            onChange={(e) => setObs(e.target.value)}
+            placeholder={resultado === 'teste' ? 'Ex.: cubo de calibração, teste de cor' : resultado === 'uso_proprio' ? 'Ex.: suporte de carretel, organizador da bancada' : 'Ex.: soltou da mesa, entupiu o bico'}
+          />
         </Campo>
         <Erro>{erro}</Erro>
       </form>

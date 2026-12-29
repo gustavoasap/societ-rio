@@ -27,7 +27,7 @@ Painel de gestão das impressões 3D: quanto foi investido, quanto já voltou, e
 | **Painel** | % do investimento que já voltou (com projeção de quando a operação se paga), vendas/lucro/peças do mês, estoque, alertas (filamento acabando, consumo sem compra, modelo “só uso pessoal” sendo vendido) e primeiros passos. |
 | **Projetos** | Foto (reduzida no celular), arquivos STL/3MF/STEP (bucket privado `i3d`), filamento **por cor** com o total em gramas, tempo, peças por mesa, acabamento, preço, link e licença do modelo. Um **3MF fatiado** (Bambu Studio/Orca: “Exportar arquivo de placa fatiada”) preenche sozinho cores, gramas, tempo e a miniatura. |
 | **Kits** | Na tela Projetos, aba Kits: junta dois ou mais projetos (com quantidade) num produto vendido junto, com foto e preço próprios. Cada projeto continua sendo vendido sozinho. Vender um kit baixa as peças de cada componente do estoque; o custo do kit é a soma delas. Aparece na venda, na precificação e na DRE por produto. |
-| **Impressões** | Produção: projeto × nº de mesas, peças boas ou **falha** (vira perda na DRE). Baixa o filamento do estoque pelo custo médio do dia. |
+| **Impressões** | Produção: projeto × nº de mesas. Quatro tipos: **para vender** (peças entram no estoque de peças prontas), **falhou** (perda na DRE), **teste / descarte** e **uso próprio** (ferramentas que não serão vendidas; o projeto é opcional). Todas baixam o filamento do estoque pelo custo médio do dia; as que não geram peça para vender entram como custo na DRE, em linhas próprias. |
 | **Estoque** | Saldo, custo médio ponderado e valor de cada material; ficha de estoque (kardex) por material; peças prontas a custo; **custo das mercadorias impressas** por período. |
 | **Compras** | Materiais (vários itens por pedido, fornecedor, data, frete e desconto rateados no custo) e equipamentos (impressora com potência e vida útil para energia e depreciação). |
 | **Vendas** | Avulsa ou marketplace (comissão, tarifa fixa, anúncios e imposto sugeridos pelo canal), frete cobrado/pago, desconto. CMV pelo custo médio das peças prontas. |
@@ -36,7 +36,7 @@ Painel de gestão das impressões 3D: quanto foi investido, quanto já voltou, e
 | **Precificação** | Filamento (custo médio) + reserva de falhas + energia + depreciação + mão de obra + embalagem; preço = custos ÷ (1 − taxas − margem); compara canais e grava o preço no projeto. |
 | **Cadastros** | Materiais, fornecedores, canais de venda, tipos de filamento e de despesa, parâmetros de custo. |
 
-Banco: migrations `20261229100000_impressao3d.sql` e `20261229110000_impressao3d_kits.sql` (tabelas `i3d_*`, mesma regra de acesso do dono, bucket privado `i3d`). Os custos são calculados no app (`src/lib/i3d/calculos.ts`, com testes): nada fica congelado no banco, então corrigir uma compra antiga recalcula tudo.
+Banco: migrations `20261229100000_impressao3d.sql` , `20261229110000_impressao3d_kits.sql` e `20261229120000_impressao3d_consumo_interno.sql` (tabelas `i3d_*`, mesma regra de acesso do dono, bucket privado `i3d`). Os custos são calculados no app (`src/lib/i3d/calculos.ts`, com testes): nada fica congelado no banco, então corrigir uma compra antiga recalcula tudo.
 
 ## Banco de dados (Supabase “Gustavo - Pessoal”)
 

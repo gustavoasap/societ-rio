@@ -5,7 +5,7 @@ import { dataBR, moeda, percentual } from '../../lib/formato'
 import { custoMaterialProjeto, duracao, gramasProjeto, quantidadeTexto, resultadoVendas, resumoKit } from '../../lib/i3d/calculos'
 import { urlAssinada } from '../../lib/i3d/dados'
 import { Link } from '../../lib/rotas'
-import { Cor, Foto, Kpi, rotuloMaterial, useUrl } from '../comum'
+import { Cor, Foto, Kpi, RESULTADOS, rotuloMaterial, useUrl } from '../comum'
 import { porId, useI3D } from '../contexto'
 
 const normalizar = (s: string) =>
@@ -279,7 +279,7 @@ export function ProjetoDetalhe({ id }: { id: string }) {
               {impressoes.slice(0, 10).map((i) => (
                 <button key={i.id} className="flex w-full cursor-pointer items-center gap-3 py-2 text-left text-sm" onClick={() => abrir({ tipo: 'impressao', impressao: i })}>
                   <span className="w-24 text-slate-500 tabular-nums">{dataBR(i.data)}</span>
-                  <span className={`min-w-0 flex-1 ${i.resultado === 'falha' ? 'text-rose-700' : 'text-slate-800'}`}>{i.resultado === 'falha' ? 'Falhou' : `${i.quantidade} ${i.quantidade === 1 ? 'peça' : 'peças'}`}</span>
+                  <span className={`min-w-0 flex-1 ${i.resultado === 'ok' ? 'text-slate-800' : RESULTADOS[i.resultado].cor}`}>{i.resultado === 'ok' ? `${i.quantidade} ${i.quantidade === 1 ? 'peça' : 'peças'}` : RESULTADOS[i.resultado].curto}</span>
                   <span className="text-slate-700 tabular-nums">{moeda(estoque.custoImpressao.get(i.id) ?? 0)}</span>
                 </button>
               ))}
