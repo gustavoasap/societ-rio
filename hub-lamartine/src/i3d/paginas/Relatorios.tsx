@@ -6,7 +6,7 @@ import { hoje, mesAtual, somarMesesAoMes, ultimoDia } from '../../lib/datas'
 import { dataBR, mesAbreviado, mesPorExtenso, moeda, percentual } from '../../lib/formato'
 import { calcularDre, calcularRetorno, drePorProduto, resultadoVendas, totalDaCompra, type Dre } from '../../lib/i3d/calculos'
 import { Kpi, Tabela, dentroDe, usePeriodo } from '../comum'
-import { porId, useI3D } from '../contexto'
+import { nomeItem, porId, useI3D } from '../contexto'
 
 type Aba = 'dre' | 'produto' | 'venda' | 'mes' | 'retorno'
 
@@ -130,7 +130,6 @@ function PorProduto() {
   const { b, produtos } = useI3D()
   const { periodo, seletor, rotulo } = usePeriodo('ano')
   const linhas = useMemo(() => drePorProduto(b, produtos, periodo), [b, produtos, periodo])
-  const projetos = porId(b.projetos)
   const tot = linhas.reduce((s, l) => ({ q: s.q + l.quantidade, r: s.r + l.receita, d: s.d + l.deducoes, c: s.c + l.cmv, l: s.l + l.lucro }), { q: 0, r: 0, d: 0, c: 0, l: 0 })
   const maior = Math.max(1, ...linhas.map((l) => Math.abs(l.lucro)))
 
@@ -142,7 +141,7 @@ function PorProduto() {
           onClick={() =>
             baixarCSV(`dre-por-produto-${rotulo.replace(/\s+/g, '-')}`, [
               ['Produto', 'Qtd', 'Receita', 'Taxas/fretes/descontos', 'CMV', 'Lucro', 'Margem %'],
-              ...linhas.map((l) => [projetos.get(l.projeto_id)?.nome ?? '—', l.quantidade, l.receita, l.deducoes, l.cmv, l.lucro, (l.margem ?? 0) * 100]),
+              ...linhas.map((l) => [nomeItem(l, b), l.quantidade, l.receita, l.deducoes, l.cmv, l.lucro, (l.margem ?? 0) * 100]),
             ])
           }
         />
@@ -175,9 +174,9 @@ function PorProduto() {
           }
         >
           {linhas.map((l) => (
-            <tr key={l.projeto_id}>
+            <tr key={l.chave}>
               <td className="px-3 py-2.5">
-                <div className="font-medium text-slate-900">{projetos.get(l.projeto_id)?.nome ?? '—'}</div>
+                <div className="font-medium text-slate-900">{nomeItem(l, b)}</div>
                 <div className="mt-1 w-28">
                   <Progresso fracao={Math.abs(l.lucro) / maior} cor={l.lucro >= 0 ? 'bg-emerald-500' : 'bg-rose-500'} />
                 </div>
@@ -205,7 +204,6 @@ function PorProduto() {
 function PorVenda() {
   const { b, produtos } = useI3D()
   const { periodo, seletor, rotulo } = usePeriodo('mes')
-  const projetos = porId(b.projetos)
   const canais = porId(b.canais)
   const lista = resultadoVendas(b, produtos)
     .filter((r) => dentroDe(r.venda.data, periodo))
@@ -213,7 +211,7 @@ function PorVenda() {
   const desc = (id: string) =>
     b.vendaItens
       .filter((i) => i.venda_id === id)
-      .map((i) => `${i.quantidade}× ${projetos.get(i.projeto_id)?.nome ?? '—'}`)
+      .map((i) => `${i.quantidade}× ${nomeItem(i, b)}`)
       .join(', ')
 
   return (

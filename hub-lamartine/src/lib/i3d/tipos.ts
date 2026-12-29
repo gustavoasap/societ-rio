@@ -143,10 +143,30 @@ export interface Venda {
   criado_em?: string
 }
 
+export interface Kit {
+  id: string
+  nome: string
+  descricao: string | null
+  foto: string | null
+  preco_venda: number | null
+  ativo: boolean
+  criado_em?: string
+}
+
+export interface KitItem {
+  id: string
+  kit_id: string
+  projeto_id: string
+  quantidade: number
+  ordem: number
+}
+
+/** Item vendido: um projeto avulso OU um kit (nunca os dois). */
 export interface VendaItem {
   id: string
   venda_id: string
-  projeto_id: string
+  projeto_id: string | null
+  kit_id: string | null
   quantidade: number
   preco_unitario: number
 }
@@ -185,6 +205,8 @@ export interface BaseI3D {
   projetos: Projeto[]
   projetoMateriais: ProjetoMaterial[]
   arquivos: ProjetoArquivo[]
+  kits: Kit[]
+  kitItens: KitItem[]
   impressoes: Impressao[]
   impressaoMateriais: ImpressaoMaterial[]
   canais: Canal[]

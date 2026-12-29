@@ -3,10 +3,10 @@ import { Camera, FileBox, Paperclip, Plus, Sparkles, Trash2 } from 'lucide-react
 import { Campo, CampoValor, Erro, Modal, Segmentado, Selecao } from '../components/ui'
 import { hoje } from '../lib/datas'
 import { moeda } from '../lib/formato'
-import { custoDasLinhas, custoMaterialProjeto, duracao, quantidadeTexto } from '../lib/i3d/calculos'
+import { custoDasLinhas, custoMaterialProjeto, custoPecaProjeto, duracao, quantidadeTexto, resumoKit } from '../lib/i3d/calculos'
 import { apagarArquivos, avisarMudanca, enviarArquivo, excluirI3D, reduzirFoto, salvarI3D, substituirFilhos } from '../lib/i3d/dados'
 import { distanciaCor, ler3MF, type Info3MF } from '../lib/i3d/tresmf'
-import type { Canal, CategoriaMaterial, Compra, Despesa, Equipamento, Impressao, Material, Projeto, Venda } from '../lib/i3d/tipos'
+import type { Canal, CategoriaMaterial, Compra, Despesa, Equipamento, Impressao, Kit, Material, Projeto, Venda } from '../lib/i3d/tipos'
 import { CampoNumero, Cor, EditorMateriais, Foto, rotuloMaterial, type LinhaMaterial } from './comum'
 import { porId, useI3D, type FormI3D } from './contexto'
 
@@ -66,7 +66,9 @@ export function FormulariosI3D({ form, onClose }: { form: FormI3D; onClose: () =
     case 'impressao':
       return <FormImpressao impressao={form.impressao} projetoId={form.projetoId} onClose={onClose} />
     case 'venda':
-      return <FormVenda venda={form.venda} projetoId={form.projetoId} onClose={onClose} />
+      return <FormVenda venda={form.venda} projetoId={form.projetoId} kitId={form.kitId} onClose={onClose} />
+    case 'kit':
+      return <FormKit kit={form.kit} onClose={onClose} />
     case 'despesa':
       return <FormDespesa despesa={form.despesa} onClose={onClose} />
   }
@@ -880,22 +882,26 @@ function FormImpressao({ impressao, projetoId, onClose }: { impressao?: Impressa
 // ------------------------------------------------------------------ venda
 
 interface LinhaVenda {
-  projeto_id: string
+  /** "p:<projeto>" ou "k:<kit>" */
+  item: string
   quantidade: number | null
   preco: number | null
 }
 
-function FormVenda({ venda, projetoId, onClose }: { venda?: Venda; projetoId?: string; onClose: () => void }) {
-  const { b, produtos } = useI3D()
+function FormVenda({ venda, projetoId, kitId, onClose }: { venda?: Venda; projetoId?: string; kitId?: string; onClose: () => void }) {
+  const { b, estoque, produtos } = useI3D()
   const projetos = porId(b.projetos)
+  const kits = porId(b.kits)
+  const precoDe = (item: string) => (item.startsWith('k:') ? kits.get(item.slice(2))?.preco_venda : projetos.get(item.slice(2))?.preco_venda) ?? null
+  const inicial = kitId ? `k:${kitId}` : projetoId ? `p:${projetoId}` : ''
   const canais = b.canais.filter((c) => c.ativo || c.id === venda?.canal_id)
   const [data, setData] = useState(venda?.data ?? hoje())
   const [canalId, setCanalId] = useState(venda?.canal_id ?? canais[0]?.id ?? '')
   const [cliente, setCliente] = useState(venda?.cliente ?? '')
   const [linhas, setLinhas] = useState<LinhaVenda[]>(() =>
     venda
-      ? b.vendaItens.filter((i) => i.venda_id === venda.id).map((i) => ({ projeto_id: i.projeto_id, quantidade: i.quantidade, preco: i.preco_unitario }))
-      : [{ projeto_id: projetoId ?? '', quantidade: 1, preco: projetoId ? (projetos.get(projetoId)?.preco_venda ?? null) : null }],
+      ? b.vendaItens.filter((i) => i.venda_id === venda.id).map((i) => ({ item: i.kit_id ? `k:${i.kit_id}` : `p:${i.projeto_id}`, quantidade: i.quantidade, preco: i.preco_unitario }))
+      : [{ item: inicial, quantidade: 1, preco: inicial ? precoDe(inicial) : null }],
   )
   const [freteCobrado, setFreteCobrado] = useState<number | null>(venda?.frete_cobrado ?? null)
   const [desconto, setDesconto] = useState<number | null>(venda?.desconto ?? null)
@@ -908,22 +914,22 @@ function FormVenda({ venda, projetoId, onClose }: { venda?: Venda; projetoId?: s
   const canal: Canal | undefined = canais.find((c) => c.id === canalId)
   const marketplace = canal?.tipo === 'marketplace'
   const subtotal = linhas.reduce((s, l) => s + (l.quantidade ?? 0) * (l.preco ?? 0), 0)
+  // tarifa fixa do marketplace é por item do anúncio (um kit conta como 1)
   const pecas = linhas.reduce((s, l) => s + (l.quantidade ?? 0), 0)
   // sugestões pelo cadastro do canal (você pode corrigir com o valor real do repasse)
   const taxasSug = canal ? Math.round((subtotal * (canal.comissao_pct + canal.anuncio_pct) / 100 + canal.tarifa_fixa * pecas) * 100) / 100 : 0
   const impostosSug = canal ? Math.round(((subtotal + (freteCobrado ?? 0)) * canal.imposto_pct) / 100 * 100) / 100 : 0
   const taxasFinal = taxas ?? (marketplace ? taxasSug : 0)
   const impostosFinal = impostos ?? impostosSug
-  const custoEst = linhas.reduce((s, l) => {
-    const pos = produtos.projetos.get(l.projeto_id)
-    return s + (pos?.custoMedio ?? 0) * (l.quantidade ?? 0)
-  }, 0)
+  const custoUnit = (item: string) =>
+    !item ? 0 : item.startsWith('k:') ? resumoKit(item.slice(2), b, estoque, produtos).custo : custoPecaProjeto(item.slice(2), b, estoque, produtos)
+  const custoEst = linhas.reduce((s, l) => s + custoUnit(l.item) * (l.quantidade ?? 0), 0)
   const liquido = subtotal + (freteCobrado ?? 0) - (desconto ?? 0) - taxasFinal - impostosFinal - (fretePago ?? 0)
   const mudar = (i: number, p: Partial<LinhaVenda>) => setLinhas(linhas.map((l, j) => (j === i ? { ...l, ...p } : l)))
 
   function enviar(e: FormEvent) {
     e.preventDefault()
-    const validas = linhas.filter((l) => l.projeto_id && (l.quantidade ?? 0) > 0)
+    const validas = linhas.filter((l) => l.item && (l.quantidade ?? 0) > 0)
     if (!canalId) return setErro('Escolha o canal de venda.')
     if (!validas.length) return setErro('Informe ao menos uma peça vendida.')
     rodar(async () => {
@@ -933,7 +939,13 @@ function FormVenda({ venda, projetoId, onClose }: { venda?: Venda; projetoId?: s
         { data, canal_id: canalId, cliente: vazioParaNull(cliente), frete_cobrado: freteCobrado ?? 0, desconto: desconto ?? 0, taxas: taxasFinal, impostos: impostosFinal, frete_pago: fretePago ?? 0, observacao: vazioParaNull(obs) },
         false,
       )
-      await substituirFilhos('i3d_venda_itens', 'venda_id', v.id, validas.map((l) => ({ projeto_id: l.projeto_id, quantidade: Math.round(l.quantidade!), preco_unitario: l.preco ?? 0 })))
+      await substituirFilhos('i3d_venda_itens', 'venda_id', v.id, validas.map((l) => ({
+          projeto_id: l.item.startsWith('p:') ? l.item.slice(2) : null,
+          kit_id: l.item.startsWith('k:') ? l.item.slice(2) : null,
+          quantidade: Math.round(l.quantidade!),
+          preco_unitario: l.preco ?? 0,
+        })),
+      )
       avisarMudanca()
     })
   }
@@ -957,18 +969,22 @@ function FormVenda({ venda, projetoId, onClose }: { venda?: Venda; projetoId?: s
           <input className="input" value={cliente} onChange={(e) => setCliente(e.target.value)} />
         </Campo>
         <div className="space-y-3">
-          <div className="text-xs font-medium text-slate-600">Peças vendidas</div>
+          <div className="text-xs font-medium text-slate-600">O que foi vendido</div>
           {linhas.map((l, i) => {
-            const pos = produtos.projetos.get(l.projeto_id)
+            const ehKit = l.item.startsWith('k:')
+            const pos = !ehKit && l.item ? produtos.projetos.get(l.item.slice(2)) : undefined
+            const rk = ehKit ? resumoKit(l.item.slice(2), b, estoque, produtos) : null
+            const ativosP = b.projetos.filter((x) => x.ativo || `p:${x.id}` === l.item)
+            const ativosK = b.kits.filter((x) => x.ativo || `k:${x.id}` === l.item)
             return (
               <div key={i} className="space-y-2 rounded-lg border border-slate-200 p-3">
                 <div className="flex items-center gap-2">
                   <div className="min-w-0 flex-1">
                     <Selecao
-                      value={l.projeto_id}
-                      onChange={(v) => mudar(i, { projeto_id: v, preco: l.preco ?? projetos.get(v)?.preco_venda ?? null })}
-                      vazio="Escolha o projeto…"
-                      opcoes={b.projetos.filter((x) => x.ativo || x.id === l.projeto_id).map((x) => ({ value: x.id, label: x.nome }))}
+                      value={l.item}
+                      onChange={(v) => mudar(i, { item: v, preco: l.preco ?? precoDe(v) })}
+                      vazio="Escolha o projeto ou kit…"
+                      opcoes={[...ativosK.map((x) => ({ value: `k:${x.id}`, label: `Kit: ${x.nome}` })), ...ativosP.map((x) => ({ value: `p:${x.id}`, label: x.nome }))]}
                     />
                   </div>
                   {linhas.length > 1 && (
@@ -981,20 +997,25 @@ function FormVenda({ venda, projetoId, onClose }: { venda?: Venda; projetoId?: s
                   <Campo label="Quantidade">
                     <CampoNumero valor={l.quantidade} onChange={(v) => mudar(i, { quantidade: v })} inteiro sufixo="un" />
                   </Campo>
-                  <Campo label="Preço por peça">
+                  <Campo label={ehKit ? 'Preço por kit' : 'Preço por peça'}>
                     <CampoValor valor={l.preco} onChange={(v) => mudar(i, { preco: v })} />
                   </Campo>
                 </div>
-                {l.projeto_id && (
+                {l.item && !ehKit && (
                   <div className="text-xs text-slate-500">
                     Em estoque: {pos?.saldo ?? 0} un{pos?.custoMedio ? ` · custo médio ${moeda(pos.custoMedio)}/un` : ''}
+                  </div>
+                )}
+                {rk && (
+                  <div className="text-xs text-slate-500">
+                    {rk.itens.map((k) => `${k.quantidade}× ${projetos.get(k.projeto_id)?.nome ?? '—'}`).join(' + ')} · dá para montar {rk.montaveis} {rk.montaveis === 1 ? 'kit' : 'kits'} · custo {moeda(rk.custo)}/kit
                   </div>
                 )}
               </div>
             )
           })}
-          <button type="button" className="btn-secondary btn-sm" onClick={() => setLinhas([...linhas, { projeto_id: '', quantidade: 1, preco: null }])}>
-            <Plus className="h-3.5 w-3.5" /> Outra peça
+          <button type="button" className="btn-secondary btn-sm" onClick={() => setLinhas([...linhas, { item: '', quantidade: 1, preco: null }])}>
+            <Plus className="h-3.5 w-3.5" /> Outro item
           </button>
         </div>
         <Grade>
@@ -1097,6 +1118,133 @@ function FormDespesa({ despesa, onClose }: { despesa?: Despesa; onClose: () => v
         <Campo label="Observação">
           <input className="input" value={obs} onChange={(e) => setObs(e.target.value)} />
         </Campo>
+        <Erro>{erro}</Erro>
+      </form>
+    </Modal>
+  )
+}
+
+// ------------------------------------------------------------------ kit
+
+interface LinhaKit {
+  projeto_id: string
+  quantidade: number | null
+}
+
+function FormKit({ kit, onClose }: { kit?: Kit; onClose: () => void }) {
+  const { b, estoque, produtos } = useI3D()
+  const [nome, setNome] = useState(kit?.nome ?? '')
+  const [descricao, setDescricao] = useState(kit?.descricao ?? '')
+  const [preco, setPreco] = useState<number | null>(kit?.preco_venda ?? null)
+  const [ativo, setAtivo] = useState(kit?.ativo ?? true)
+  const [linhas, setLinhas] = useState<LinhaKit[]>(() =>
+    kit ? b.kitItens.filter((k) => k.kit_id === kit.id).map((k) => ({ projeto_id: k.projeto_id, quantidade: k.quantidade })) : [{ projeto_id: '', quantidade: 1 }, { projeto_id: '', quantidade: 1 }],
+  )
+  const [foto, setFoto] = useState<{ blob: Blob; url: string } | null>(null)
+  const refFoto = useRef<HTMLInputElement>(null)
+  const { salvando, erro, setErro, rodar } = useEnvio(onClose)
+  const mudar = (i: number, p: Partial<LinhaKit>) => setLinhas(linhas.map((l, j) => (j === i ? { ...l, ...p } : l)))
+  const validas = linhas.filter((l) => l.projeto_id && (l.quantidade ?? 0) > 0)
+  const custo = validas.reduce((s, l) => s + custoPecaProjeto(l.projeto_id, b, estoque, produtos) * (l.quantidade ?? 0), 0)
+  const opcoes = b.projetos.filter((p) => p.ativo || linhas.some((l) => l.projeto_id === p.id)).map((p) => ({ value: p.id, label: p.nome }))
+  // preço dos componentes vendidos separados, para comparar
+  const separado = validas.reduce((s, l) => s + (b.projetos.find((p) => p.id === l.projeto_id)?.preco_venda ?? 0) * (l.quantidade ?? 0), 0)
+
+  function enviar(e: FormEvent) {
+    e.preventDefault()
+    if (!validas.length) return setErro('Escolha ao menos um projeto para o kit.')
+    rodar(async () => {
+      const k = await salvarI3D('i3d_kits', kit?.id, { nome: nome.trim(), descricao: vazioParaNull(descricao), preco_venda: preco, ativo }, false)
+      if (foto) {
+        const reduzida = await reduzirFoto(foto.blob)
+        const caminho = await enviarArquivo(`kits/${k.id}`, reduzida, 'foto.jpg')
+        if (kit?.foto) await apagarArquivos([kit.foto])
+        await salvarI3D('i3d_kits', k.id, { foto: caminho }, false)
+      }
+      await substituirFilhos('i3d_kit_itens', 'kit_id', k.id, validas.map((l, i) => ({ projeto_id: l.projeto_id, quantidade: Math.round(l.quantidade!), ordem: i })))
+      avisarMudanca()
+    })
+  }
+
+  async function excluirKit() {
+    if (!kit) return
+    if (b.vendaItens.some((i) => i.kit_id === kit.id)) {
+      if (confirm('Este kit já tem vendas e não pode ser excluído. Quer arquivá-lo?')) rodar(() => salvarI3D('i3d_kits', kit.id, { ativo: false }))
+      return
+    }
+    if (!confirm('Excluir este kit? Os projetos continuam cadastrados.')) return
+    rodar(async () => {
+      if (kit.foto) await apagarArquivos([kit.foto])
+      await excluirI3D('i3d_kits', kit.id)
+    })
+  }
+
+  return (
+    <Modal titulo={kit ? 'Editar kit' : 'Novo kit'} onClose={onClose} rodape={<Rodape salvando={salvando} onClose={onClose} onExcluir={kit ? excluirKit : undefined} />}>
+      <form id="form-i3d" onSubmit={enviar} className="space-y-4">
+        <div className="flex items-start gap-3">
+          <button type="button" className="relative cursor-pointer" onClick={() => refFoto.current?.click()} aria-label="Escolher foto">
+            <Foto caminho={kit?.foto} local={foto?.url} className="h-20 w-20" />
+            <span className="absolute -right-1 -bottom-1 flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-superficie text-slate-600">
+              <Camera className="h-3.5 w-3.5" />
+            </span>
+          </button>
+          <input
+            ref={refFoto}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) setFoto({ blob: f, url: URL.createObjectURL(f) })
+            }}
+          />
+          <div className="min-w-0 flex-1">
+            <Campo label="Nome do kit">
+              <input className="input" required value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Kit vaso + pratinho" />
+            </Campo>
+          </div>
+        </div>
+        <div className="space-y-2">
+          <div className="text-xs font-medium text-slate-600">Projetos que formam o kit</div>
+          {linhas.map((l, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <Selecao value={l.projeto_id} onChange={(v) => mudar(i, { projeto_id: v })} vazio="Escolha o projeto…" opcoes={opcoes} />
+              </div>
+              <div className="w-24 shrink-0">
+                <CampoNumero valor={l.quantidade} onChange={(v) => mudar(i, { quantidade: v })} inteiro sufixo="un" />
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setLinhas(linhas.filter((_, j) => j !== i))} aria-label="Remover">
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+          <button type="button" className="btn-secondary btn-sm" onClick={() => setLinhas([...linhas, { projeto_id: '', quantidade: 1 }])}>
+            <Plus className="h-3.5 w-3.5" /> Outro projeto
+          </button>
+          {!b.projetos.length && <p className="text-xs text-slate-500">Cadastre os projetos primeiro; o kit é montado com eles.</p>}
+        </div>
+        <Campo label="Preço de venda do kit" dica={separado > 0 ? `Vendidos separados: ${moeda(separado)}` : 'Use a Precificação para calcular.'}>
+          <CampoValor valor={preco} onChange={setPreco} />
+        </Campo>
+        <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
+          Custo de material do kit: <b className="text-slate-900">{moeda(custo)}</b>
+          {preco ? (
+            <>
+              {' '}
+              · margem sobre o material <b className="text-slate-900">{Math.round(((preco - custo) / preco) * 100)}%</b>
+            </>
+          ) : null}
+        </div>
+        <Campo label="Descrição (opcional)">
+          <textarea className="input min-h-16" value={descricao} onChange={(e) => setDescricao(e.target.value)} />
+        </Campo>
+        {kit && (
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={ativo} onChange={(e) => setAtivo(e.target.checked)} /> Kit ativo
+          </label>
+        )}
         <Erro>{erro}</Erro>
       </form>
     </Modal>

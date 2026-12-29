@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { ArrowLeft, Box, Calculator, Download, ExternalLink, FileBox, Pencil, Plus, Printer, Search, Store } from 'lucide-react'
-import { Cabecalho, Vazio } from '../../components/ui'
+import { ArrowLeft, Box, Calculator, Download, ExternalLink, FileBox, Package, Pencil, Plus, Printer, Search, Store } from 'lucide-react'
+import { Cabecalho, Segmentado, Vazio } from '../../components/ui'
 import { dataBR, moeda, percentual } from '../../lib/formato'
-import { custoMaterialProjeto, duracao, gramasProjeto, quantidadeTexto, resultadoVendas } from '../../lib/i3d/calculos'
+import { custoMaterialProjeto, duracao, gramasProjeto, quantidadeTexto, resultadoVendas, resumoKit } from '../../lib/i3d/calculos'
 import { urlAssinada } from '../../lib/i3d/dados'
 import { Link } from '../../lib/rotas'
 import { Cor, Foto, Kpi, rotuloMaterial, useUrl } from '../comum'
@@ -18,32 +18,88 @@ export function Projetos() {
   const { b, estoque, produtos, abrir } = useI3D()
   const [busca, setBusca] = useState('')
   const [arquivados, setArquivados] = useState(false)
+  const [aba, setAba] = useState<'projetos' | 'kits'>('projetos')
   const lista = b.projetos.filter((p) => (arquivados ? !p.ativo : p.ativo) && normalizar(p.nome).includes(normalizar(busca.trim())))
+  const kits = b.kits.filter((k) => (arquivados ? !k.ativo : k.ativo) && normalizar(k.nome).includes(normalizar(busca.trim())))
+  const temArquivados = aba === 'kits' ? b.kits.some((k) => !k.ativo) : b.projetos.some((p) => !p.ativo)
 
   return (
     <div className="space-y-5">
       <Cabecalho
         titulo="Projetos"
-        descricao="Cada peça que você imprime: foto, arquivos e filamento por cor."
+        descricao="Cada peça que você imprime: foto, arquivos e filamento por cor. Kits juntam vários projetos num produto só."
         acoes={
-          <button className="btn-primary" onClick={() => abrir({ tipo: 'projeto' })}>
-            <Plus className="h-4 w-4" /> Novo projeto
-          </button>
+          aba === 'kits' ? (
+            <button className="btn-primary" onClick={() => abrir({ tipo: 'kit' })}>
+              <Plus className="h-4 w-4" /> Novo kit
+            </button>
+          ) : (
+            <button className="btn-primary" onClick={() => abrir({ tipo: 'projeto' })}>
+              <Plus className="h-4 w-4" /> Novo projeto
+            </button>
+          )
         }
       />
+      <div className="sm:max-w-xs">
+        <Segmentado
+          valor={aba}
+          onChange={setAba}
+          opcoes={[
+            { value: 'projetos', label: `Projetos (${b.projetos.filter((p) => p.ativo).length})` },
+            { value: 'kits', label: `Kits (${b.kits.filter((k) => k.ativo).length})` },
+          ]}
+        />
+      </div>
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-0 flex-1 sm:max-w-xs">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input className="input pl-9" placeholder="Buscar projeto" value={busca} onChange={(e) => setBusca(e.target.value)} />
+          <input className="input pl-9" placeholder={aba === 'kits' ? 'Buscar kit' : 'Buscar projeto'} value={busca} onChange={(e) => setBusca(e.target.value)} />
         </div>
-        {b.projetos.some((p) => !p.ativo) && (
+        {temArquivados && (
           <label className="flex items-center gap-2 text-sm text-slate-600">
             <input type="checkbox" checked={arquivados} onChange={(e) => setArquivados(e.target.checked)} /> Arquivados
           </label>
         )}
       </div>
 
-      {lista.length === 0 ? (
+      {aba === 'kits' ? (
+        kits.length === 0 ? (
+          <Vazio icone={Package}>
+            {b.kits.length ? 'Nenhum kit encontrado.' : 'Um kit junta dois ou mais projetos vendidos como um produto só (ex.: vaso + pratinho). Cada projeto continua podendo ser vendido separado.'}
+          </Vazio>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {kits.map((k) => {
+              const r = resumoKit(k.id, b, estoque, produtos)
+              const margem = k.preco_venda && r.custo ? (k.preco_venda - r.custo) / k.preco_venda : null
+              const vendidos = b.vendaItens.filter((i) => i.kit_id === k.id).reduce((s, i) => s + i.quantidade, 0)
+              return (
+                <button key={k.id} type="button" onClick={() => abrir({ tipo: 'kit', kit: k })} className="cartao flex cursor-pointer gap-3 text-left transition-colors hover:border-slate-300">
+                  <Foto caminho={k.foto ?? b.projetos.find((p) => p.id === r.itens[0]?.projeto_id)?.foto} className="h-20 w-20" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-slate-900">{k.nome}</div>
+                    <div className="mt-0.5 text-xs text-slate-500">{r.itens.map((i) => `${i.quantidade}× ${b.projetos.find((p) => p.id === i.projeto_id)?.nome ?? '—'}`).join(' + ')}</div>
+                    <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm">
+                      <span className="text-slate-600">
+                        Custo <b className="font-medium text-slate-900 tabular-nums">{moeda(r.custo)}</b>
+                      </span>
+                      {k.preco_venda ? (
+                        <span className="text-slate-600">
+                          Preço <b className="font-medium text-slate-900 tabular-nums">{moeda(k.preco_venda)}</b>
+                          {margem !== null && <span className="text-xs text-emerald-700"> ({percentual(margem)})</span>}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="mt-0.5 text-xs text-slate-500">
+                      Dá para montar {r.montaveis} · {vendidos} {vendidos === 1 ? 'vendido' : 'vendidos'}
+                    </div>
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        )
+      ) : lista.length === 0 ? (
         <Vazio icone={Box}>{b.projetos.length ? 'Nenhum projeto encontrado.' : 'Crie o primeiro projeto com a foto, os arquivos STL/3MF e o filamento de cada cor.'}</Vazio>
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -124,6 +180,7 @@ export function ProjetoDetalhe({ id }: { id: string }) {
   const vendasIds = new Set(itens.map((i) => i.venda_id))
   const vendas = resultadoVendas(b, produtos).filter((r) => vendasIds.has(r.venda.id))
   const g = gramasProjeto(p.id, b)
+  const kitsDoProjeto = b.kits.filter((k) => b.kitItens.some((i) => i.kit_id === k.id && i.projeto_id === p.id))
 
   async function baixar(caminho: string, nome: string) {
     const u = await urlAssinada(caminho, nome)
@@ -228,6 +285,21 @@ export function ProjetoDetalhe({ id }: { id: string }) {
               ))}
             </div>
           </div>
+
+          {kitsDoProjeto.length > 0 && (
+            <div className="cartao">
+              <h2 className="mb-2 text-base font-semibold text-slate-900">Faz parte dos kits</h2>
+              <div className="divide-y divide-slate-100">
+                {kitsDoProjeto.map((k) => (
+                  <button key={k.id} className="flex w-full cursor-pointer items-center gap-3 py-2 text-left text-sm" onClick={() => abrir({ tipo: 'kit', kit: k })}>
+                    <Package className="h-4 w-4 text-slate-400" />
+                    <span className="min-w-0 flex-1 truncate text-slate-800">{k.nome}</span>
+                    <span className="text-xs text-slate-500">{b.kitItens.find((i) => i.kit_id === k.id && i.projeto_id === p.id)?.quantidade}× no kit</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {vendas.length > 0 && (
             <div className="cartao">

@@ -150,6 +150,33 @@ export function custoMaterialProjeto(projetoId: string, b: Pick<BaseI3D, 'projet
   return { porImpressao: total, completo }
 }
 
+/** Custo de material de UMA peça do projeto: custo médio das peças prontas ou, sem produção, a estimativa pelo filamento. */
+export function custoPecaProjeto(projetoId: string, b: Pick<BaseI3D, 'projetoMateriais' | 'projetos'>, estoque: Estoque, produtos?: Produtos) {
+  const pronto = produtos?.projetos.get(projetoId)?.custoMedio
+  if (pronto !== null && pronto !== undefined) return pronto
+  const un = b.projetos.find((p) => p.id === projetoId)?.unidades_por_impressao || 1
+  return custoMaterialProjeto(projetoId, b, estoque).porImpressao / un
+}
+
+/** Custo, tempo e acabamento de UM kit (soma dos componentes) e quantos kits dá para montar com as peças prontas. */
+export function resumoKit(kitId: string, b: Pick<BaseI3D, 'kitItens' | 'projetos' | 'projetoMateriais'>, estoque: Estoque, produtos?: Produtos) {
+  let custo = 0
+  let minutos = 0
+  let posProcesso = 0
+  let montaveis = Infinity
+  const itens = b.kitItens.filter((k) => k.kit_id === kitId)
+  for (const k of itens) {
+    const p = b.projetos.find((x) => x.id === k.projeto_id)
+    custo += custoPecaProjeto(k.projeto_id, b, estoque, produtos) * k.quantidade
+    if (p) {
+      minutos += ((p.tempo_min ?? 0) / (p.unidades_por_impressao || 1)) * k.quantidade
+      posProcesso += p.pos_processo_min * k.quantidade
+    }
+    montaveis = Math.min(montaveis, Math.floor(Math.max(0, produtos?.projetos.get(k.projeto_id)?.saldo ?? 0) / k.quantidade))
+  }
+  return { custo, minutos, posProcesso, montaveis: itens.length && Number.isFinite(montaveis) ? montaveis : 0, itens }
+}
+
 export function gramasProjeto(projetoId: string, b: Pick<BaseI3D, 'projetoMateriais' | 'materiais'>) {
   const filamentos = new Set(b.materiais.filter((m) => m.categoria === 'filamento').map((m) => m.id))
   return b.projetoMateriais.filter((pm) => pm.projeto_id === projetoId && filamentos.has(pm.material_id)).reduce((s, pm) => s + pm.quantidade, 0)
@@ -173,7 +200,7 @@ export interface Produtos {
   estimados: Set<string>
 }
 
-export function calcularProdutos(b: Pick<BaseI3D, 'impressoes' | 'vendas' | 'vendaItens' | 'projetos' | 'projetoMateriais'>, estoque: Estoque): Produtos {
+export function calcularProdutos(b: Pick<BaseI3D, 'impressoes' | 'vendas' | 'vendaItens' | 'projetos' | 'projetoMateriais' | 'kitItens'>, estoque: Estoque): Produtos {
   type Ev = { data: string; ordem: number; criado: string; projeto: string; tipo: 'entrada' | 'saida'; qtd: number; valor: number; ref: string }
   const ev: Ev[] = []
   for (const i of b.impressoes) {
@@ -184,7 +211,11 @@ export function calcularProdutos(b: Pick<BaseI3D, 'impressoes' | 'vendas' | 'ven
   for (const it of b.vendaItens) {
     const v = vendas.get(it.venda_id)
     if (!v) continue
-    ev.push({ data: v.data, ordem: 1, criado: v.criado_em ?? '', projeto: it.projeto_id, tipo: 'saida', qtd: it.quantidade, valor: 0, ref: it.id })
+    if (it.projeto_id) ev.push({ data: v.data, ordem: 1, criado: v.criado_em ?? '', projeto: it.projeto_id, tipo: 'saida', qtd: it.quantidade, valor: 0, ref: it.id })
+    // kit: baixa cada componente (quantidade no kit × kits vendidos); o custo soma no item do kit
+    else if (it.kit_id)
+      for (const k of b.kitItens.filter((x) => x.kit_id === it.kit_id))
+        ev.push({ data: v.data, ordem: 1, criado: v.criado_em ?? '', projeto: k.projeto_id, tipo: 'saida', qtd: k.quantidade * it.quantidade, valor: 0, ref: it.id })
   }
   ev.sort((a, b) => a.data.localeCompare(b.data) || a.ordem - b.ordem || a.criado.localeCompare(b.criado))
 
@@ -223,7 +254,7 @@ export function calcularProdutos(b: Pick<BaseI3D, 'impressoes' | 'vendas' | 'ven
         estimados.add(e.ref)
       }
       const custo = unit * e.qtd
-      cmvItem.set(e.ref, custo)
+      cmvItem.set(e.ref, (cmvItem.get(e.ref) ?? 0) + custo)
       p.saldo -= e.qtd
       p.valor -= custo
       if (p.saldo <= 0) p.valor = 0
@@ -382,7 +413,10 @@ export function calcularDre(b: BaseI3D, estoque: Estoque, produtos: Produtos, pe
 // ---------------------------------------------------------------- DRE por produto
 
 export interface DreProduto {
-  projeto_id: string
+  /** "p:<id do projeto>" ou "k:<id do kit>" */
+  chave: string
+  projeto_id: string | null
+  kit_id: string | null
   quantidade: number
   receita: number
   deducoes: number
@@ -405,13 +439,14 @@ export function drePorProduto(b: BaseI3D, produtos: Produtos, periodo: Periodo):
     for (const i of its) {
       const receita = i.quantidade * i.preco_unitario
       const peso = total > 0 ? receita / total : 1 / its.length
-      const p = acc.get(i.projeto_id) ?? { projeto_id: i.projeto_id, quantidade: 0, receita: 0, deducoes: 0, cmv: 0, lucro: 0, margem: null, estimado: false }
+      const chave = i.kit_id ? `k:${i.kit_id}` : `p:${i.projeto_id}`
+      const p = acc.get(chave) ?? { chave, projeto_id: i.projeto_id, kit_id: i.kit_id, quantidade: 0, receita: 0, deducoes: 0, cmv: 0, lucro: 0, margem: null, estimado: false }
       p.quantidade += i.quantidade
       p.receita += receita
       p.deducoes += extras * peso
       p.cmv += produtos.cmvItem.get(i.id) ?? 0
       p.estimado ||= produtos.estimados.has(i.id)
-      acc.set(i.projeto_id, p)
+      acc.set(chave, p)
     }
   }
   return [...acc.values()]

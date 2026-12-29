@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { Box, Ellipsis, LayoutDashboard, LayoutGrid, LogOut, Plus, Printer, Receipt, ShoppingCart, Store, Wrench, X, type LucideIcon } from 'lucide-react'
+import { Box, Ellipsis, LayoutDashboard, LayoutGrid, LogOut, Plus, Printer, Receipt, ShoppingCart, Store, Wrench, X, type LucideIcon, Package } from 'lucide-react'
 import { Casca, I3D_ITENS, SeletorTema } from '../components/Casca'
 import { ProtecaoErro } from '../components/ProtecaoErro'
 import { Carregando, Erro } from '../components/ui'
@@ -31,6 +31,7 @@ const NOVOS: { form: FormI3D; label: string; descricao: string; icone: LucideIco
   { form: { tipo: 'compra' }, label: 'Compra de material', descricao: 'Filamentos e insumos', icone: ShoppingCart },
   { form: { tipo: 'equipamento' }, label: 'Compra de equipamento', descricao: 'Impressora, ferramentas', icone: Wrench },
   { form: { tipo: 'projeto' }, label: 'Projeto', descricao: 'Foto, STL, 3MF, filamento por cor', icone: Box },
+  { form: { tipo: 'kit' }, label: 'Kit', descricao: 'Vários projetos vendidos juntos', icone: Package },
   { form: { tipo: 'despesa' }, label: 'Despesa', descricao: 'Anúncios, taxas, embalagens…', icone: Receipt },
 ]
 
@@ -50,7 +51,7 @@ export function AreaImpressao3D({ nomeCompleto }: { nomeCompleto: string }) {
 
   const ativo = (p: string) => (p === '/' ? rota === '/' : rota === p || rota.startsWith(`${p}/`))
   const atual = I3D_ITENS.filter((i) => ativo(i.para)).sort((a, b) => b.para.length - a.para.length)[0]
-  const acoesBusca = useMemo(() => NOVOS.map((n) => ({ id: `i3d-${n.label}`, label: `Nova ${n.label.toLowerCase()}`.replace('Nova projeto', 'Novo projeto'), icone: n.icone, busca: `3d ${n.descricao}`, agir: () => setForm(n.form) })), [])
+  const acoesBusca = useMemo(() => NOVOS.map((n) => ({ id: `i3d-${n.label}`, label: `Nova ${n.label.toLowerCase()}`.replace('Nova projeto', 'Novo projeto').replace('Nova kit', 'Novo kit'), icone: n.icone, busca: `3d ${n.descricao}`, agir: () => setForm(n.form) })), [])
 
   let pagina: ReactNode
   if (rota.startsWith('/projetos/')) pagina = <ProjetoDetalhe id={rota.slice('/projetos/'.length)} />

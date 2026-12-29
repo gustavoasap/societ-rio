@@ -6,7 +6,7 @@ import { dataBR, moeda, percentual } from '../../lib/formato'
 import { calcularDre, calcularRetorno, quantidadeTexto, resultadoVendas } from '../../lib/i3d/calculos'
 import { Link } from '../../lib/rotas'
 import { Cor, Foto, Kpi } from '../comum'
-import { porId, useI3D } from '../contexto'
+import { nomeItem, porId, useI3D } from '../contexto'
 
 export function Painel() {
   const { b, estoque, produtos, abrir } = useI3D()
@@ -29,7 +29,7 @@ export function Painel() {
     return m.ativo && m.estoque_minimo !== null && (p?.saldo ?? 0) < m.estoque_minimo
   })
   const negativos = b.materiais.filter((m) => estoque.materiais.get(m.id)?.negativo)
-  const licenca = b.projetos.filter((p) => p.licenca === 'Somente uso pessoal' && b.vendaItens.some((i) => i.projeto_id === p.id))
+  const licenca = b.projetos.filter((p) => p.licenca === 'Somente uso pessoal' && b.vendaItens.some((i) => i.projeto_id === p.id || (i.kit_id && b.kitItens.some((k) => k.kit_id === i.kit_id && k.projeto_id === p.id))))
 
   const ultimasVendas = resultadoVendas(b, produtos)
     .sort((a, c) => c.venda.data.localeCompare(a.venda.data))
@@ -141,7 +141,7 @@ export function Painel() {
               return (
                 <button key={r.venda.id} className="flex w-full cursor-pointer items-center gap-3 py-2.5 text-left" onClick={() => abrir({ tipo: 'venda', venda: r.venda })}>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-slate-900">{its.map((i) => `${i.quantidade}× ${projetos.get(i.projeto_id)?.nome ?? '—'}`).join(', ')}</span>
+                    <span className="block truncate text-sm font-medium text-slate-900">{its.map((i) => `${i.quantidade}× ${nomeItem(i, b)}`).join(', ')}</span>
                     <span className="block text-xs text-slate-500">
                       {dataBR(r.venda.data)}
                       {r.venda.cliente ? ` · ${r.venda.cliente}` : ''}

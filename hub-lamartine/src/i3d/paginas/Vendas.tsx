@@ -3,12 +3,11 @@ import { Cabecalho, Vazio } from '../../components/ui'
 import { dataBR, moeda, percentual } from '../../lib/formato'
 import { resultadoVendas } from '../../lib/i3d/calculos'
 import { Kpi, dentroDe, usePeriodo } from '../comum'
-import { porId, useI3D } from '../contexto'
+import { nomeItem, porId, useI3D } from '../contexto'
 
 export function Vendas() {
   const { b, produtos, abrir } = useI3D()
   const { periodo, seletor } = usePeriodo('mes')
-  const projetos = porId(b.projetos)
   const canais = porId(b.canais)
   const lista = resultadoVendas(b, produtos)
     .filter((r) => dentroDe(r.venda.data, periodo))
@@ -44,7 +43,7 @@ export function Vendas() {
             return (
               <button key={r.venda.id} className="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left hover:bg-slate-50" onClick={() => abrir({ tipo: 'venda', venda: r.venda })}>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium text-slate-900">{its.map((i) => `${i.quantidade}× ${projetos.get(i.projeto_id)?.nome ?? '—'}`).join(', ')}</span>
+                  <span className="block truncate text-sm font-medium text-slate-900">{its.map((i) => `${i.quantidade}× ${nomeItem(i, b)}`).join(', ')}</span>
                   <span className="block truncate text-xs text-slate-500">
                     {dataBR(r.venda.data)} · {canais.get(r.venda.canal_id)?.nome}
                     {r.venda.cliente ? ` · ${r.venda.cliente}` : ''}

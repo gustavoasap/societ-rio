@@ -2,29 +2,38 @@ import { useEffect, useMemo, useState } from 'react'
 import { Check, Info } from 'lucide-react'
 import { Cabecalho, Campo, CampoValor, Segmentado, Selecao } from '../../components/ui'
 import { moeda, percentual } from '../../lib/formato'
-import { custoHoraEquipamento, custoMaterialProjeto, precificar } from '../../lib/i3d/calculos'
+import { custoHoraEquipamento, custoMaterialProjeto, precificar, resumoKit } from '../../lib/i3d/calculos'
 import { salvarI3D } from '../../lib/i3d/dados'
 import { Link } from '../../lib/rotas'
 import { CampoNumero, Foto } from '../comum'
 import { useI3D } from '../contexto'
 
 export function Precificacao() {
-  const { b, estoque } = useI3D()
-  const inicial = new URLSearchParams(window.location.search).get('projeto') ?? ''
-  const [projetoId, setProjetoId] = useState(b.projetos.some((p) => p.id === inicial) ? inicial : '')
-  const projeto = b.projetos.find((p) => p.id === projetoId)
+  const { b, estoque, produtos } = useI3D()
+  const busca = new URLSearchParams(window.location.search)
+  const inicial = busca.get('kit') ? `k:${busca.get('kit')}` : busca.get('projeto') ? `p:${busca.get('projeto')}` : ''
+  // "p:<projeto>" ou "k:<kit>"
+  const [projetoId, setProjetoId] = useState(
+    (inicial.startsWith('k:') ? b.kits.some((k) => `k:${k.id}` === inicial) : b.projetos.some((p) => `p:${p.id}` === inicial)) ? inicial : '',
+  )
+  const projeto = projetoId.startsWith('p:') ? b.projetos.find((p) => p.id === projetoId.slice(2)) : undefined
+  const kit = projetoId.startsWith('k:') ? b.kits.find((k) => k.id === projetoId.slice(2)) : undefined
+  const rk = kit ? resumoKit(kit.id, b, estoque, produtos) : null
+  const un = kit ? 'kit' : 'peça'
   const impressoras = b.equipamentos.filter((e) => e.tipo === 'impressora')
   const [equipId, setEquipId] = useState(impressoras.find((e) => e.ativo)?.id ?? '')
   const equip = impressoras.find((e) => e.id === equipId)
 
-  const custoProjeto = projeto ? custoMaterialProjeto(projeto.id, b, estoque).porImpressao / projeto.unidades_por_impressao : null
+  const custoProjeto = rk ? rk.custo : projeto ? custoMaterialProjeto(projeto.id, b, estoque).porImpressao / projeto.unidades_por_impressao : null
+  const minutosBase = rk ? Math.round(rk.minutos) || null : projeto?.tempo_min ? Math.round(projeto.tempo_min / projeto.unidades_por_impressao) : null
+  const posBase = rk ? rk.posProcesso : (projeto?.pos_processo_min ?? 0)
   const [material, setMaterial] = useState<number | null>(custoProjeto)
-  const [minutos, setMinutos] = useState<number | null>(projeto?.tempo_min ? Math.round(projeto.tempo_min / projeto.unidades_por_impressao) : null)
-  const [pos, setPos] = useState<number | null>(projeto?.pos_processo_min ?? 0)
+  const [minutos, setMinutos] = useState<number | null>(minutosBase)
+  const [pos, setPos] = useState<number | null>(posBase)
   useEffect(() => {
     setMaterial(custoProjeto === null ? null : Math.round(custoProjeto * 100) / 100)
-    setMinutos(projeto?.tempo_min ? Math.round(projeto.tempo_min / projeto.unidades_por_impressao) : null)
-    setPos(projeto?.pos_processo_min ?? 0)
+    setMinutos(minutosBase)
+    setPos(posBase)
   }, [projetoId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [modo, setModo] = useState<'avulsa' | 'marketplace'>('avulsa')
@@ -85,21 +94,21 @@ export function Precificacao() {
         <div className="space-y-4">
           <div className="cartao space-y-4">
             <div className="flex items-center gap-3">
-              {projeto && <Foto caminho={projeto.foto} className="h-12 w-12" />}
+              {(projeto || kit) && <Foto caminho={projeto?.foto ?? kit?.foto ?? b.projetos.find((x) => x.id === rk?.itens[0]?.projeto_id)?.foto} className="h-12 w-12" />}
               <div className="min-w-0 flex-1">
-                <Campo label="Projeto">
-                  <Selecao value={projetoId} onChange={setProjetoId} vazio="Simulação livre (sem projeto)" opcoes={b.projetos.filter((x) => x.ativo).map((x) => ({ value: x.id, label: x.nome }))} />
+                <Campo label="Projeto ou kit">
+                  <Selecao value={projetoId} onChange={setProjetoId} vazio="Simulação livre (sem projeto)" opcoes={[...b.projetos.filter((x) => x.ativo).map((x) => ({ value: `p:${x.id}`, label: x.nome })), ...b.kits.filter((x) => x.ativo).map((x) => ({ value: `k:${x.id}`, label: `Kit: ${x.nome}` }))]} />
                 </Campo>
               </div>
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Campo label="Custo do filamento por peça" dica={projeto ? 'Pelo custo médio do estoque.' : undefined}>
+              <Campo label={`Custo do filamento por ${un}`} dica={kit ? 'Soma das peças do kit (custo médio).' : projeto ? 'Pelo custo médio do estoque.' : undefined}>
                 <CampoValor valor={material} onChange={setMaterial} />
               </Campo>
-              <Campo label="Tempo de impressão por peça">
+              <Campo label={`Tempo de impressão por ${un}`}>
                 <CampoNumero valor={minutos} onChange={setMinutos} sufixo="min" inteiro />
               </Campo>
-              <Campo label="Seu tempo de acabamento por peça">
+              <Campo label={`Seu tempo de acabamento por ${un}`}>
                 <CampoNumero valor={pos} onChange={setPos} sufixo="min" inteiro />
               </Campo>
               {impressoras.length > 0 && (
@@ -149,7 +158,7 @@ export function Precificacao() {
               <Campo label="Margem de lucro desejada" dica="Sobre o preço de venda.">
                 <CampoNumero valor={margem} onChange={setMargem} sufixo="%" />
               </Campo>
-              <Campo label="Frete que você paga por peça">
+              <Campo label={`Frete que você paga por ${un}`}>
                 <CampoValor valor={frete} onChange={setFrete} />
               </Campo>
             </div>
@@ -165,7 +174,7 @@ export function Precificacao() {
 
         <div className="space-y-4">
           <div className="destaque">
-            <div className="text-sm text-white/75">Preço sugerido por peça</div>
+            <div className="text-sm text-white/75">Preço sugerido por {un}</div>
             <div className="text-3xl font-semibold tracking-tight tabular-nums">{sugerido === null ? 'Impossível' : moeda(sugerido)}</div>
             {sugerido === null ? (
               <div className="text-sm text-white/85">Taxas + margem passam de 100% do preço. Reduza a margem.</div>
@@ -174,23 +183,24 @@ export function Precificacao() {
                 Lucro de {moeda(precificar({ ...entrada, canal }).analise?.lucro ?? 0)} por peça ({percentual((margem ?? 0) / 100)})
               </div>
             )}
-            {projeto && sugerido !== null && (
+            {(projeto || kit) && sugerido !== null && (
               <button
                 className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-white/15 px-3 py-1.5 text-sm font-medium text-white hover:bg-white/25"
                 onClick={async () => {
-                  await salvarI3D('i3d_projetos', projeto.id, { preco_venda: Math.ceil(sugerido * 10) / 10 })
+                  if (kit) await salvarI3D('i3d_kits', kit.id, { preco_venda: Math.ceil(sugerido * 10) / 10 })
+                  else if (projeto) await salvarI3D('i3d_projetos', projeto.id, { preco_venda: Math.ceil(sugerido * 10) / 10 })
                   setSalvo(true)
                   setTimeout(() => setSalvo(false), 2500)
                 }}
               >
                 {salvo ? <Check className="h-4 w-4" /> : null}
-                {salvo ? 'Salvo no projeto' : `Usar ${moeda(Math.ceil(sugerido * 10) / 10)} no projeto`}
+                {salvo ? (kit ? 'Salvo no kit' : 'Salvo no projeto') : `Usar ${moeda(Math.ceil(sugerido * 10) / 10)} no ${kit ? 'kit' : 'projeto'}`}
               </button>
             )}
           </div>
 
           <div className="cartao">
-            <h2 className="mb-1 text-sm font-medium text-slate-500">Custo por peça</h2>
+            <h2 className="mb-1 text-sm font-medium text-slate-500">Custo por {un}</h2>
             {linha('Filamento', p.material)}
             {linha('Reserva para falhas', p.reservaFalhas, `${b.config.falha_pct}% do filamento`)}
             {linha('Energia', p.energia)}
@@ -217,7 +227,7 @@ export function Precificacao() {
                 {linha('(−) Frete', -p.frete)}
                 {linha('(−) Custo de produção', -p.custoProducao)}
                 <div className="mt-1 flex justify-between border-t border-slate-200 pt-2 text-sm font-semibold">
-                  <span>Lucro por peça</span>
+                  <span>Lucro por {un}</span>
                   <span className={`tabular-nums ${p.analise.lucro >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
                     {moeda(p.analise.lucro)} ({percentual(p.analise.margem)})
                   </span>

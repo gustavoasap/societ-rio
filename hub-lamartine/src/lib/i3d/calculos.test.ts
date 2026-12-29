@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { calcularDre, calcularEstoque, calcularProdutos, calcularRetorno, custoDasLinhas, custoMaterialProjeto, drePorProduto, precificar, resultadoVendas } from './calculos'
+import { calcularDre, calcularEstoque, calcularProdutos, calcularRetorno, custoDasLinhas, custoMaterialProjeto, drePorProduto, precificar, resultadoVendas, resumoKit } from './calculos'
 import type { BaseI3D } from './tipos'
 
 function base(parcial: Partial<BaseI3D> = {}): BaseI3D {
@@ -19,6 +19,8 @@ function base(parcial: Partial<BaseI3D> = {}): BaseI3D {
       { id: 'pm2', projeto_id: 'chaveiro', material_id: 'pla-branco', quantidade: 10, ordem: 1 },
     ],
     arquivos: [],
+    kits: [],
+    kitItens: [],
     impressoes: [],
     impressaoMateriais: [],
     canais: [{ id: 'avulsa', nome: 'Venda avulsa', tipo: 'avulsa', comissao_pct: 0, tarifa_fixa: 0, anuncio_pct: 0, imposto_pct: 0, ativo: true }],
@@ -108,7 +110,7 @@ describe('produtos, vendas e DRE', () => {
       { id: 'c', impressao_id: 'falha', material_id: 'pla-preto', quantidade: 20 },
     ],
     vendas: [{ id: 'v1', data: '2026-01-20', canal_id: 'avulsa', cliente: null, frete_cobrado: 0, desconto: 0, taxas: 2, impostos: 0, frete_pago: 0, observacao: null }],
-    vendaItens: [{ id: 'vi1', venda_id: 'v1', projeto_id: 'chaveiro', quantidade: 2, preco_unitario: 15 }],
+    vendaItens: [{ id: 'vi1', venda_id: 'v1', projeto_id: 'chaveiro', kit_id: null, quantidade: 2, preco_unitario: 15 }],
     despesas: [{ id: 'd1', data: '2026-01-05', tipo_id: 'anuncios', descricao: 'Ads', valor: 5, canal_id: null, observacao: null }],
   })
   const e = calcularEstoque(b)
@@ -135,7 +137,7 @@ describe('produtos, vendas e DRE', () => {
 
   it('DRE por produto rateia as taxas da venda', () => {
     const [x] = drePorProduto(b, p, null)
-    expect(x).toMatchObject({ projeto_id: 'chaveiro', quantidade: 2, receita: 30, deducoes: 2, cmv: 2, lucro: 26 })
+    expect(x).toMatchObject({ chave: 'p:chaveiro', projeto_id: 'chaveiro', quantidade: 2, receita: 30, deducoes: 2, cmv: 2, lucro: 26 })
   })
 
   it('retorno: quanto do investimento já voltou', () => {
@@ -145,6 +147,23 @@ describe('produtos, vendas e DRE', () => {
     expect(r.faltaRecuperar).toBe(3205 - 28)
     expect(r.lucroMensalMedio).toBe(19)
     expect(r.mesesParaRetorno).toBe(Math.ceil((3205 - 28) / 19))
+  })
+
+  it('kit: a venda baixa cada componente e o custo soma no item do kit', () => {
+    const b2: BaseI3D = {
+      ...b,
+      kits: [{ id: 'kit', nome: 'Par de chaveiros', descricao: null, foto: null, preco_venda: 25, ativo: true }],
+      kitItens: [{ id: 'ki', kit_id: 'kit', projeto_id: 'chaveiro', quantidade: 2, ordem: 0 }],
+      vendaItens: [{ id: 'vk', venda_id: 'v1', projeto_id: null, kit_id: 'kit', quantidade: 1, preco_unitario: 25 }],
+    }
+    const p2 = calcularProdutos(b2, e)
+    // 2 chaveiros a R$ 1,00
+    expect(p2.cmvItem.get('vk')).toBeCloseTo(2)
+    expect(p2.projetos.get('chaveiro')).toMatchObject({ vendido: 2, saldo: 2 })
+    expect(resumoKit('kit', b2, e, p2)).toMatchObject({ montaveis: 1 })
+    expect(resumoKit('kit', b2, e, p2).custo).toBeCloseTo(2)
+    const [x] = drePorProduto(b2, p2, null)
+    expect(x).toMatchObject({ chave: 'k:kit', kit_id: 'kit', quantidade: 1, receita: 25, cmv: 2 })
   })
 
   it('venda sem produção registrada usa a estimativa do projeto', () => {
