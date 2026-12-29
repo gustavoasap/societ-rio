@@ -5,8 +5,10 @@ import {
   Ban,
   BookOpen,
   CalendarRange,
+  Check,
   ChevronLeft,
   ChevronRight,
+  ClipboardCopy,
   FileSpreadsheet,
   FileUp,
   Handshake,
@@ -38,6 +40,7 @@ import {
   inadimplentes,
   linhaDoMes,
   honorarioDoMes,
+  type Inadimplente,
   parceiroDoMes,
   mesDe,
   mesHoje,
@@ -66,6 +69,7 @@ import { mesCurto, nomeMes, salvarMensal, valorTexto } from './util'
 import { ImportarExtrato } from './ImportarExtrato'
 import { ImportarInadimplencia } from './ImportarInadimplencia'
 import { MesesAnteriores } from './MesesAnteriores'
+import { mensagemSuspensao } from './mensagem'
 import { montarEstado, novoInicio } from './anteriores'
 import { ReajusteMassa } from './ReajusteMassa'
 import { ReceberLote } from './ReceberLote'
@@ -429,6 +433,18 @@ export function Honorarios({ session }: { session: Session }) {
     )
   }
   const totalInad = totalAuto + totalImportado
+  const [copiada, setCopiada] = useState<string | null>(null)
+  async function copiarMensagem(i: Inadimplente) {
+    const h = honorarioDoMes(honsPorCliente.get(i.cliente.id) ?? [], mesHoje())
+    const texto = mensagemSuspensao(i, h ? Number(h.valor) : null, hoje)
+    try {
+      await navigator.clipboard.writeText(texto)
+      setCopiada(i.cliente.id)
+      setTimeout(() => setCopiada((c) => (c === i.cliente.id ? null : c)), 2500)
+    } catch {
+      prompt('Copie a mensagem (Ctrl+C):', texto)
+    }
+  }
   const honorarioNoMes = useCallback(
     (clienteId: string, m: string) => {
       const h = honorarioDoMes(honsPorCliente.get(clienteId) ?? [], m)
@@ -1340,6 +1356,14 @@ export function Honorarios({ session }: { session: Session }) {
                             >
                               <Ban className="h-3.5 w-3.5" />
                               Perda
+                            </button>
+                            <button
+                              className={`btn-secondary btn-sm whitespace-nowrap ${copiada === i.cliente.id ? 'text-emerald-700' : 'hover:text-brand-700'}`}
+                              onClick={() => copiarMensagem(i)}
+                              title="Copiar mensagem para informar a suspensão das atividades (meses, valores e débito total)"
+                            >
+                              {copiada === i.cliente.id ? <Check className="h-3.5 w-3.5" /> : <ClipboardCopy className="h-3.5 w-3.5" />}
+                              {copiada === i.cliente.id ? 'Copiada' : 'Copiar mensagem'}
                             </button>
                             {botaoSuspender(i.cliente)}
                           </div>
