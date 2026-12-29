@@ -15,6 +15,7 @@ export type TabelaI3D =
   | 'i3d_projeto_arquivos'
   | 'i3d_kits'
   | 'i3d_marcas'
+  | 'i3d_pastas'
   | 'i3d_tipos_impressao'
   | 'i3d_kit_itens'
   | 'i3d_impressoes'
@@ -55,7 +56,7 @@ async function tudo<T>(tabela: TabelaI3D, numericos: string[], ordem = 'criado_e
 const CONFIG_PADRAO: ConfigI3D = { kwh: 0.95, mao_obra_hora: 0, margem_pct: 50, falha_pct: 5, embalagem: 0 }
 
 export async function buscarBaseI3D(): Promise<BaseI3D> {
-  const [tipos, fornecedores, materiais, equipamentos, compras, compraItens, projetos, projetoMateriais, arquivos, marcas, kits, kitItens, tiposImpressao, impressoes, impressaoMateriais, canais, vendas, vendaItens, tiposDespesa, despesas, config] =
+  const [tipos, fornecedores, materiais, equipamentos, compras, compraItens, projetos, projetoMateriais, arquivos, pastas, marcas, kits, kitItens, tiposImpressao, impressoes, impressaoMateriais, canais, vendas, vendaItens, tiposDespesa, despesas, config] =
     await Promise.all([
       tudo<BaseI3D['tipos'][number]>('i3d_tipos_material', [], 'nome'),
       tudo<BaseI3D['fornecedores'][number]>('i3d_fornecedores', [], 'nome'),
@@ -66,6 +67,7 @@ export async function buscarBaseI3D(): Promise<BaseI3D> {
       tudo<BaseI3D['projetos'][number]>('i3d_projetos', ['preco_venda'], 'nome'),
       tudo<BaseI3D['projetoMateriais'][number]>('i3d_projeto_materiais', ['quantidade'], 'ordem'),
       tudo<BaseI3D['arquivos'][number]>('i3d_projeto_arquivos', ['tamanho']),
+      tudo<BaseI3D['pastas'][number]>('i3d_pastas', [], 'nome'),
       tudo<BaseI3D['marcas'][number]>('i3d_marcas', [], 'nome'),
       tudo<BaseI3D['kits'][number]>('i3d_kits', ['preco_venda'], 'nome'),
       tudo<BaseI3D['kitItens'][number]>('i3d_kit_itens', [], 'ordem'),
@@ -90,6 +92,7 @@ export async function buscarBaseI3D(): Promise<BaseI3D> {
     projetos,
     projetoMateriais,
     arquivos,
+    pastas,
     marcas,
     kits,
     kitItens,

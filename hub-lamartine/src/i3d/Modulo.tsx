@@ -54,7 +54,8 @@ export function AreaImpressao3D({ nomeCompleto }: { nomeCompleto: string }) {
   const acoesBusca = useMemo(() => NOVOS.map((n) => ({ id: `i3d-${n.label}`, label: `Nova ${n.label.toLowerCase()}`.replace('Nova projeto', 'Novo projeto').replace('Nova kit', 'Novo kit'), icone: n.icone, busca: `3d ${n.descricao}`, agir: () => setForm(n.form) })), [])
 
   let pagina: ReactNode
-  if (rota.startsWith('/projetos/')) pagina = <ProjetoDetalhe id={rota.slice('/projetos/'.length)} />
+  if (rota.startsWith('/projetos/pasta/')) pagina = <Projetos key={rota} pastaId={rota.slice('/projetos/pasta/'.length)} />
+  else if (rota.startsWith('/projetos/')) pagina = <ProjetoDetalhe id={rota.slice('/projetos/'.length)} />
   else {
     const PAGINAS: Record<string, () => ReactNode> = {
       '/': () => <Painel />,

@@ -3,10 +3,11 @@ import { Camera, FileBox, Paperclip, Plus, Sparkles, Trash2 } from 'lucide-react
 import { Campo, CampoValor, Erro, Modal, Segmentado, Selecao } from '../components/ui'
 import { hoje } from '../lib/datas'
 import { moeda } from '../lib/formato'
+import { opcoesPastas, comDescendentes, nomeCaminho } from '../lib/i3d/pastas'
 import { custoDasLinhas, custoMaterialProjeto, custoMedioFilamentos, custoPecaProjeto, duracao, quantidadeTexto, resumoKit, tipoImpressao } from '../lib/i3d/calculos'
 import { apagarArquivos, avisarMudanca, enviarArquivo, excluirI3D, reduzirFoto, salvarI3D, substituirFilhos } from '../lib/i3d/dados'
 import { distanciaCor, ler3MF, type Info3MF } from '../lib/i3d/tresmf'
-import type { TipoImpressao, Canal, CategoriaMaterial, Compra, Despesa, Equipamento, Impressao, Kit, Material, Projeto, Venda } from '../lib/i3d/tipos'
+import type { Pasta, TipoImpressao, Canal, CategoriaMaterial, Compra, Despesa, Equipamento, Impressao, Kit, Material, Projeto, Venda } from '../lib/i3d/tipos'
 import { CampoNumero, Cor, EditorMateriais, Foto, corTipo, efeitoTipo, rotuloMaterial, type LinhaMaterial } from './comum'
 import { porId, useI3D, type FormI3D } from './contexto'
 
@@ -62,7 +63,9 @@ export function FormulariosI3D({ form, onClose }: { form: FormI3D; onClose: () =
     case 'equipamento':
       return <FormEquipamento equipamento={form.equipamento} onClose={onClose} />
     case 'projeto':
-      return <FormProjeto projeto={form.projeto} onClose={onClose} />
+      return <FormProjeto projeto={form.projeto} pastaId={form.pastaId} onClose={onClose} />
+    case 'pasta':
+      return <FormPasta pasta={form.pasta} paiId={form.paiId} onClose={onClose} />
     case 'impressao':
       return <FormImpressao impressao={form.impressao} projetoId={form.projetoId} onClose={onClose} />
     case 'venda':
@@ -495,7 +498,7 @@ function FormEquipamento({ equipamento: eq, onClose }: { equipamento?: Equipamen
 
 export const LICENCAS = ['Projeto próprio', 'Uso comercial permitido', 'Somente uso pessoal', 'Verificar licença']
 
-function FormProjeto({ projeto, onClose }: { projeto?: Projeto; onClose: () => void }) {
+function FormProjeto({ projeto, pastaId, onClose }: { projeto?: Projeto; pastaId?: string | null; onClose: () => void }) {
   const { b, estoque } = useI3D()
   const [nome, setNome] = useState(projeto?.nome ?? '')
   const [descricao, setDescricao] = useState(projeto?.descricao ?? '')
@@ -506,6 +509,7 @@ function FormProjeto({ projeto, onClose }: { projeto?: Projeto; onClose: () => v
   const [preco, setPreco] = useState<number | null>(projeto?.preco_venda ?? null)
   const [origem, setOrigem] = useState(projeto?.origem_url ?? '')
   const [licenca, setLicenca] = useState(projeto?.licenca ?? '')
+  const [pastaSel, setPastaSel] = useState(projeto?.pasta_id ?? pastaId ?? '')
   const [ativo, setAtivo] = useState(projeto?.ativo ?? true)
   const [linhas, setLinhas] = useState<LinhaMaterial[]>(() => (projeto ? b.projetoMateriais.filter((m) => m.projeto_id === projeto.id).map((m) => ({ material_id: m.material_id ?? '', quantidade: m.quantidade })) : []))
   const [foto, setFoto] = useState<{ blob: Blob; url: string } | null>(null)
@@ -574,6 +578,7 @@ function FormProjeto({ projeto, onClose }: { projeto?: Projeto; onClose: () => v
           preco_venda: preco,
           origem_url: vazioParaNull(origem),
           licenca: licenca || null,
+          pasta_id: pastaSel || null,
           ativo,
         },
         false,
@@ -648,6 +653,11 @@ function FormProjeto({ projeto, onClose }: { projeto?: Projeto; onClose: () => v
         <Campo label="Descrição (opcional)">
           <textarea className="input min-h-16" value={descricao} onChange={(e) => setDescricao(e.target.value)} />
         </Campo>
+        {b.pastas.length > 0 && (
+          <Campo label="Pasta">
+            <Selecao value={pastaSel} onChange={setPastaSel} vazio="Sem pasta" opcoes={opcoesPastas(b.pastas)} />
+          </Campo>
+        )}
 
         {/* arquivos */}
         <div className="space-y-2">
@@ -1389,6 +1399,53 @@ export function FormTipoImpressao({ tipo, onClose, onCriado }: { tipo?: TipoImpr
             <input type="checkbox" checked={ativo} onChange={(e) => setAtivo(e.target.checked)} /> Tipo ativo (aparece ao registrar impressão)
           </label>
         )}
+        <Erro>{erro}</Erro>
+      </form>
+    </Modal>
+  )
+}
+
+// ------------------------------------------------------------------ pasta de projetos
+
+function FormPasta({ pasta, paiId, onClose }: { pasta?: Pasta; paiId?: string | null; onClose: () => void }) {
+  const { b } = useI3D()
+  const [nome, setNome] = useState(pasta?.nome ?? '')
+  const [pai, setPai] = useState(pasta ? (pasta.pai_id ?? '') : (paiId ?? ''))
+  const { salvando, erro, rodar } = useEnvio(onClose)
+  // não dá para pôr a pasta dentro dela mesma nem de uma subpasta dela
+  const opcoes = opcoesPastas(b.pastas, pasta ? comDescendentes(pasta.id, b.pastas) : new Set())
+
+  function enviar(e: FormEvent) {
+    e.preventDefault()
+    rodar(() => salvarI3D('i3d_pastas', pasta?.id, { nome: nome.trim(), pai_id: pai || null }))
+  }
+
+  function excluir() {
+    if (!pasta) return
+    const sub = b.pastas.filter((p) => p.pai_id === pasta.id)
+    const projs = b.projetos.filter((p) => p.pasta_id === pasta.id)
+    const destino = pasta.pai_id ? `a pasta “${nomeCaminho(pasta.pai_id, b.pastas)}”` : 'fora de pastas'
+    if (sub.length || projs.length) {
+      const partes = [projs.length ? `${projs.length} ${projs.length === 1 ? 'projeto' : 'projetos'}` : '', sub.length ? `${sub.length} ${sub.length === 1 ? 'pasta' : 'pastas'}` : ''].filter(Boolean).join(' e ')
+      if (!confirm(`A pasta “${pasta.nome}” tem ${partes}. Excluir a pasta e mover o conteúdo para ${destino}? Nenhum projeto é apagado.`)) return
+    } else if (!confirm(`Excluir a pasta “${pasta.nome}”?`)) return
+    rodar(async () => {
+      for (const p of sub) await salvarI3D('i3d_pastas', p.id, { pai_id: pasta.pai_id }, false)
+      for (const p of projs) await salvarI3D('i3d_projetos', p.id, { pasta_id: pasta.pai_id }, false)
+      await excluirI3D('i3d_pastas', pasta.id)
+      if (window.location.pathname.endsWith(`/pasta/${pasta.id}`)) window.history.back()
+    })
+  }
+
+  return (
+    <Modal titulo={pasta ? 'Editar pasta' : 'Nova pasta'} onClose={onClose} rodape={<Rodape salvando={salvando} onClose={onClose} form="form-pasta" onExcluir={pasta ? excluir : undefined} />}>
+      <form id="form-pasta" onSubmit={enviar} className="space-y-4">
+        <Campo label="Nome da pasta">
+          <input className="input" required autoFocus value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Católicos, Séries, Chaveiros" />
+        </Campo>
+        <Campo label="Dentro de">
+          <Selecao value={pai} onChange={setPai} vazio="Projetos (fica no topo)" opcoes={opcoes} />
+        </Campo>
         <Erro>{erro}</Erro>
       </form>
     </Modal>
