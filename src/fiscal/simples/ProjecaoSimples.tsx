@@ -31,6 +31,7 @@ import {
 } from './calculo'
 import { mesAno, planilhaProjecao } from './exportar'
 import { RelatorioProjecao } from './Relatorio'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 interface Empresa {
   id: string
@@ -355,9 +356,9 @@ export function ProjecaoSimples({ session }: { session: Session }) {
             <Link para="/d/fiscal" className="hover:underline">
               Fiscal
             </Link>{' '}
-            · Projeção Simples Nacional
+            · <NomeFerramenta padrao="Projeção Simples Nacional" />
           </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Projeção Simples Nacional</h1>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Projeção Simples Nacional" /></h1>
           <p className="mt-1 text-sm text-white/60">
             Informe o faturamento de cada mês (por atividade) e veja a RBT12, a faixa, a alíquota efetiva e o imposto. O mês seguinte já sai projetado. Tudo fica salvo por empresa.
           </p>

@@ -90,23 +90,42 @@ export interface MovVinculado {
  * Notas em aberto da Conciliação de Fornecedores. Um pagamento do extrato vinculado a uma nota só deixa de ser descontado
  * quando o razão já trouxer esse pagamento (mesmo valor, até 7 dias de diferença) vinculado à mesma nota.
  */
+/** Pagamento do extrato vinculado a um título da Conciliação de Fornecedores. */
+export interface BaixaDoBanco {
+  data: string
+  valor: number
+  descricao: string
+}
+
+/** Pagamentos do extrato vinculados a cada título de um registro da Conciliação de Fornecedores. */
+export function baixasDoBanco(concId: string, vinculados: MovVinculado[]) {
+  const doBanco = new Map<string, BaixaDoBanco[]>()
+  for (const m of vinculados)
+    for (const v of m.vinculos)
+      if (v.origem === 'forn' && v.conc === concId) doBanco.set(v.id, [...(doBanco.get(v.id) ?? []), { data: m.data, valor: v.valor, descricao: m.descricao }])
+  return doBanco
+}
+
+/** Baixas do extrato que o razão ainda não trouxe (o mesmo valor, até 7 dias de diferença, conta uma vez só). */
+export function baixasPendentes(pagamentosRazao: { data: string; d: number }[], banco: BaixaDoBanco[]) {
+  const usados = new Set<number>()
+  const pend: BaixaDoBanco[] = []
+  for (const b of banco) {
+    const i = pagamentosRazao.findIndex((p, k) => !usados.has(k) && zero(p.d - b.valor) && Math.abs(diasEntre(p.data, b.data)) <= 7)
+    if (i >= 0) usados.add(i)
+    else pend.push(b)
+  }
+  return pend
+}
+
 export function docsDeFornecedores(fontes: FonteFornecedores[], vinculados: MovVinculado[]): Documento[] {
   const r: Documento[] = []
   for (const f of fontes) {
     const dados = normalizarDados(f.dados)
-    const doBanco = new Map<string, { data: string; valor: number }[]>()
-    for (const m of vinculados)
-      for (const v of m.vinculos)
-        if (v.origem === 'forn' && v.conc === f.id) doBanco.set(v.id, [...(doBanco.get(v.id) ?? []), { data: m.data, valor: v.valor }])
+    const doBanco = baixasDoBanco(f.id, vinculados)
     for (const s of situacoes(dados)) {
       if (!s.existe || s.t.id === SALDO_ANTERIOR) continue
-      const usados = new Set<number>()
-      let pendente = 0
-      for (const b of doBanco.get(s.t.id) ?? []) {
-        const i = s.pagamentos.findIndex((p, k) => !usados.has(k) && zero(p.d - b.valor) && Math.abs(diasEntre(p.data, b.data)) <= 7)
-        if (i >= 0) usados.add(i)
-        else pendente += b.valor
-      }
+      const pendente = baixasPendentes(s.pagamentos, doBanco.get(s.t.id) ?? []).reduce((t, b) => t + b.valor, 0)
       const aberto = r2(s.aberto - pendente)
       if (aberto <= 0.005) continue
       const cnpj = s.creditos.map((l) => cnpjDaDescricao(l.hist)).find((c) => c.length === 14) ?? ''

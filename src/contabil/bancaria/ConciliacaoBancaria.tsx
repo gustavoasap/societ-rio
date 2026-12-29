@@ -28,7 +28,9 @@ import {
 import { supabase } from '../../lib/supabase'
 import { Link } from '../../lib/rotas'
 import { comRetentativa } from '../../lib/retentar'
-import { baixarArquivo, TIPO_XLSX } from '../../lib/planilha'
+import { gravarTela, parametrosDaTela } from '../../lib/lembrarTela'
+import { marcarVisto } from './links'
+import { baixarArquivo, gerarXlsx, TIPO_XLSX } from '../../lib/planilha'
 import { BuscaCliente } from '../../components/BuscaCliente'
 import { Modal } from '../../components/ui'
 import { fmtCnpj, fmtMoeda } from '../cmv/util'
@@ -51,6 +53,7 @@ import {
   carregarVinculados,
   classificarLote,
   excluirMovimentos,
+  faixaDeDatas,
   fecharSaldo,
   incluirExcecao,
   movimentosPendentes,
@@ -81,8 +84,10 @@ import {
   sugerirTextoRegra,
   type Periodo,
   type TipoPeriodo,
+  combinaBusca,
 } from './lancamentos'
 import type { ContaBancaria, ContaNota, ContaPlano, Excecao, Historico, Movimento, Nota, Regra, TipoNota } from './tipos'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 interface Empresa {
   id: string
@@ -91,18 +96,29 @@ interface Empresa {
   cnpj: string | null
 }
 
-type FiltroStatus = 'todos' | 'pendentes' | 'classificados' | 'exportar' | 'exportados' | 'desconsiderados'
+type FiltroStatus = 'todos' | 'pendentes' | 'classificados' | 'exportar' | 'exportados' | 'desconsiderados' | 'cliente'
+const STATUS: FiltroStatus[] = ['todos', 'pendentes', 'classificados', 'exportar', 'exportados', 'desconsiderados', 'cliente']
 const POR_PAGINA = 100
 const TIPOS: TipoPeriodo[] = ['dia', 'semana', 'mes', 'bimestre', 'trimestre', 'semestre', 'ano', 'livre']
 const hoje = () => new Date().toISOString().slice(0, 10)
 
 function lerEndereco() {
-  const q = new URLSearchParams(window.location.search)
+  const q = parametrosDaTela('conciliacao-bancaria')
   const tipo = q.get('tipo') as TipoPeriodo | null
   const ini = q.get('ini')
   const fim = q.get('fim')
   const per = tipo && TIPOS.includes(tipo) && ini && /^\d{4}-\d{2}-\d{2}$/.test(ini) ? (tipo === 'livre' ? { tipo, ini, fim: fim ?? ini } : periodoDe(tipo, ini)) : null
-  return { empresa: q.get('empresa') ?? '', per }
+  const st = q.get('status') as FiltroStatus | null
+  const nat = q.get('nat')
+  return {
+    empresa: q.get('empresa') ?? '',
+    per,
+    status: st && STATUS.includes(st) ? st : 'todos',
+    nat: nat === 'C' || nat === 'D' ? nat : '',
+    busca: q.get('busca') ?? '',
+    cp: q.get('cp') ?? '',
+    conta: q.get('conta') ?? '',
+  }
 }
 
 type EstadoSalvar = { s: 'ok'; quando: string } | { s: 'pendente' } | { s: 'erro'; msg: string }
@@ -117,10 +133,11 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
   const [regras, setRegras] = useState<Regra[]>([])
   const [movs, setMovs] = useState<Movimento[]>([])
   const [per, setPer] = useState<Periodo>(inicial.current.per ?? periodoDe('mes', hoje()))
-  const [filtroConta, setFiltroConta] = useState('')
-  const [filtroStatus, setFiltroStatus] = useState<FiltroStatus>('todos')
-  const [filtroNat, setFiltroNat] = useState<'' | 'C' | 'D'>('')
-  const [busca, setBusca] = useState('')
+  const [filtroConta, setFiltroConta] = useState(inicial.current.conta)
+  const [filtroStatus, setFiltroStatus] = useState<FiltroStatus>(inicial.current.status)
+  const [filtroNat, setFiltroNat] = useState<'' | 'C' | 'D'>(inicial.current.nat as '' | 'C' | 'D')
+  const [busca, setBusca] = useState(inicial.current.busca)
+  const [filtroCp, setFiltroCp] = useState(inicial.current.cp)
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [carregando, setCarregando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
@@ -168,6 +185,11 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     recarregarCatalogo()
   }, [recarregarCatalogo])
 
+  // viu as respostas do cliente aqui: some o aviso da página inicial
+  useEffect(() => {
+    if (clienteId && filtroStatus === 'cliente') marcarVisto(clienteId).catch(() => {})
+  }, [clienteId, filtroStatus])
+
   // empresa e período no endereço (F5 volta para a mesma tela)
   useEffect(() => {
     const q = new URLSearchParams()
@@ -175,9 +197,13 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     q.set('tipo', per.tipo)
     q.set('ini', per.ini)
     if (per.tipo === 'livre') q.set('fim', per.fim)
-    const novo = `${window.location.pathname}?${q.toString()}`
-    if (novo !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(window.history.state, '', novo)
-  }, [clienteId, per])
+    if (filtroStatus !== 'todos') q.set('status', filtroStatus)
+    if (filtroNat) q.set('nat', filtroNat)
+    if (busca.trim()) q.set('busca', busca)
+    if (filtroCp.trim()) q.set('cp', filtroCp)
+    if (filtroConta) q.set('conta', filtroConta)
+    gravarTela('conciliacao-bancaria', q)
+  }, [clienteId, per, filtroStatus, filtroNat, busca, filtroCp, filtroConta])
 
   const recarregarEmpresa = useCallback(async () => {
     if (!clienteId) return
@@ -254,7 +280,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
   // volta para a 1ª página quando os filtros mudam
   useEffect(() => {
     setPagina(0)
-  }, [filtroConta, filtroNat, filtroStatus, busca, per.ini, per.fim, clienteId])
+  }, [filtroConta, filtroNat, filtroStatus, busca, filtroCp, per.ini, per.fim, clienteId])
 
   // gravação das edições (agrupadas)
   const gravar = useCallback(async () => {
@@ -317,20 +343,21 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
   const empresa = empresas.find((e) => e.id === clienteId) ?? null
 
   const visiveis = useMemo(() => {
-    const t = busca.trim().toLowerCase()
     return movs.filter((m) => {
       if (filtroConta && m.conta_bancaria_id !== filtroConta) return false
+      if (filtroCp && m.contrapartida !== filtroCp) return false
       if (filtroNat && m.natureza !== filtroNat) return false
       const pend = pendencias(m, contasMap.get(m.conta_bancaria_id))
       if (filtroStatus === 'pendentes' && (m.contrapartida || m.desconsiderado)) return false
       if (filtroStatus === 'classificados' && (!m.contrapartida || m.desconsiderado)) return false
       if (filtroStatus === 'exportar' && (pend.length || m.exportado_em || m.desconsiderado)) return false
       if (filtroStatus === 'desconsiderados' && !m.desconsiderado) return false
+      if (filtroStatus === 'cliente' && !m.obs_cliente) return false
       if (filtroStatus === 'exportados' && !m.exportado_em) return false
-      if (t && !`${m.descricao} ${m.documento} ${m.complemento} ${m.nf_numero} ${m.contrapartida} ${m.valor.toFixed(2).replace('.', ',')}`.toLowerCase().includes(t)) return false
+      if (busca.trim() && !combinaBusca(m, busca, catalogo)) return false
       return true
     })
-  }, [movs, filtroConta, filtroNat, filtroStatus, busca, contasMap])
+  }, [movs, filtroConta, filtroNat, filtroStatus, busca, filtroCp, contasMap, catalogo])
 
   const resumo = useMemo(() => {
     const base = movs.filter((m) => !filtroConta || m.conta_bancaria_id === filtroConta)
@@ -340,10 +367,12 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     let export_ = 0
     let prontos = 0
     let descons = 0
+    let cliente = 0
     for (const m of base) {
       // desconsiderados contam nas entradas/saídas (e no saldo), mas não na classificação nem na exportação
       if (m.natureza === 'C') ent += m.valor
       else sai += m.valor
+      if (m.obs_cliente) cliente++
       if (m.desconsiderado) {
         descons++
         continue
@@ -352,7 +381,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
       if (m.exportado_em) export_++
       else if (!pendencias(m, contasMap.get(m.conta_bancaria_id)).length) prontos++
     }
-    return { ent, sai, total: base.length, classif, export_, prontos, descons, semConta: base.length - descons - classif }
+    return { ent, sai, total: base.length, classif, export_, prontos, descons, cliente, semConta: base.length - descons - classif }
   }, [movs, filtroConta, contasMap])
 
   // saldo final do período (conta escolhida ou soma das contas): inicial + entradas − saídas
@@ -496,12 +525,65 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
     [contaDoTipoCb, aplicarBaixas],
   )
 
-  const filtrosAtivos = filtroStatus !== 'todos' || filtroNat !== '' || busca.trim() !== '' || filtroConta !== ''
+  const filtrosAtivos = filtroStatus !== 'todos' || filtroNat !== '' || busca.trim() !== '' || filtroConta !== '' || filtroCp !== ''
   function limparFiltros() {
     setFiltroStatus('todos')
     setFiltroNat('')
     setBusca('')
+    setFiltroCp('')
     setFiltroConta('')
+  }
+
+  /** Abre o período inteiro da empresa (do 1º ao último movimento), mantendo a busca. */
+  async function buscarTodosPeriodos() {
+    if (!clienteId) return
+    try {
+      const f = await faixaDeDatas(clienteId)
+      if (f) setPer({ tipo: 'livre', ini: f.ini, fim: f.fim })
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  /** Planilha com os movimentos filtrados (ex.: pendências para perguntar ao cliente). */
+  function baixarLista() {
+    const arq = gerarXlsx({
+      aba: 'Movimentos',
+      colunas: [
+        { titulo: 'Data', tipo: 'data' },
+        { titulo: 'Descrição no extrato', largura: 60 },
+        { titulo: 'Entrada', tipo: 'moeda' },
+        { titulo: 'Saída', tipo: 'moeda' },
+        { titulo: 'Conta bancária', largura: 28 },
+        { titulo: 'Conta', largura: 10 },
+        { titulo: 'Nome da conta', largura: 36 },
+        { titulo: 'Histórico', largura: 10 },
+        { titulo: 'Texto do histórico', largura: 36 },
+        { titulo: 'Complemento', largura: 50 },
+        { titulo: 'NF', largura: 12 },
+        { titulo: 'Observação do cliente', largura: 40 },
+      ],
+      linhas: visiveis.map((m) => {
+        const cb = contasMap.get(m.conta_bancaria_id)
+        return [
+          m.data,
+          m.descricao,
+          m.natureza === 'C' ? m.valor : null,
+          m.natureza === 'D' ? m.valor : null,
+          cb ? nomeContaBancaria(cb) : '',
+          m.contrapartida,
+          catalogo.conta(m.contrapartida)?.descricao ?? '',
+          m.historico,
+          catalogo.historico(m.historico)?.descricao ?? '',
+          m.complemento,
+          m.tem_nf ? m.nf_numero : '',
+          m.obs_cliente,
+        ]
+      }),
+      total: ['', `${visiveis.length} movimento(s)`, visiveis.reduce((t, m) => t + (m.natureza === 'C' ? m.valor : 0), 0), visiveis.reduce((t, m) => t + (m.natureza === 'D' ? m.valor : 0), 0)],
+    })
+    const nomeEmp = (empresa?.razao_social ?? 'empresa').replace(/[\\/:*?"<>|]/g, ' ').trim()
+    baixarArquivo(`Movimentos - ${nomeEmp} - ${per.ini} a ${per.fim}${busca.trim() ? ` - ${busca.trim()}` : ''}.xlsx`, arq, TIPO_XLSX)
   }
   function verTodosSemConta() {
     if (!semConta?.ini || !semConta.fim) return
@@ -558,9 +640,9 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
             <Link para="/d/contabil" className="hover:underline">
               Contábil
             </Link>{' '}
-            · Conciliação Bancária
+            · <NomeFerramenta padrao="Conciliação Bancária" />
           </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Conciliação Bancária</h1>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Conciliação Bancária" /></h1>
           <p className="mt-1 text-sm text-white/60">
             Importe o extrato, classifique cada movimento numa conta do plano (entrada no extrato = débito no banco; saída = crédito no banco) e exporte os lançamentos para o sistema contábil.
           </p>
@@ -706,6 +788,7 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
                       ['exportar', 'Prontos p/ exportar', resumo.prontos],
                       ['exportados', 'Exportados', resumo.export_],
                       ...(resumo.descons || filtroStatus === 'desconsiderados' ? [['desconsiderados', 'Desconsiderados', resumo.descons]] : []),
+                      ...(resumo.cliente || filtroStatus === 'cliente' ? [['cliente', 'Resposta do cliente', resumo.cliente]] : []),
                     ] as [FiltroStatus, string, number][]
                   ).map(([st, nome, qtd]) => (
                     <button
@@ -722,8 +805,27 @@ export function ConciliacaoBancaria({ session }: { session: Session }) {
                   <option value="C">Só entradas</option>
                   <option value="D">Só saídas</option>
                 </select>
-                <input className="input w-64 py-1.5 text-sm" placeholder="Buscar descrição, valor, NF..." value={busca} onChange={(e) => setBusca(e.target.value)} />
+                <input
+                  className="input w-64 py-1.5 text-sm"
+                  placeholder="Buscar descrição, histórico, conta, valor, NF..."
+                  title="Procura também no nome da conta e no texto do histórico padrão (ex.: pendência). Sem diferença de acento e maiúsculas."
+                  value={busca}
+                  onChange={(e) => setBusca(e.target.value)}
+                />
+                <div className="w-44" title="Só os movimentos lançados nesta conta contábil">
+                  <CampoCodigo valor={filtroCp} onChange={setFiltroCp} buscar={catalogo.buscarConta} resolver={catalogo.resolverConta} placeholder="Conta contábil" className="input py-1.5 text-sm" />
+                </div>
+                {(busca.trim() || filtroCp) && (
+                  <button className="btn-ghost btn-sm text-brand-700" onClick={buscarTodosPeriodos} title="Procura em todos os extratos importados da empresa, do primeiro ao último movimento">
+                    Todos os períodos
+                  </button>
+                )}
                 <span className="text-xs text-slate-400">{visiveis.length} movimento(s)</span>
+                {filtrosAtivos && visiveis.length > 0 && (
+                  <button className="btn-ghost btn-sm" onClick={baixarLista} title="Baixa em Excel a lista filtrada (com coluna para a resposta do cliente)">
+                    <Download className="h-4 w-4" /> Baixar lista
+                  </button>
+                )}
                 {filtrosAtivos && (
                   <button className="btn-ghost btn-sm text-rose-600" onClick={limparFiltros} title="Volta a mostrar todos os lançamentos, entradas e saídas">
                     <X className="h-4 w-4" /> Limpar filtros
@@ -1066,6 +1168,14 @@ const LinhaMovimento = memo(function LinhaMovimento({
       <td className="px-2 py-2 whitespace-nowrap tabular-nums text-slate-600">{dataBr(m.data)}</td>
       <td className="max-w-[26rem] min-w-[15rem] px-2 py-2">
         <div className="text-slate-800">{m.descricao || <i className="text-slate-400">sem descrição</i>}</div>
+        {m.obs_cliente && (
+          <div
+            className="mt-1 rounded-lg bg-sky-50 px-2 py-1 text-xs text-sky-900 ring-1 ring-sky-100"
+            title={m.obs_cliente_em ? `Respondido pelo cliente em ${new Date(m.obs_cliente_em).toLocaleString('pt-BR')}` : 'Resposta do cliente'}
+          >
+            <b>Cliente:</b> {m.obs_cliente}
+          </div>
+        )}
         <div className="text-xs text-slate-400">
           {m.documento && <>Doc. {m.documento} · </>}
           {variasContas && conta && <>{nomeContaBancaria(conta)} · </>}

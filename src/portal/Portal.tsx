@@ -8,6 +8,8 @@ import { ObjetoSocial } from '../societario/ObjetoSocial'
 import { Legalizacao } from '../societario/legalizacao/Legalizacao'
 import { Anotacoes } from '../societario/Anotacoes'
 import { Caucao } from '../societario/caucao/Caucao'
+import { AlteracaoMei } from '../societario/mei/AlteracaoMei'
+import { FormulariosAbertura } from '../societario/abertura/FormulariosAbertura'
 import { Clientes } from '../administrativo/Clientes'
 import { Crm } from '../administrativo/crm/Crm'
 import { Honorarios } from '../administrativo/honorarios/Honorarios'
@@ -20,6 +22,7 @@ import { Cmv } from '../contabil/cmv/Cmv'
 import { ConciliacaoFornecedores } from '../contabil/fornecedores/ConciliacaoFornecedores'
 import { Gerencial } from '../contabil/gerencial/Gerencial'
 import { ConciliacaoBancaria } from '../contabil/bancaria/ConciliacaoBancaria'
+import { LinksCliente } from '../contabil/bancaria/LinksCliente'
 import { EsocialSemMovimento } from '../pessoal/esocial/EsocialSemMovimento'
 import { Admin } from './Admin'
 import { DepartamentoForm, ModuloForm } from './Formularios'
@@ -27,7 +30,13 @@ import { corDe, iconeDe } from './icones'
 import { Inicio, PaginaDepartamento, ResultadoBusca, Vazio } from './Paginas'
 import type { Departamento, Modulo } from './tipos'
 import { usePortal } from './usePortal'
+import { ContextoNome } from './contextoNome'
+import { OrganizarFerramentas } from './OrganizarFerramentas'
+import { RenomearFerramenta } from './RenomearFerramenta'
 import { ProjecaoSimples } from '../fiscal/simples/ProjecaoSimples'
+import { LimiteMei } from '../fiscal/mei/LimiteMei'
+import { GuiasImpostos } from '../fiscal/guias/GuiasImpostos'
+import { AntecipacaoIcms } from '../fiscal/antecipacao/AntecipacaoIcms'
 
 // Ferramentas que rodam dentro do portal. O link cadastrado na ferramenta aponta para cá.
 const FERRAMENTAS_INTERNAS: Record<string, ComponentType<{ session: Session }>> = {
@@ -36,6 +45,8 @@ const FERRAMENTAS_INTERNAS: Record<string, ComponentType<{ session: Session }>> 
   '/societario/legalizacao': Legalizacao,
   '/societario/anotacoes': Anotacoes,
   '/societario/caucao': Caucao,
+  '/societario/alteracao-mei': AlteracaoMei,
+  '/societario/formulario-abertura': FormulariosAbertura,
   '/administrativo/clientes': Clientes,
   // Espelho no Societário: só leitura, sem honorários e sem consulta à Receita
   '/societario/clientes': (props: { session: Session }) => <Clientes {...props} espelho />,
@@ -50,12 +61,16 @@ const FERRAMENTAS_INTERNAS: Record<string, ComponentType<{ session: Session }>> 
   '/contabil/conciliacao-fornecedores': ConciliacaoFornecedores,
   '/contabil/relatorio-gerencial': Gerencial,
   '/contabil/conciliacao-bancaria': ConciliacaoBancaria,
+  '/contabil/movimentacao-cliente': LinksCliente,
   '/fiscal/fechamento': FechamentoFiscal,
   '/pessoal/fechamento': FechamentoPessoal,
   '/pessoal/esocial': EsocialSemMovimento,
   '/societario/tarefas': FechamentoSocietario,
   '/fiscal/reforma-tributaria': Tributario,
   '/fiscal/projecao-simples': ProjecaoSimples,
+  '/fiscal/limite-mei': LimiteMei,
+  '/fiscal/guias-impostos': GuiasImpostos,
+  '/fiscal/antecipacao-icms': AntecipacaoIcms,
 }
 
 function saudacao() {
@@ -65,10 +80,12 @@ function saudacao() {
 
 export function Portal({ session }: { session: Session }) {
   const rota = useRota()
-  const { perfil, departamentos, modulos, carregando, erro, recarregar } = usePortal(session)
+  const { perfil, departamentos, modulos, podeOrganizar, carregando, erro, recarregar } = usePortal(session)
   const [busca, setBusca] = useState('')
   const [editDep, setEditDep] = useState<Departamento | 'novo' | null>(null)
   const [editMod, setEditMod] = useState<{ modulo: Modulo | null; departamentoId?: string } | null>(null)
+  const [organizar, setOrganizar] = useState<Departamento | null>(null)
+  const [renomear, setRenomear] = useState<Modulo | null>(null)
 
   if (carregando) return <div className="flex min-h-screen items-center justify-center text-sm text-slate-400">Carregando portal...</div>
 
@@ -76,8 +93,13 @@ export function Portal({ session }: { session: Session }) {
   const Ferramenta = FERRAMENTAS_INTERNAS[rota]
   if (Ferramenta) {
     // O banco já esconde dos demais as ferramentas só dos sócios; a checagem aqui é uma segunda trava
-    const liberada = modulos.some((m) => m.link === rota && (m.status === 'disponivel' || admin) && (!m.somente_socios || admin))
-    if (liberada) return <Ferramenta session={session} />
+    const liberada = modulos.find((m) => m.link === rota && (m.status === 'disponivel' || admin) && (!m.somente_socios || admin))
+    if (liberada)
+      return (
+        <ContextoNome value={liberada.nome}>
+          <Ferramenta session={session} />
+        </ContextoNome>
+      )
   }
 
   const email = session.user.email ?? ''
@@ -88,8 +110,10 @@ export function Portal({ session }: { session: Session }) {
   const slugAtual = rota.startsWith('/d/') ? rota.slice(3) : null
   const depAtual = departamentos.find((d) => d.slug === slugAtual)
 
+  const onRenomear = podeOrganizar ? setRenomear : undefined
+
   let conteudo
-  if (busca.trim()) conteudo = <ResultadoBusca termo={busca} departamentos={departamentos} modulos={modulos} />
+  if (busca.trim()) conteudo = <ResultadoBusca termo={busca} departamentos={departamentos} modulos={modulos} onRenomear={onRenomear} />
   else if (rota === '/') conteudo = <Inicio departamentos={departamentos} modulos={modulos} />
   else if (depAtual)
     conteudo = (
@@ -97,6 +121,8 @@ export function Portal({ session }: { session: Session }) {
         departamento={depAtual}
         modulos={modulos}
         admin={admin}
+        onRenomear={onRenomear}
+        onOrganizar={podeOrganizar ? () => setOrganizar(depAtual) : undefined}
         onNovaFerramenta={() => setEditMod({ modulo: null, departamentoId: depAtual.id })}
       />
     )
@@ -224,11 +250,33 @@ export function Portal({ session }: { session: Session }) {
           }}
         />
       )}
+      {organizar && (
+        <OrganizarFerramentas
+          departamento={organizar}
+          modulos={modulos.filter((m) => m.departamento_id === organizar.id)}
+          onClose={() => setOrganizar(null)}
+          onSalvo={() => {
+            setOrganizar(null)
+            recarregar()
+          }}
+        />
+      )}
+      {renomear && (
+        <RenomearFerramenta
+          modulo={renomear}
+          onClose={() => setRenomear(null)}
+          onSalvo={() => {
+            setRenomear(null)
+            recarregar()
+          }}
+        />
+      )}
       {editMod && (
         <ModuloForm
           inicial={editMod.modulo}
           departamentoPadrao={editMod.departamentoId}
           departamentos={departamentos}
+          podeOrganizar={podeOrganizar}
           onClose={() => setEditMod(null)}
           onSalvo={() => {
             setEditMod(null)

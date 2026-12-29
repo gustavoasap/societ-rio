@@ -9,21 +9,10 @@ import type { Catalogo } from './catalogo'
 import { CampoCodigo } from './CampoCodigo'
 import { FormContaBancaria, nomeContaBancaria } from './Cadastros'
 import { chavesExistentes, diaAnterior, inserirEmLotes, salvarSaldo } from './dados'
-import { lerArquivoExtrato } from './extrato'
+import { contaCombina, lerArquivoExtrato } from './extrato'
 import { classificar, dataBr } from './lancamentos'
 import { sugerirContaDoBanco } from './plano'
 import type { ContaBancaria, ExtratoLido, MovimentoLido, Regra } from './tipos'
-
-const dig = (s: string) => s.replace(/\D/g, '').replace(/^0+/, '')
-
-function contaCombina(c: ContaBancaria, lido: ExtratoLido) {
-  if (lido.banco && c.banco_codigo && c.banco_codigo !== lido.banco.codigo) return false
-  const a = dig(c.conta)
-  const b = dig(lido.conta)
-  if (!a || !b) return false
-  // com ou sem dígito verificador
-  return a === b || a.startsWith(b) || b.startsWith(a) || a.slice(0, -1) === b || b.slice(0, -1) === a
-}
 
 export function ModalImportar({
   clienteId,

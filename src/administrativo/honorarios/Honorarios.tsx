@@ -2,12 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
   AlertTriangle,
+  Ban,
+  BookOpen,
   CalendarRange,
+  Check,
   ChevronLeft,
   ChevronRight,
+  ClipboardCopy,
   FileSpreadsheet,
   FileUp,
   Handshake,
+  History,
   House,
   LineChart,
   ListChecks,
@@ -35,6 +40,7 @@ import {
   inadimplentes,
   linhaDoMes,
   honorarioDoMes,
+  type Inadimplente,
   parceiroDoMes,
   mesDe,
   mesHoje,
@@ -53,15 +59,23 @@ import {
   type PlanoParceiro,
   type Situacao,
   suspensoNoMes,
+  sugestoesSuspensao,
+  MESES_PARA_SUSPENDER,
+  type SugestaoSuspensao,
 } from './calculo'
 import { DetalharCondicoes, type ItemParceiro } from './Condicoes'
-import { AjustarValor, AlterarVencimento, ConfigHonorarios, MarcarRecebido } from './Modais'
+import { AjustarValor, AlterarVencimento, ConfigHonorarios, MarcarPerda, MarcarRecebido } from './Modais'
 import { mesCurto, nomeMes, salvarMensal, valorTexto } from './util'
 import { ImportarExtrato } from './ImportarExtrato'
 import { ImportarInadimplencia } from './ImportarInadimplencia'
+import { MesesAnteriores } from './MesesAnteriores'
+import { mensagemSuspensao } from './mensagem'
+import { montarEstado, novoInicio } from './anteriores'
 import { ReajusteMassa } from './ReajusteMassa'
+import { ReceberLote } from './ReceberLote'
 import { MensalidadesParceiro, PeriodosParceiro } from './Parceiros'
 import { marcarSemHonorario } from '../acoes'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 type Aba = 'mes' | 'suspensos' | 'inadimplentes' | 'evolucao'
 
@@ -71,8 +85,19 @@ const SERIES = [
 ]
 
 export function Honorarios({ session }: { session: Session }) {
-  const [aba, setAba] = useState<Aba>('mes')
-  const [mes, setMes] = useState(mesHoje)
+  // Aba e mês ficam guardados na aba do navegador: o F5 volta para onde estava (uma aba nova começa no mês atual)
+  const [aba, setAba] = useState<Aba>(() => {
+    const a = sessionStorage.getItem('hon.aba')
+    return a === 'suspensos' || a === 'inadimplentes' || a === 'evolucao' ? a : 'mes'
+  })
+  const [mes, setMes] = useState(() => {
+    const m = sessionStorage.getItem('hon.mes')
+    return m && /^\d{4}-\d{2}$/.test(m) ? m : mesHoje()
+  })
+  useEffect(() => {
+    sessionStorage.setItem('hon.mes', mes)
+    sessionStorage.setItem('hon.aba', aba)
+  }, [mes, aba])
   const [cfg, setCfg] = useState<ConfigHon>({
     inicio: '2026-10-01',
     dia_vencimento: 10,
@@ -80,14 +105,16 @@ export function Honorarios({ session }: { session: Session }) {
     tarifa_boleto: 0,
     inadimplencia_desde: '2026-11-01',
   })
-  const [clientes, setClientes] = useState<ClienteHon[]>([])
+  /** Ativos e inativos: o inativo entra no controle até o mês da baixa */
+  const [todosClientes, setClientes] = useState<ClienteHon[]>([])
+  const clientes = useMemo(() => todosClientes.filter((c) => c.status !== 'encerrado'), [todosClientes])
   const [hons, setHons] = useState<HonorarioBase[]>([])
   const [mensais, setMensais] = useState<Map<string, Mensal>>(new Map())
   const [periodos, setPeriodos] = useState<PeriodoParceiro[]>([])
   const [planos, setPlanos] = useState<PlanoParceiro[]>([])
   const [condicoes, setCondicoes] = useState<CondicaoCliente[]>([])
   const [detalhando, setDetalhando] = useState(false)
-  const [importadas, setImportadas] = useState<InadImportada[]>([])
+  const [importadasTodas, setImportadas] = useState<InadImportada[]>([])
   const [importandoInad, setImportandoInad] = useState(false)
   const [parceiros, setParceiros] = useState<{ id: string; nome: string }[]>([])
   const [verParceiro, setVerParceiro] = useState<string | null>(null)
@@ -96,28 +123,47 @@ export function Honorarios({ session }: { session: Session }) {
   const [erro, setErro] = useState<string | null>(null)
   const [busca, setBusca] = useState('')
   const [filtro, setFiltro] = useState('')
+  // Avisos (sem honorário, inativos sem baixa...) ficam ocultos até clicar no botão "Avisos"
+  const [verAvisos, setVerAvisos] = useState(() => localStorage.getItem('hon.verAvisos') === '1')
+  const alternarAvisos = () =>
+    setVerAvisos((v) => {
+      localStorage.setItem('hon.verAvisos', v ? '0' : '1')
+      return !v
+    })
   const [selecao, setSelecao] = useState<Set<string>>(new Set())
   const [recebendo, setRecebendo] = useState<Linha[] | null>(null)
+  const [recebendoLote, setRecebendoLote] = useState(false)
+  const [perdendo, setPerdendo] = useState<Linha[] | null>(null)
   const [ajustando, setAjustando] = useState<Linha | null>(null)
   const [importando, setImportando] = useState(false)
+  const [informandoAnteriores, setInformandoAnteriores] = useState(false)
   const [configurando, setConfigurando] = useState(false)
   const [verSemHonorario, setVerSemHonorario] = useState(false)
   const [reajustando, setReajustando] = useState(false)
   const [vencendo, setVencendo] = useState<Linha | null>(null)
 
   const carregar = useCallback(async () => {
+    // Em páginas de 1000 (limite do servidor): com os meses anteriores a tabela passa disso
+    const todosMensais = async () => {
+      const r: Mensal[] = []
+      for (let de = 0; ; de += 1000) {
+        const { data, error } = await supabase.from('adm_hon_mensal').select('*').order('cliente_id').order('competencia').range(de, de + 999)
+        if (error) return { data: null, error }
+        r.push(...((data as Mensal[]) ?? []))
+        if (!data || data.length < 1000) return { data: r, error: null }
+      }
+    }
     const [c, cl, h, m, pp, pa, ii, pl, co] = await comRetentativa(() =>
       Promise.all([
         supabase.from('adm_hon_config').select('inicio, dia_vencimento, vence_mes_seguinte, tarifa_boleto, inadimplencia_desde').eq('id', 1).maybeSingle(),
         supabase
           .from('adm_clientes')
           .select(
-            'id, codigo, razao_social, nome_fantasia, cnpj, responsavel, status, data_abertura, parceiro_id, data_inicio_servicos, carencia_meses, sem_honorario, sem_honorario_motivo, suspenso_em, suspenso_motivo',
+            'id, codigo, razao_social, nome_fantasia, cnpj, responsavel, status, data_abertura, parceiro_id, data_inicio_servicos, carencia_meses, sem_honorario, sem_honorario_motivo, suspenso_em, suspenso_motivo, data_encerramento',
           )
-          .neq('status', 'encerrado')
           .order('codigo'),
         supabase.from('adm_honorarios').select('cliente_id, valor, vigencia_inicio, vigencia_fim, dia_vencimento'),
-        supabase.from('adm_hon_mensal').select('*').range(0, 19999),
+        todosMensais(),
         supabase.from('adm_hon_parceiro').select('id, cliente_id, parceiro_id, inicio, meses, observacao'),
         supabase.from('soc_parceiros').select('id, nome').order('nome'),
         supabase.from('adm_hon_inad_importada').select('id, cliente_id, vencimento, competencia, valor, descricao').is('recebido_em', null).range(0, 9999),
@@ -144,8 +190,17 @@ export function Honorarios({ session }: { session: Session }) {
 
   const hoje = hojeIso()
   const desdeInad = cfg.inadimplencia_desde ?? '2026-11-01'
+  // Planilha do sistema só vale antes da inadimplência automática (que recua quando se informam meses anteriores)
+  const importadas = useMemo(
+    () => importadasTodas.filter((x) => !(x.competencia ?? x.vencimento) || mesDe((x.competencia ?? x.vencimento)!) < mesDe(desdeInad)),
+    [importadasTodas, desdeInad],
+  )
   const inicio = mesDe(cfg.inicio)
   const ultimo = mesHoje() > mes ? mesHoje() : mes
+  // Mês escolhido antes do início do controle: as linhas são calculadas desde ele (com as mesmas regras),
+  // mas só entram na inadimplência e na evolução depois de "Incluir no controle"
+  const primeiroMes = mes < inicio ? mes : inicio
+  const mesMinimo = somarMes(mesHoje(), -36)
   const honsPorCliente = useMemo(() => {
     const m = new Map<string, HonorarioBase[]>()
     for (const h of hons) m.set(h.cliente_id, [...(m.get(h.cliente_id) ?? []), h])
@@ -155,8 +210,24 @@ export function Honorarios({ session }: { session: Session }) {
   const nomesParceiros = useMemo(() => new Map(parceiros.map((p) => [p.id, p.nome])), [parceiros])
   // Períodos pagos pelo parceiro (cadastrados à mão + os dos planos) e a condição de início de cada cliente
   const { periodos: periodosPorCliente, porCliente: condPorCliente } = useMemo(
-    () => montarCondicoes(clientes, condicoes, planos, periodos),
-    [clientes, condicoes, planos, periodos],
+    () => montarCondicoes(todosClientes, condicoes, planos, periodos),
+    [todosClientes, condicoes, planos, periodos],
+  )
+
+  // Situação de cada cliente/mês pelas regras (parceiro, dia 20, suspensão), para informar meses anteriores
+  const estadoDoMes = useMemo(
+    () =>
+      montarEstado({
+        clientes: new Map(todosClientes.map((c) => [c.id, c])),
+        hons: honsPorCliente,
+        mensais,
+        periodos: periodosPorCliente,
+        condicoes: condPorCliente,
+        nomesParceiros,
+        cfg,
+        hoje,
+      }),
+    [todosClientes, honsPorCliente, mensais, periodosPorCliente, condPorCliente, nomesParceiros, cfg, hoje],
   )
 
   // Todas as linhas do início do controle até o mês atual (ou o mês escolhido, se for depois).
@@ -165,8 +236,8 @@ export function Honorarios({ session }: { session: Session }) {
   const { todas, pausadas } = useMemo(() => {
     const r: Linha[] = []
     const p: Linha[] = []
-    for (const m of mesesEntre(inicio, ultimo))
-      for (const c of clientes) {
+    for (const m of mesesEntre(primeiroMes, ultimo))
+      for (const c of todosClientes) {
         const par = parceiroDoMes(periodosPorCliente.get(c.id) ?? [], m, nomesParceiros)
         const l = linhaDoMes(c, honsPorCliente.get(c.id) ?? [], mensais.get(chaveMensal(c.id, m)) ?? null, m, cfg, hoje, par, condPorCliente.get(c.id))
         if (!l) continue
@@ -174,14 +245,14 @@ export function Honorarios({ session }: { session: Session }) {
         else r.push(l)
       }
     return { todas: r, pausadas: p }
-  }, [inicio, ultimo, clientes, honsPorCliente, mensais, cfg, hoje, periodosPorCliente, nomesParceiros, condPorCliente])
+  }, [primeiroMes, ultimo, todosClientes, honsPorCliente, mensais, cfg, hoje, periodosPorCliente, nomesParceiros, condPorCliente])
 
   /** Mensalidades que o parceiro deve pagar nos meses pedidos (também meses futuros), para o relatório do boleto. */
   const itensParceiro = useCallback(
     (parceiroId: string, meses: string[]) => {
       const r: ItemParceiro[] = []
       for (const m of meses)
-        for (const c of clientes) {
+        for (const c of todosClientes) {
           const par = parceiroDoMes(periodosPorCliente.get(c.id) ?? [], m, nomesParceiros)
           if (!par || par.parceiroId !== parceiroId) continue
           const mensal = mensais.get(chaveMensal(c.id, m)) ?? null
@@ -199,7 +270,7 @@ export function Honorarios({ session }: { session: Session }) {
         }
       return r
     },
-    [clientes, periodosPorCliente, nomesParceiros, mensais, honsPorCliente, cfg, hoje, condPorCliente],
+    [todosClientes, periodosPorCliente, nomesParceiros, mensais, honsPorCliente, cfg, hoje, condPorCliente],
   )
 
   // Mensalidades do mês pagas por parceiro (um botão por parceiro)
@@ -253,8 +324,37 @@ export function Honorarios({ session }: { session: Session }) {
     [clientes, pausadas, todas, hoje, honsPorCliente],
   )
   const nSuspensos = suspensos.length
-  const semHonorario = useMemo(() => clientes.filter((c) => !(honsPorCliente.get(c.id) ?? []).length && !c.sem_honorario), [clientes, honsPorCliente])
-  const confirmadosSem = useMemo(() => clientes.filter((c) => !(honsPorCliente.get(c.id) ?? []).length && c.sem_honorario), [clientes, honsPorCliente])
+  // Ativos e inativos com baixa dentro do período do controle (inativo entra até o mês da baixa)
+  const noPeriodo = useMemo(
+    () => todosClientes.filter((c) => c.status !== 'encerrado' || (!!c.data_encerramento && mesDe(c.data_encerramento) >= inicio)),
+    [todosClientes, inicio],
+  )
+  const semHonorario = useMemo(() => noPeriodo.filter((c) => !(honsPorCliente.get(c.id) ?? []).length && !c.sem_honorario), [noPeriodo, honsPorCliente])
+  const confirmadosSem = useMemo(() => noPeriodo.filter((c) => !(honsPorCliente.get(c.id) ?? []).length && c.sem_honorario), [noPeriodo, honsPorCliente])
+  // Inativo sem data de baixa: o controle não sabe até quando cobrar, então fica fora
+  const inativosSemBaixa = useMemo(() => todosClientes.filter((c) => c.status === 'encerrado' && !c.data_encerramento && !c.sem_honorario), [todosClientes])
+  const [verSemBaixa, setVerSemBaixa] = useState(false)
+  const nAvisos = semHonorario.length + inativosSemBaixa.length
+
+  /** Recua o início do controle (e da inadimplência automática) para o mês escolhido. */
+  async function incluirNoControle(m: string) {
+    const ini = novoInicio([m], cfg.inicio, desdeInad)
+    if (!ini) return
+    const ok = confirm(
+      `Incluir ${nomeMes(m)} no Controle de Honorários?\n\n` +
+        `O controle passa a começar em ${nomeMes(m)} para todos os clientes com honorário na Base. ` +
+        (ini.inadimplencia_desde
+          ? `Os meses em aberto desde ${nomeMes(m)} entram na lista de Inadimplentes, e a planilha importada do sistema deixa de valer para esses meses.`
+          : ''),
+    )
+    if (!ok) return
+    const { error } = await supabase
+      .from('adm_hon_config')
+      .update({ ...ini, updated_at: new Date().toISOString() })
+      .eq('id', 1)
+    if (error) return setErro(error.message)
+    carregar()
+  }
 
   async function confirmarSem(c: ClienteHon, sem: boolean) {
     let motivo: string | null = null
@@ -268,7 +368,16 @@ export function Honorarios({ session }: { session: Session }) {
     carregar()
   }
   // Inadimplência automática só a partir da competência configurada; antes disso, a planilha importada do sistema
-  const listaInad = useMemo(() => inadimplentes(todas, hoje, desdeInad), [todas, hoje, desdeInad])
+  // "Considerar as perdas?": os meses lançados como perda também aparecem nos Inadimplentes
+  const [considerarPerdas, setConsiderarPerdas] = useState(() => localStorage.getItem('hon.inadPerdas') === '1')
+  const alternarPerdas = (v: boolean) => {
+    localStorage.setItem('hon.inadPerdas', v ? '1' : '0')
+    setConsiderarPerdas(v)
+  }
+  const listaInad = useMemo(() => inadimplentes(todas, hoje, desdeInad, considerarPerdas), [todas, hoje, desdeInad, considerarPerdas])
+  // Sugestão de suspensão só pelo que está em aberto (sem as perdas)
+  const inadEmAberto = useMemo(() => inadimplentes(todas, hoje, desdeInad), [todas, hoje, desdeInad])
+  const perdaInad = listaInad.reduce((s, i) => s + i.perda, 0)
   const totalAuto = listaInad.reduce((s, i) => s + i.total, 0)
   const porIdCliente = useMemo(() => new Map(clientes.map((c) => [c.id, c])), [clientes])
   const importadasPorCliente = useMemo(() => {
@@ -283,7 +392,59 @@ export function Honorarios({ session }: { session: Session }) {
       .sort((a, b) => b.total - a.total)
   }, [importadas])
   const totalImportado = importadas.reduce((s, x) => s + Number(x.valor), 0)
+  // 2+ meses em atraso (sem o mês atual): botão "Inativar/Suspender". Fora: já suspensos e clientes
+  // cuja mensalidade é responsabilidade de parceiro (ex.: Way Group).
+  const sugestoes = useMemo(() => {
+    const r = sugestoesSuspensao(inadEmAberto, importadas, mesHoje())
+    for (const id of [...r.keys()]) {
+      const c = porIdCliente.get(id)
+      if (!c || c.suspenso_em || (periodosPorCliente.get(id) ?? []).length) r.delete(id)
+    }
+    return r
+  }, [inadEmAberto, importadas, porIdCliente, periodosPorCliente])
+
+  /** Suspende o cliente na Base de Clientes no último dia do último mês em atraso (o mês atual não conta). */
+  async function suspenderPorAtraso(c: ClienteHon, s: SugestaoSuspensao) {
+    const ok = confirm(
+      `Inativar/Suspender ${c.razao_social}?\n\n` +
+        `Meses em atraso: ${s.meses.map(mesCurto).join(', ')}\n` +
+        `Suspensão em ${formatarData(s.data)} (último dia de ${nomeMes(s.ultimoMes)}).\n\n` +
+        `Os meses em atraso continuam cobrados na lista de inadimplentes. Do mês seguinte em diante o cliente sai do ` +
+        `controle de honorários do mês e vai para a aba Suspensos (e para Suspensos na Base de Clientes). ` +
+        `Se for reativado, esses meses voltam a ser cobrados.`,
+    )
+    if (!ok) return
+    const { error } = await supabase.from('adm_clientes').update({ suspenso_em: s.data, suspenso_motivo: 'Falta de pagamento' }).eq('id', c.id)
+    if (error) return setErro(error.message)
+    carregar()
+  }
+  const botaoSuspender = (c: ClienteHon | undefined) => {
+    const s = c && sugestoes.get(c.id)
+    if (!c || !s) return null
+    return (
+      <button
+        className="btn-secondary btn-sm whitespace-nowrap hover:text-orange-700"
+        title={`${s.meses.length} meses em atraso (sem contar o mês atual). Suspende em ${formatarData(s.data)}.`}
+        onClick={() => suspenderPorAtraso(c, s)}
+      >
+        <PauseCircle className="h-3.5 w-3.5" />
+        Inativar/Suspender
+      </button>
+    )
+  }
   const totalInad = totalAuto + totalImportado
+  const [copiada, setCopiada] = useState<string | null>(null)
+  async function copiarMensagem(i: Inadimplente) {
+    const h = honorarioDoMes(honsPorCliente.get(i.cliente.id) ?? [], mesHoje())
+    const texto = mensagemSuspensao(i, h ? Number(h.valor) : null, hoje)
+    try {
+      await navigator.clipboard.writeText(texto)
+      setCopiada(i.cliente.id)
+      setTimeout(() => setCopiada((c) => (c === i.cliente.id ? null : c)), 2500)
+    } catch {
+      prompt('Copie a mensagem (Ctrl+C):', texto)
+    }
+  }
   const honorarioNoMes = useCallback(
     (clienteId: string, m: string) => {
       const h = honorarioDoMes(honsPorCliente.get(clienteId) ?? [], m)
@@ -308,6 +469,7 @@ export function Honorarios({ session }: { session: Session }) {
   const evolucao = useMemo(() => mesesEntre(inicio, mesHoje()).map((m) => resumoDoMes(todas, m, hoje)), [todas, inicio, hoje])
   const usados = useMemo(() => new Set([...mensais.values()].map((m) => m.extrato_id).filter((x): x is string => !!x)), [mensais])
   const abertos = useMemo(() => todas.filter((l) => l.aberto > 0), [todas])
+  const recebidosLinhas = useMemo(() => todas.filter((l) => !!l.mensal?.recebido_em), [todas])
 
   const linhas = useMemo(() => {
     const t = busca.trim().toLowerCase()
@@ -324,6 +486,8 @@ export function Honorarios({ session }: { session: Session }) {
 
   const pct = resumo.previsto ? Math.round((resumo.recebido / resumo.previsto) * 100) : 0
   const selecionadas = linhas.filter((l) => selecao.has(l.cliente.id) && l.aberto > 0 && !l.mensal?.recebido_em)
+  // Recebidos selecionados: dá para desfazer em lote (corrigir data ou valor lançados errado)
+  const selRecebidas = linhas.filter((l) => selecao.has(l.cliente.id) && !!l.mensal?.recebido_em)
 
   /** Mês "sem mensalidade": valor zerado, ninguém paga (nem parceiro, nem cliente) e não entra em inadimplência. */
   const semMensalidade = (l: Linha) => l.valor === 0 && !l.mensal?.recebido_em && !!l.mensal?.motivo_ajuste?.startsWith('Sem mensalidade')
@@ -352,6 +516,28 @@ export function Honorarios({ session }: { session: Session }) {
       extrato_id: null,
       extrato_descricao: null,
     })
+    if (error) setErro(error.message)
+    carregar()
+  }
+
+  async function desfazerLote(ls: Linha[]) {
+    if (!confirm(`Desfazer o recebimento de ${ls.length} honorário(s) de ${nomeMes(mes)}? Eles voltam a ficar em aberto.`)) return
+    const r = await Promise.all(
+      ls.map((l) =>
+        salvarMensal(l.cliente.id, l.competencia, { recebido_em: null, valor_recebido: null, origem: null, extrato_id: null, extrato_descricao: null }).then(
+          (x) => ({ l, error: x.error }),
+        ),
+      ),
+    )
+    const falhas = r.filter((x) => x.error)
+    if (falhas.length) setErro(`Não foi possível desfazer: ${falhas.map((x) => `${x.l.cliente.razao_social} (${x.error!.message})`).join('; ')}`)
+    setSelecao(new Set())
+    carregar()
+  }
+
+  async function desfazerPerda(l: Linha) {
+    if (!confirm(`Desfazer a perda de ${l.cliente.razao_social} (${nomeMes(l.competencia)})? O valor volta a ficar em aberto.`)) return
+    const { error } = await salvarMensal(l.cliente.id, l.competencia, { perda_em: null, perda_motivo: null })
     if (error) setErro(error.message)
     carregar()
   }
@@ -409,7 +595,7 @@ export function Honorarios({ session }: { session: Session }) {
           String(i.cliente.codigo).padStart(3, '0'),
           i.cliente.razao_social,
           i.cliente.responsavel,
-          i.linhas.map((l) => mesCurto(l.competencia)).join(', '),
+          i.linhas.map((l) => mesCurto(l.competencia) + (l.situacao === 'perda' ? ' (perda)' : '')).join(', '),
           i.maisAntigo,
           i.diasAtraso,
           { valor: i.total, destaque: 'negativo' },
@@ -444,7 +630,10 @@ export function Honorarios({ session }: { session: Session }) {
   const kpis = [
     { r: 'Honorário total', v: valorTexto(resumo.previsto), d: `${doMes.filter((l) => l.valor > 0).length} cliente(s) a receber em ${nomeMes(mes)}` },
     { r: 'Recebido', v: valorTexto(resumo.recebido), d: `${pct}% do total`, barra: true, cor: 'text-emerald-700' },
-    { r: 'Diferença (em aberto)', v: valorTexto(resumo.aberto), d: 'honorário total − recebido', cor: resumo.aberto > 0 ? 'text-amber-700' : 'text-slate-900' },
+    {
+      r: 'Diferença (em aberto)',
+      v: valorTexto(resumo.aberto),
+      d: resumo.perda > 0 ? `total − recebido − perda (${valorTexto(resumo.perda)})` : 'honorário total − recebido', cor: resumo.aberto > 0 ? 'text-amber-700' : 'text-slate-900' },
     mes < desdeInad.slice(0, 7)
       ? { r: 'Vencido', v: '—', d: `até ${mesCurto(somarMes(desdeInad.slice(0, 7), -1))}: planilha do sistema (aba Inadimplentes)`, cor: 'text-slate-400' }
       : { r: 'Vencido', v: valorTexto(resumo.atrasado), d: 'em aberto com vencimento passado', cor: resumo.atrasado > 0 ? 'text-rose-600' : 'text-slate-900' },
@@ -479,9 +668,9 @@ export function Honorarios({ session }: { session: Session }) {
               <Link para="/d/administrativo" className="hover:underline">
                 Administrativo
               </Link>{' '}
-              · Controle de Honorários
+              · <NomeFerramenta padrao="Controle de Honorários" />
             </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Controle de Honorários</h1>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Controle de Honorários" /></h1>
             <p className="mt-1 text-sm text-white/60">Honorário mensal de cada cliente ativo, com base no valor cadastrado na Base de Clientes.</p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -500,6 +689,22 @@ export function Honorarios({ session }: { session: Session }) {
             <button className="btn btn-sm bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20" onClick={() => setReajustando(true)}>
               <TrendingUp className="h-4 w-4" />
               Reajuste em massa
+            </button>
+            <button
+              className="btn btn-sm bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20"
+              onClick={() => setRecebendoLote(true)}
+              title="Mesma data e mesmo valor para várias empresas"
+            >
+              <Wallet className="h-4 w-4" />
+              Receber em lote
+            </button>
+            <button
+              className="btn btn-sm bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20"
+              onClick={() => setInformandoAnteriores(true)}
+              title="Faturado e recebido de vários meses de uma vez, pelo Razão contábil ou pelos XMLs das NFS-e"
+            >
+              <BookOpen className="h-4 w-4" />
+              Importar Razão / NFS-e
             </button>
             <button className="btn-primary from-brand-500 to-cyan-500 shadow-cyan-500/30" onClick={() => setImportando(true)}>
               <FileUp className="h-4 w-4" />
@@ -545,7 +750,7 @@ export function Honorarios({ session }: { session: Session }) {
         ) : aba === 'suspensos' ? (
           <>
             <p className="rounded-2xl bg-orange-50 px-4 py-3 text-sm text-orange-800 ring-1 ring-orange-200">
-              Cliente <b>suspenso</b> não gera honorário a partir do mês da suspensão. Se for <b>reativado</b> na Base de Clientes, os meses suspensos voltam a
+              Cliente <b>suspenso</b> não gera honorário a partir do mês da suspensão (suspenso no último dia do mês, esse mês ainda é cobrado e para a partir do seguinte). Se for <b>reativado</b> na Base de Clientes, os meses suspensos voltam a
               ser cobrados (ex.: suspenso em julho e reativado em setembro → julho, agosto e setembro entram no controle). Meses anteriores à suspensão
               continuam cobrados normalmente.
             </p>
@@ -607,13 +812,13 @@ export function Honorarios({ session }: { session: Session }) {
                 <button
                   className="btn-secondary px-2.5"
                   onClick={() => setMes((m) => somarMes(m, -1))}
-                  disabled={mes <= inicio}
+                  disabled={mes <= mesMinimo}
                   aria-label="Mês anterior"
                   title="Mês anterior"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
-                <CampoMes value={mes} onChange={(m) => setMes(m < inicio ? inicio : m)} />
+                <CampoMes value={mes} onChange={(m) => setMes(m < mesMinimo ? mesMinimo : m)} />
                 <button className="btn-secondary px-2.5" onClick={() => setMes((m) => somarMes(m, 1))} aria-label="Próximo mês" title="Próximo mês">
                   <ChevronRight className="h-4 w-4" />
                 </button>
@@ -627,18 +832,49 @@ export function Honorarios({ session }: { session: Session }) {
                 onChange={setFiltro}
                 vazio="Todas as situações"
                 opcoes={[
-                  { value: 'aberto', label: 'Em aberto' },
+                  { value: 'aberto', label: 'Não recebidos (em aberto)' },
                   ...(Object.keys(SITUACOES) as Situacao[]).map((s) => ({ value: s, label: SITUACOES[s].label })),
                   { value: 'ajustado', label: 'Valor ajustado no mês' },
                 ]}
                 className="input w-auto"
               />
+              <button
+                className={`btn ${filtro === 'aberto' ? 'bg-amber-500 text-white hover:bg-amber-600' : 'btn-secondary'}`}
+                onClick={() => setFiltro((f) => (f === 'aberto' ? '' : 'aberto'))}
+                title="Mostrar só os honorários ainda não recebidos (em aberto ou parcial)"
+              >
+                <Wallet className="h-4 w-4" />
+                Só não recebidos
+              </button>
+              {(nAvisos > 0 || confirmadosSem.length > 0) && (
+                <button
+                  className={`btn ${verAvisos ? 'bg-rose-600 text-white hover:bg-rose-700' : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100'}`}
+                  onClick={alternarAvisos}
+                  title={verAvisos ? 'Ocultar os avisos' : 'Mostrar os avisos'}
+                >
+                  <AlertTriangle className="h-4 w-4" />
+                  Avisos ({nAvisos})
+                </button>
+              )}
               <button className="btn-primary from-emerald-500 to-emerald-600 shadow-emerald-500/20" onClick={exportarMes} disabled={!linhas.length}>
                 <FileSpreadsheet className="h-4 w-4" />
                 Excel
               </button>
             </div>
 
+            {mes < inicio && (
+              <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+                <History className="h-5 w-5 text-amber-600" />
+                <span className="min-w-72 flex-1">
+                  <b>{nomeMes(mes)}</b> é anterior ao início do controle ({nomeMes(inicio)}). Os honorários vêm da Base com as mesmas regras (parceiro, dia 20,
+                  suspensão) e você já pode marcar recebidos, ajustar valores e importar o extrato. Para os meses em aberto contarem nos Inadimplentes e na
+                  Evolução, inclua no controle.
+                </span>
+                <button className="btn-primary btn-sm" onClick={() => incluirNoControle(mes)}>
+                  Incluir a partir de {mesCurto(mes)}
+                </button>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               {kpis.map((k) => (
                 <div key={k.r} className="min-w-0 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70 sm:p-5">
@@ -675,11 +911,11 @@ export function Honorarios({ session }: { session: Session }) {
               </div>
             )}
 
-            {semHonorario.length > 0 && (
+            {verAvisos && semHonorario.length > 0 && (
               <div className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-800 ring-1 ring-rose-200">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span>
-                    <b>{semHonorario.length} cliente(s) ativo(s) sem honorário cadastrado</b> e por isso fora do controle. Cadastre o honorário no Expandir da
+                    <b>{semHonorario.length} cliente(s) sem honorário cadastrado</b> e por isso fora do controle. Cadastre o honorário no Expandir da
                     Base de Clientes.
                   </span>
                   <div className="flex gap-2">
@@ -699,6 +935,9 @@ export function Honorarios({ session }: { session: Session }) {
                           <span className="font-mono text-rose-400">{String(c.codigo).padStart(3, '0')}</span>{' '}
                           <span className="font-semibold">{c.razao_social}</span>
                           {c.status === 'pendente' && <span className="text-rose-500"> · contrato pendente</span>}
+                          {c.status === 'encerrado' && (
+                            <span className="text-rose-500"> · inativo, baixa em {formatarData(c.data_encerramento)}</span>
+                          )}
                         </span>
                         <button
                           className="shrink-0 cursor-pointer rounded-md bg-white px-2 py-0.5 text-[0.6875rem] font-semibold text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
@@ -713,7 +952,37 @@ export function Honorarios({ session }: { session: Session }) {
               </div>
             )}
 
-            {confirmadosSem.length > 0 && (
+            {verAvisos && inativosSemBaixa.length > 0 && (
+              <div className="rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <b>{inativosSemBaixa.length} cliente(s) inativo(s) sem data de baixa</b> e por isso fora do controle. Informe a data de encerramento na
+                    Base de Clientes: o cliente entra até o mês da baixa.
+                  </span>
+                  <div className="flex gap-2">
+                    <button className="btn-secondary btn-sm" onClick={() => setVerSemBaixa((x) => !x)}>
+                      {verSemBaixa ? 'Ocultar lista' : 'Ver lista'}
+                    </button>
+                    <Link para="/administrativo/clientes" className="btn-secondary btn-sm">
+                      Abrir Base de Clientes
+                    </Link>
+                  </div>
+                </div>
+                {verSemBaixa && (
+                  <ul className="mt-3 grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
+                    {inativosSemBaixa.map((c) => (
+                      <li key={c.id} className="truncate">
+                        <span className="font-mono text-amber-500">{String(c.codigo).padStart(3, '0')}</span>{' '}
+                        <span className="font-semibold">{c.razao_social}</span>
+                        {!(honsPorCliente.get(c.id) ?? []).length && <span className="text-amber-600"> · também sem honorário</span>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            {verAvisos && confirmadosSem.length > 0 && (
               <details className="rounded-2xl bg-white px-4 py-3 text-sm text-slate-600 ring-1 ring-slate-200/70">
                 <summary className="cursor-pointer font-semibold">{confirmadosSem.length} cliente(s) com “sem honorário” confirmado</summary>
                 <ul className="mt-2 grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
@@ -735,19 +1004,35 @@ export function Honorarios({ session }: { session: Session }) {
               </details>
             )}
 
-            {selecionadas.length > 0 && (
+            {selecionadas.length + selRecebidas.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800 ring-1 ring-emerald-200">
                 <span>
-                  {selecionadas.length} selecionado(s) · {valorTexto(selecionadas.reduce((s, l) => s + l.valor, 0))}
+                  {selecionadas.length > 0 && `${selecionadas.length} em aberto · ${valorTexto(selecionadas.reduce((s, l) => s + l.valor, 0))}`}
+                  {selecionadas.length > 0 && selRecebidas.length > 0 && ' · '}
+                  {selRecebidas.length > 0 && `${selRecebidas.length} recebido(s) · ${valorTexto(selRecebidas.reduce((s, l) => s + l.recebido, 0))}`}
                 </span>
                 <div className="flex gap-2">
                   <button className="btn-secondary btn-sm" onClick={() => setSelecao(new Set())}>
                     Limpar
                   </button>
-                  <button className="btn-primary btn-sm from-emerald-500 to-emerald-600" onClick={() => setRecebendo(selecionadas)}>
-                    <Wallet className="h-3.5 w-3.5" />
-                    Marcar como recebidos
-                  </button>
+                  {selRecebidas.length > 0 && (
+                    <button className="btn-secondary btn-sm" onClick={() => desfazerLote(selRecebidas)} title="Volta para em aberto, para corrigir">
+                      <Undo2 className="h-3.5 w-3.5" />
+                      Desfazer {selRecebidas.length} recebimento(s)
+                    </button>
+                  )}
+                  {selecionadas.length > 0 && (
+                    <>
+                      <button className="btn-secondary btn-sm" onClick={() => setPerdendo(selecionadas)} title="Não serão recebidos">
+                        <Ban className="h-3.5 w-3.5" />
+                        Lançar como perda
+                      </button>
+                      <button className="btn-primary btn-sm from-emerald-500 to-emerald-600" onClick={() => setRecebendo(selecionadas)}>
+                        <Wallet className="h-3.5 w-3.5" />
+                        Marcar como recebidos
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             )}
@@ -781,7 +1066,7 @@ export function Honorarios({ session }: { session: Session }) {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {linhas.map((l) => {
-                      const podeMarcar = l.aberto > 0 && !l.mensal?.recebido_em
+                      const podeMarcar = (l.aberto > 0 && !l.mensal?.recebido_em) || !!l.mensal?.recebido_em
                       return (
                         <tr key={l.cliente.id} className="hover:bg-slate-50/70">
                           <td className="py-2.5 pl-4">
@@ -806,6 +1091,11 @@ export function Honorarios({ session }: { session: Session }) {
                               <span className="font-mono text-xs text-slate-400">{String(l.cliente.codigo).padStart(3, '0')}</span>
                               <span className="font-semibold text-slate-800">{l.cliente.razao_social}</span>
                             </div>
+                            {l.cliente.status === 'encerrado' && (
+                              <span className="mt-0.5 ml-9 inline-block rounded-full bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-semibold text-slate-600 ring-1 ring-slate-200">
+                                Inativo{l.cliente.data_encerramento ? ` · baixa em ${formatarData(l.cliente.data_encerramento)}` : ''}
+                              </span>
+                            )}
                             {l.cliente.suspenso_em && (
                               <span className="mt-0.5 ml-9 inline-block rounded-full bg-orange-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-orange-700 ring-1 ring-orange-200">
                                 Suspenso desde {formatarData(l.cliente.suspenso_em)}
@@ -857,7 +1147,17 @@ export function Honorarios({ session }: { session: Session }) {
                             </span>
                           </td>
                           <td className="px-2 py-2.5 text-xs whitespace-nowrap text-slate-600">
-                            {l.mensal?.recebido_em ? (
+                            {l.situacao === 'perda' ? (
+                              <>
+                                <b className="text-slate-700">Perda {valorTexto(l.perda)}</b> em {formatarData(l.mensal?.perda_em ?? null)}
+                                {l.mensal?.recebido_em && (
+                                  <div>
+                                    recebido {valorTexto(l.recebido)} em {formatarData(l.mensal.recebido_em)}
+                                  </div>
+                                )}
+                                {l.mensal?.perda_motivo && <div className="text-slate-400">{l.mensal.perda_motivo}</div>}
+                              </>
+                            ) : l.mensal?.recebido_em ? (
                               <>
                                 <b className="text-slate-800">{formatarData(l.mensal.recebido_em)}</b> · {valorTexto(l.recebido)}
                                 {l.aberto > 0 && <div className="text-orange-700">falta {valorTexto(l.aberto)}</div>}
@@ -876,7 +1176,12 @@ export function Honorarios({ session }: { session: Session }) {
                             {/* Três vagas de largura fixa: os ícones ficam alinhados mesmo quando um botão não aparece */}
                             <div className="flex items-center justify-end gap-1.5">
                               <div className="flex w-[6.5rem] justify-end">
-                                {l.mensal?.recebido_em ? (
+                                {l.situacao === 'perda' ? (
+                                  <button className="btn-secondary btn-sm w-full justify-center" onClick={() => desfazerPerda(l)} title="Desfazer perda">
+                                    <Undo2 className="h-3.5 w-3.5" />
+                                    Desfazer
+                                  </button>
+                                ) : l.mensal?.recebido_em ? (
                                   <button className="btn-secondary btn-sm w-full justify-center" onClick={() => desfazer(l)} title="Desfazer recebimento">
                                     <Undo2 className="h-3.5 w-3.5" />
                                     Desfazer
@@ -891,6 +1196,18 @@ export function Honorarios({ session }: { session: Session }) {
                                   </button>
                                 ) : null}
                               </div>
+                              {l.aberto > 0 && l.situacao !== 'caucao' ? (
+                                <button
+                                  className="icon-btn h-7 w-7 shrink-0"
+                                  onClick={() => setPerdendo([l])}
+                                  title="Lançar como perda (não será recebido)"
+                                  aria-label={`Lançar como perda o honorário de ${l.cliente.razao_social}`}
+                                >
+                                  <Ban className="h-3.5 w-3.5" />
+                                </button>
+                              ) : (
+                                <span className="h-7 w-7 shrink-0" />
+                              )}
                               <button
                                 className="icon-btn h-7 w-7 shrink-0"
                                 onClick={() => setPeriodosAbertos({ cliente: l.cliente.id })}
@@ -900,7 +1217,7 @@ export function Honorarios({ session }: { session: Session }) {
                                 <Handshake className="h-3.5 w-3.5" />
                               </button>
                               <div className="flex w-[8.25rem]">
-                                {!l.mensal?.recebido_em && (
+                                {!l.mensal?.recebido_em && l.situacao !== 'perda' && (
                                   <label
                                     className={`inline-flex w-full cursor-pointer items-center gap-1 rounded-lg px-1.5 py-1 text-[0.6875rem] font-semibold ring-1 ${semMensalidade(l) ? 'bg-slate-800 text-white ring-slate-800' : 'text-slate-500 ring-slate-200 hover:bg-slate-50'}`}
                                     title="Neste mês a mensalidade não é considerada: ninguém paga e não entra em inadimplência"
@@ -929,7 +1246,7 @@ export function Honorarios({ session }: { session: Session }) {
                   {linhas.length} de {doMes.length} cliente(s) · {nomeMes(mes)}
                 </span>
                 <span>
-                  Clientes inativos não entram no controle. Use o lápis para alterar o valor de um mês (serviço extra, negociação) e marque “Sem mensalidade”
+                  Clientes inativos entram até o mês da baixa. Use o lápis para alterar o valor de um mês (serviço extra, negociação) e marque “Sem mensalidade”
                   quando o mês não deve ser considerado.
                 </span>
               </div>
@@ -944,9 +1261,22 @@ export function Honorarios({ session }: { session: Session }) {
                 <div className="text-xs text-slate-500">
                   Automático a partir de {nomeMes(desdeInad.slice(0, 7))}: {valorTexto(totalAuto)} ({listaInad.length} cliente(s)) · Até{' '}
                   {mesCurto(somarMes(desdeInad.slice(0, 7), -1))}, planilha do sistema: {valorTexto(totalImportado)} ({importadasPorCliente.length} cliente(s))
+                  {considerarPerdas && perdaInad > 0 && <> · inclui {valorTexto(perdaInad)} lançados como perda</>}
                 </div>
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <label
+                  className={`flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold ring-1 ${considerarPerdas ? 'bg-slate-800 text-white ring-slate-800' : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'}`}
+                  title="Mostrar também os meses lançados como perda"
+                >
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-slate-600"
+                    checked={considerarPerdas}
+                    onChange={(e) => alternarPerdas(e.target.checked)}
+                  />
+                  Considerar as perdas?
+                </label>
                 <button className="btn-secondary" onClick={() => setImportandoInad(true)}>
                   <FileUp className="h-4 w-4" />
                   Importar planilha do sistema (até {mesCurto(somarMes(desdeInad.slice(0, 7), -1))})
@@ -967,7 +1297,10 @@ export function Honorarios({ session }: { session: Session }) {
                       <th className="px-2 py-3">Meses em atraso</th>
                       <th className="px-2 py-3">Mais antigo</th>
                       <th className="px-2 py-3 text-right">Dias</th>
-                      <th className="py-3 pr-5 pl-2 text-right">Total em aberto</th>
+                      <th className="px-2 py-3 text-right">Total em aberto</th>
+                      <th className="py-3 pr-5 pl-2 text-right" title={`Clientes com ${MESES_PARA_SUSPENDER} meses ou mais em atraso, sem contar o mês atual`}>
+                        Ação
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -985,23 +1318,56 @@ export function Honorarios({ session }: { session: Session }) {
                         <td className="px-2 py-2.5 text-xs text-slate-600">{i.cliente.responsavel ?? '—'}</td>
                         <td className="px-2 py-2.5">
                           <div className="flex flex-wrap gap-1">
-                            {i.linhas.map((l) => (
-                              <button
-                                key={l.competencia}
-                                className="cursor-pointer rounded-md bg-rose-50 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100"
-                                title="Marcar como recebido"
-                                onClick={() => setRecebendo([l])}
-                              >
-                                {mesCurto(l.competencia)} · {valorTexto(l.aberto)}
-                              </button>
-                            ))}
+                            {i.linhas.map((l) =>
+                              l.situacao === 'perda' ? (
+                                <button
+                                  key={l.competencia}
+                                  className="cursor-pointer rounded-md bg-slate-200 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-slate-700 ring-1 ring-slate-300 hover:bg-slate-300"
+                                  title={`Perda lançada em ${formatarData(l.mensal?.perda_em ?? null)}${l.mensal?.perda_motivo ? ` (${l.mensal.perda_motivo})` : ''}. Clique para desfazer a perda.`}
+                                  onClick={() => desfazerPerda(l)}
+                                >
+                                  {mesCurto(l.competencia)} · {valorTexto(l.perda)} · perda
+                                </button>
+                              ) : (
+                                <button
+                                  key={l.competencia}
+                                  className="cursor-pointer rounded-md bg-rose-50 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100"
+                                  title="Marcar como recebido"
+                                  onClick={() => setRecebendo([l])}
+                                >
+                                  {mesCurto(l.competencia)} · {valorTexto(l.aberto)}
+                                </button>
+                              ),
+                            )}
                           </div>
                         </td>
                         <td className="px-2 py-2.5 whitespace-nowrap text-slate-600">{formatarData(i.maisAntigo)}</td>
                         <td className={`px-2 py-2.5 text-right font-semibold tabular-nums ${i.diasAtraso > 30 ? 'text-rose-600' : 'text-amber-700'}`}>
                           {i.diasAtraso}
                         </td>
-                        <td className="py-2.5 pr-5 pl-2 text-right font-bold whitespace-nowrap text-rose-600 tabular-nums">{valorTexto(i.total)}</td>
+                        <td className="px-2 py-2.5 text-right font-bold whitespace-nowrap text-rose-600 tabular-nums">{valorTexto(i.total)}</td>
+                        <td className="py-2.5 pr-5 pl-2 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              className="btn-secondary btn-sm"
+                              disabled={!i.linhas.some((l) => l.aberto > 0)}
+                              onClick={() => setPerdendo(i.linhas.filter((l) => l.aberto > 0))}
+                              title="Lançar os meses em atraso como perda (não serão recebidos)"
+                            >
+                              <Ban className="h-3.5 w-3.5" />
+                              Perda
+                            </button>
+                            <button
+                              className={`btn-secondary btn-sm whitespace-nowrap ${copiada === i.cliente.id ? 'text-emerald-700' : 'hover:text-brand-700'}`}
+                              onClick={() => copiarMensagem(i)}
+                              title="Copiar mensagem para informar a suspensão das atividades (meses, valores e débito total)"
+                            >
+                              {copiada === i.cliente.id ? <Check className="h-3.5 w-3.5" /> : <ClipboardCopy className="h-3.5 w-3.5" />}
+                              {copiada === i.cliente.id ? 'Copiada' : 'Copiar mensagem'}
+                            </button>
+                            {botaoSuspender(i.cliente)}
+                          </div>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -1041,7 +1407,8 @@ export function Honorarios({ session }: { session: Session }) {
                                 ))}
                               </div>
                             </td>
-                            <td className="py-2.5 pr-5 pl-2 text-right font-bold whitespace-nowrap text-rose-600 tabular-nums">{valorTexto(g.total)}</td>
+                            <td className="px-2 py-2.5 text-right font-bold whitespace-nowrap text-rose-600 tabular-nums">{valorTexto(g.total)}</td>
+                            <td className="py-2.5 pr-5 pl-2 text-right">{botaoSuspender(c)}</td>
                           </tr>
                         )
                       })}
@@ -1130,6 +1497,28 @@ export function Honorarios({ session }: { session: Session }) {
           onAlterado={carregar}
         />
       )}
+      {perdendo && (
+        <MarcarPerda
+          linhas={perdendo}
+          onClose={() => setPerdendo(null)}
+          onSalvo={() => {
+            setPerdendo(null)
+            setSelecao(new Set())
+            carregar()
+          }}
+        />
+      )}
+      {recebendoLote && (
+        <ReceberLote
+          linhas={todas}
+          mesInicial={mes}
+          onClose={() => setRecebendoLote(false)}
+          onSalvo={() => {
+            setRecebendoLote(false)
+            carregar()
+          }}
+        />
+      )}
       {recebendo && (
         <MarcarRecebido
           linhas={recebendo}
@@ -1197,9 +1586,19 @@ export function Honorarios({ session }: { session: Session }) {
       {importandoInad && (
         <ImportarInadimplencia desde={desdeInad} honorarioNoMes={honorarioNoMes} onClose={() => setImportandoInad(false)} onSalvo={carregar} />
       )}
+      {informandoAnteriores && (
+        <MesesAnteriores
+          clientes={todosClientes}
+          estado={estadoDoMes}
+          cfg={cfg}
+          onClose={() => setInformandoAnteriores(false)}
+          onSalvo={carregar}
+        />
+      )}
       {importando && (
         <ImportarExtrato
           abertos={abertos}
+          recebidos={recebidosLinhas}
           usados={usados}
           clientes={clientes}
           comHonorario={new Set(hons.map((h) => h.cliente_id))}

@@ -6,6 +6,7 @@ import { Link } from '../lib/rotas'
 import { comRetentativa } from '../lib/retentar'
 import { Section } from '../components/ui'
 import { extrairCodigos, formatarCnae, gerarObjetoSocial, OPCOES_PADRAO, type AtividadeCnae, type OpcoesObjeto } from './gerador'
+import { NomeFerramenta } from '../portal/NomeFerramenta'
 
 interface ObjetoSalvo {
   id: string
@@ -214,9 +215,9 @@ export function ObjetoSocial({ session }: { session: Session }) {
             <Link para="/d/societario" className="hover:underline">
               Societário
             </Link>{' '}
-            · Gerador de Objeto Social
+            · <NomeFerramenta padrao="Gerador de Objeto Social" />
           </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Gerador de Objeto Social</h1>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Gerador de Objeto Social" /></h1>
           <p className="mt-1 text-sm text-white/60">Informe os CNAEs e receba a cláusula do objeto social pronta para o contrato social ou a alteração.</p>
         </div>
       </div>

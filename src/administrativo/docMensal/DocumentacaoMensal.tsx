@@ -35,6 +35,7 @@ import {
   type ClienteEmail,
   type ModeloEmail,
 } from './modelo'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 const CHAVE_URL = 'doc_mensal_script_url'
 const CHAVE_MODELO = 'doc_mensal_modelo'
@@ -216,9 +217,9 @@ export function DocumentacaoMensal({ session }: { session: Session }) {
             <Link para="/d/administrativo" className="hover:underline">
               Administrativo
             </Link>{' '}
-            · Documentação Mensal
+            · <NomeFerramenta padrao="E-mail da Documentação Mensal" />
           </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">E-mail da Documentação Mensal</h1>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="E-mail da Documentação Mensal" /></h1>
           <p className="mt-1 text-sm text-white/60">
             Todo dia 1º: um único e-mail para {modelo.para}, com os clientes (menos os encerrados) em cópia oculta, enviado pelo seu Gmail.
           </p>

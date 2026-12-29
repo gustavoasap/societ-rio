@@ -39,6 +39,30 @@ export function MensalidadesParceiro({
   // Só dá para zerar o mês de quem ainda não pagou
   const zeraveis = ord.filter((l) => !l.mensal?.recebido_em && l.valor > 0)
   const zerados = ord.filter(semMensalidade)
+  const recebidos = ord.filter((l) => l.mensal?.recebido_em)
+
+  /** Desfaz o recebimento (volta a ficar em aberto) para corrigir data ou valor informados errado. */
+  async function desfazerRecebidos(ls: Linha[]) {
+    if (!ls.length) return
+    const quem = ls.length === 1 ? ls[0].cliente.razao_social : `${ls.length} cliente(s) da ${nome}`
+    if (!confirm(`Desfazer o recebimento de ${quem} em ${nomeMes(mes)}? O honorário volta a ficar em aberto.`)) return
+    setSalvando(true)
+    setErro('')
+    const falhas: string[] = []
+    for (const l of ls) {
+      const { error } = await salvarMensal(l.cliente.id, mes, {
+        recebido_em: null,
+        valor_recebido: null,
+        origem: null,
+        extrato_id: null,
+        extrato_descricao: null,
+      })
+      if (error) falhas.push(`${l.cliente.razao_social}: ${error.message}`)
+    }
+    setSalvando(false)
+    if (falhas.length) setErro(`Não foi possível desfazer: ${falhas.join('; ')}`)
+    onAlterado()
+  }
 
   async function marcarSem(ls: Linha[], sem: boolean) {
     if (!ls.length) return
@@ -116,6 +140,12 @@ export function MensalidadesParceiro({
               Voltar a cobrar este mês
             </button>
           )}
+          {recebidos.length > 0 && (
+            <button className="btn-secondary" disabled={salvando} onClick={() => desfazerRecebidos(recebidos)} title="Volta todos os recebidos do mês para em aberto">
+              <RotateCcw className="h-4 w-4" />
+              Desfazer {recebidos.length} recebido(s)
+            </button>
+          )}
           <button className="btn-secondary" onClick={onClose}>
             Fechar
           </button>
@@ -191,6 +221,16 @@ export function MensalidadesParceiro({
                       disabled={salvando}
                       onClick={() => marcarSem([l], false)}
                       title="Voltar a cobrar este mês"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Desfazer
+                    </button>
+                  ) : l.mensal?.recebido_em ? (
+                    <button
+                      className="btn-secondary px-2.5 py-1 text-xs"
+                      disabled={salvando}
+                      onClick={() => desfazerRecebidos([l])}
+                      title={`Desfazer o recebimento${l.mensal.origem === 'extrato' ? ' (veio do extrato)' : ''} para corrigir`}
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                       Desfazer

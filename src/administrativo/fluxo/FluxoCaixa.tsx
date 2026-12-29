@@ -15,6 +15,7 @@ import { Orcamento } from './Orcamento'
 import { Faturamento } from './Faturamento'
 import { Simulador } from './Simulador'
 import { Select } from '../../components/ui'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 type Aba = 'geral' | 'projecao' | 'movimentos' | 'recorrentes' | 'orcamento' | 'faturamento' | 'simulador'
 
@@ -102,9 +103,9 @@ export function FluxoCaixa({ session }: { session: Session }) {
               <Link para="/d/administrativo" className="hover:underline">
                 Administrativo
               </Link>{' '}
-              · Fluxo de Caixa
+              · <NomeFerramenta padrao="Fluxo de Caixa - Receitas e Despesas" />
             </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Fluxo de Caixa - Receitas e Despesas</h1>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Fluxo de Caixa - Receitas e Despesas" /></h1>
             <p className="mt-1 text-sm text-white/60">Tudo que entra e sai das contas da ASAP, o caixa livre de verdade e a projeção para decidir contratações, aportes e pagamentos.</p>
           </div>
           <div className="flex flex-wrap gap-2">

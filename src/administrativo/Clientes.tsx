@@ -74,6 +74,7 @@ import {
   type Vigente,
 } from './tipos'
 import { CampoData } from '../components/CampoData'
+import { NomeFerramenta } from '../portal/NomeFerramenta'
 
 type Aba = 'painel' | 'ativos' | 'suspensos' | 'inativos'
 type Ordem = 'codigo' | 'razao_social' | 'honorario' | 'data_assinatura'
@@ -583,9 +584,9 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
               <Link para={espelho ? '/d/societario' : '/d/administrativo'} className="hover:underline">
                 {espelho ? 'Societário' : 'Administrativo'}
               </Link>{' '}
-              · Base de Clientes
+              · <NomeFerramenta padrao="Base de Clientes" />
             </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Base de Clientes</h1>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Base de Clientes" /></h1>
             <p className="mt-1 text-sm text-white/60">
               {espelho
                 ? 'Espelho da Base de Clientes do Administrativo (somente leitura): cadastro, sócios, documentos e implantação.'

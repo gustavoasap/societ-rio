@@ -19,6 +19,7 @@ import {
   type Legalizacao as RegistroLegalizacao,
   type Tfe,
 } from './tipos'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 // Cores das caixas de seleção de status na lista
 const COR_SELECT: Record<string, string> = {
@@ -151,9 +152,9 @@ export function Legalizacao({ session }: { session: Session }) {
             <Link para="/d/societario" className="hover:underline">
               Societário
             </Link>{' '}
-            · Controle Legalização
+            · <NomeFerramenta padrao="Controle Legalização" />
           </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">Controle Legalização</h1>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="Controle Legalização" /></h1>
           <p className="mt-1 text-sm text-white/60">Procuração, licenciamento, inscrições estadual e municipal e TFE/TFLF das empresas da Base de Clientes.</p>
         </div>
       </div>

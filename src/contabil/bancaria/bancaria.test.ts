@@ -368,6 +368,9 @@ describe('exportação', () => {
       exportado_em: null,
       vinculos: [],
       desconsiderado: false,
+      obs_cliente: '',
+      obs_cliente_em: null,
+      link_id: null,
       ...p,
     })
     const linhas = linhasExportacao(

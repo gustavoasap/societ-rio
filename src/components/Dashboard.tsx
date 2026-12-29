@@ -44,6 +44,7 @@ import {
   UserRound,
   Wallet,
 } from 'lucide-react'
+import { NomeFerramenta } from '../portal/NomeFerramenta'
 
 const CORES_SELECT: Record<string, string> = {
   aguardando_caucao: 'border-rose-200 bg-rose-50 text-rose-700 hover:border-rose-300',
@@ -323,7 +324,7 @@ export function Dashboard({ session }: { session: Session }) {
               <Link para="/d/societario" className="hover:underline">
                 Societário
               </Link>{' '}
-              · {hoje}
+              · <NomeFerramenta padrao="Processos Societários" /> · {hoje}
             </p>
             <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">
               {saudacao()}, {nomeExibicao}!

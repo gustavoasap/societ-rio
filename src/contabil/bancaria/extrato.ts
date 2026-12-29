@@ -655,3 +655,15 @@ function tabelaHtml(html: string): string[][] {
       .trim()
   return [...html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)].map((m) => [...m[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((c) => tirar(c[1])))
 }
+
+const digitos = (s: string) => s.replace(/\D/g, '').replace(/^0+/, '')
+
+/** A conta bancária cadastrada é a do extrato? (mesmo banco, quando os dois têm; conta com ou sem dígito) */
+export function contaCombina(c: { banco_codigo: string; conta: string }, lido: Pick<ExtratoLido, 'banco' | 'conta'>) {
+  if (lido.banco && c.banco_codigo && c.banco_codigo !== lido.banco.codigo) return false
+  const a = digitos(c.conta)
+  const b = digitos(lido.conta)
+  if (!a || !b) return false
+  // com ou sem dígito verificador
+  return a === b || a.startsWith(b) || b.startsWith(a) || a.slice(0, -1) === b || b.slice(0, -1) === a
+}

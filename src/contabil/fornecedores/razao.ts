@@ -24,6 +24,22 @@ export interface RazaoLido {
   saldoFinal: number | null
   contas: string[]
   avisos: string[]
+  /** Período escrito no cabeçalho do razão ("01/07/2026 a 31/07/2026"), quando houver. */
+  periodo: { ini: string; fim: string } | null
+}
+
+/** Período do cabeçalho: as duas primeiras datas dd/mm/aaaa ligadas por "a", "até" ou "-". */
+export function periodoDoRazao(celulas: Celula[][]): { ini: string; fim: string } | null {
+  const topo = celulas
+    .slice(0, 15)
+    .map((l) => l.map((v) => (v === null || v === undefined ? '' : String(v))).join(' '))
+    .join(' ')
+  const m = topo.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s*(?:a|até|ate|-|–)\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i)
+  if (!m) return null
+  const iso = (d: string, mm: string, a: string) => `${a}-${mm.padStart(2, '0')}-${d.padStart(2, '0')}`
+  const ini = iso(m[1], m[2], m[3])
+  const fim = iso(m[4], m[5], m[6])
+  return ini <= fim ? { ini, fim } : null
 }
 
 export const normalizar = (s: unknown) =>
@@ -351,7 +367,7 @@ export function lerRazao(celulas: Celula[][]): RazaoLido {
 
   const saldoAnterior = saPorConta.size ? r2([...saPorConta.values()].reduce((s, v) => s + v, 0)) : null
   if (saldoFinal === null && ultimoSaldo !== null && contas.length <= 1) saldoFinal = ultimoSaldo
-  const r = { lancs, saldoAnterior, saldoFinal: saldoFinal === null ? null : r2(saldoFinal), contas, avisos }
+  const r = { lancs, saldoAnterior, saldoFinal: saldoFinal === null ? null : r2(saldoFinal), contas, avisos, periodo: periodoDoRazao(celulas) }
   conferirSaldo(r)
   return r
 }
@@ -394,7 +410,7 @@ function lerSemCabecalho(celulas: Celula[][]): RazaoLido {
   }
   if (!lancs.length) throw new Error('Não encontrei lançamentos no arquivo. Envie o razão da conta de fornecedores com as colunas Data, Histórico, Débito, Crédito e Saldo.')
   avisos.push('Cabeçalho não reconhecido: o lado (débito/crédito) foi deduzido do D/C ou da variação do saldo. Confira alguns lançamentos.')
-  const r = { lancs, saldoAnterior, saldoFinal: ant, contas: [], avisos }
+  const r = { lancs, saldoAnterior, saldoFinal: ant, contas: [], avisos, periodo: periodoDoRazao(celulas) }
   conferirSaldo(r)
   return r
 }

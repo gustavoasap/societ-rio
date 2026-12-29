@@ -34,6 +34,7 @@ import {
   type Passo,
   type TipoEvento,
 } from './eventos'
+import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
 type Cliente = ClienteBase & { id: string; codigo: number; status: string }
 
@@ -1088,9 +1089,9 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
         <div className="relative w-full max-w-none px-3 pt-4 sm:px-4 md:px-6 lg:px-8">
           <p className="text-sm font-medium text-cyan-300">
             <Link para="/" className="hover:underline">Página inicial</Link> ›{' '}
-            <Link para="/d/pessoal" className="hover:underline">Departamento Pessoal</Link> · eSocial sem movimento
+            <Link para="/d/pessoal" className="hover:underline">Departamento Pessoal</Link> · <NomeFerramenta padrao="eSocial sem movimento" />
           </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">eSocial sem movimento</h1>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"><NomeFerramenta padrao="eSocial sem movimento" /></h1>
           <p className="mt-1 text-sm text-white/60">
             S-1000 e S-1005 a partir do mês de abertura e o S-1299 de todos os meses até o mês anterior, com a transmissão da DCTFWeb, assinados com o certificado da ASAP. Dados lidos da Base de Clientes.
           </p>

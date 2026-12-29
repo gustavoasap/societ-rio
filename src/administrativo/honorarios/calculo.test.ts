@@ -14,9 +14,12 @@ import {
   type ClienteHon,
   type ConfigHon,
   type HonorarioBase,
+  type Mensal,
   suspensoNoMes,
+  sugestoesSuspensao,
+  ultimoDiaDoMes,
 } from './calculo'
-import { lerCsv, lerOfx, nomeNaDescricao, sugerir } from './extrato'
+import { inconsistencias, lerCsv, lerOfx, nomeNaDescricao, sugerir } from './extrato'
 
 const cfg: ConfigHon = { inicio: '2026-10-01', dia_vencimento: 10, vence_mes_seguinte: false, tarifa_boleto: 0, inadimplencia_desde: '2026-10-01' }
 const cli = (o: Partial<ClienteHon> = {}): ClienteHon => ({
@@ -176,6 +179,104 @@ describe('extrato', () => {
   })
 })
 
+describe('cliente inativo', () => {
+  it('entra no controle até o mês da baixa, inclusive', () => {
+    const c = cli({ status: 'encerrado', data_encerramento: '2026-11-15' })
+    const hs = [hon({ vigencia_fim: '2026-11-15' })]
+    expect(linhaDoMes(c, hs, null, '2026-10', cfg, '2026-12-23')?.valor).toBe(500)
+    expect(linhaDoMes(c, hs, null, '2026-11', cfg, '2026-12-23')?.valor).toBe(500)
+    expect(linhaDoMes(c, hs, null, '2026-12', cfg, '2026-12-23')).toBeNull()
+    expect(linhaDoMes(cli({ status: 'encerrado', data_encerramento: null }), hs, null, '2026-10', cfg, '2026-12-23')).toBeNull()
+  })
+})
+
+describe('perda', () => {
+  const mensal = (x: Partial<Mensal>): Mensal => ({
+    cliente_id: 'c1',
+    competencia: '2026-09-01',
+    valor_ajustado: null,
+    motivo_ajuste: null,
+    recebido_em: null,
+    valor_recebido: null,
+    origem: null,
+    extrato_id: null,
+    extrato_descricao: null,
+    observacao: null,
+    ...x,
+  })
+  it('honorário lançado como perda sai do em aberto e da inadimplência', () => {
+    const l = linhaDoMes(cli(), [hon()], mensal({ perda_em: '2026-12-20', perda_motivo: 'encerrou' }), '2026-09', cfg, '2026-12-23')!
+    expect(l).toMatchObject({ situacao: 'perda', aberto: 0, perda: 500, recebido: 0 })
+    expect(inadimplentes([l], '2026-12-23')).toHaveLength(0)
+    const comPerdas = inadimplentes([l], '2026-12-23', undefined, true)
+    expect(comPerdas).toHaveLength(1)
+    expect(comPerdas[0]).toMatchObject({ total: 500, perda: 500 })
+    expect(resumoDoMes([l], '2026-09', '2026-12-23')).toMatchObject({ aberto: 0, atrasado: 0, perda: 500 })
+  })
+  it('recebido em parte: a perda é só o que faltava', () => {
+    const l = linhaDoMes(cli(), [hon()], mensal({ recebido_em: '2026-09-10', valor_recebido: 200, perda_em: '2026-12-20' }), '2026-09', cfg, '2026-12-23')!
+    expect(l).toMatchObject({ situacao: 'perda', recebido: 200, perda: 300, aberto: 0 })
+  })
+  it('recebido inteiro: a marca de perda não tem efeito', () => {
+    const l = linhaDoMes(cli(), [hon()], mensal({ recebido_em: '2026-09-10', valor_recebido: 500, perda_em: '2026-12-20' }), '2026-09', cfg, '2026-12-23')!
+    expect(l).toMatchObject({ situacao: 'recebido', perda: 0 })
+  })
+})
+
+describe('início dos serviços', () => {
+  it('antes do início dos serviços não há mensalidade (salvo valor ajustado ou recebido)', () => {
+    const c = cli({ data_inicio_servicos: '2026-07-01', data_abertura: '2022-10-27' })
+    const hs = [hon({ valor: 1080, vigencia_inicio: '2022-11-01' })]
+    expect(linhaDoMes(c, hs, null, '2026-06', cfg, '2026-12-23')).toBeNull()
+    expect(linhaDoMes(c, hs, null, '2026-07', cfg, '2026-12-23')?.valor).toBe(1080)
+  })
+})
+
+describe('inconsistências do extrato', () => {
+  const hoje = '2026-11-12'
+  const nov = linhaDoMes(cli(), [hon()], null, '2026-11', cfg, hoje)!
+  const out = linhaDoMes(
+    cli(),
+    [hon()],
+    { cliente_id: 'c1', competencia: '2026-10-01', valor_ajustado: null, motivo_ajuste: null, recebido_em: '2026-10-09', valor_recebido: 500, origem: 'extrato', extrato_id: 'x0', extrato_descricao: 'PIX MARIA STORE', observacao: null },
+    '2026-10',
+    cfg,
+    hoje,
+  )!
+  const porChave = new Map([['c1|2026-11', nov]])
+  const lanc = (id: string, data: string, valor = 500) => ({ id, data, valor, descricao: `PIX MARIA STORE ${id}` })
+  const c = { ...cli(), status: 'assinado' }
+  it('dois créditos marcados para o mesmo honorário, com empresa, data e lançamento', () => {
+    const r = inconsistencias(
+      [
+        { lancamento: lanc('a', '2026-11-05'), cliente: c, chave: 'c1|2026-11', marcado: true, nivel: 'ok', motivo: 'Cliente e valor conferem' },
+        { lancamento: lanc('b', '2026-11-09'), cliente: c, chave: 'c1|2026-11', marcado: true, nivel: 'ok', motivo: 'Escolhido à mão' },
+      ],
+      { porChave, recebidos: [out] },
+    )
+    expect(r).toHaveLength(1)
+    expect(r[0]).toMatchObject({ tipo: 'duplicado', competencia: '2026-11', indices: [0, 1] })
+    expect(r[0].cliente?.razao_social).toBe('MARIA STORE COMERCIO LTDA')
+    expect(r[0].detalhe).toContain('05/11/2026')
+    expect(r[0].detalhe).toContain('09/11/2026')
+  })
+  it('crédito sem honorário em aberto mostra o outro crédito e o já recebido; já importado mostra onde', () => {
+    const r = inconsistencias(
+      [
+        { lancamento: lanc('a', '2026-11-05'), cliente: c, chave: 'c1|2026-11', marcado: true, nivel: 'ok', motivo: '' },
+        { lancamento: lanc('b', '2026-11-09'), cliente: c, chave: '', marcado: false, nivel: 'advertencia', motivo: 'Cliente sem honorário em aberto' },
+        { lancamento: lanc('x0', '2026-10-09'), cliente: null, chave: '', marcado: false, nivel: 'info', motivo: 'Já importado antes' },
+        { lancamento: lanc('z', '2026-11-09', 77), cliente: null, chave: '', marcado: false, nivel: 'advertencia', motivo: 'Pagador não encontrado na base de clientes' },
+      ],
+      { porChave, recebidos: [out] },
+    )
+    expect(r.map((x) => x.tipo)).toEqual(['ja_recebido', 'sem_cliente', 'ja_importado'])
+    expect(r[0].detalhe).toMatch(/05\/11\/2026.*honorário de nov\/26/)
+    expect(r[0].detalhe).toMatch(/out\/26 em 09\/10\/2026/)
+    expect(r[2].detalhe).toMatch(/MARIA STORE COMERCIO LTDA, honorário de out\/26, recebido em 09\/10\/2026/)
+  })
+})
+
 describe('reajuste', () => {
   it('índice + adicional e arredondamento', async () => {
     const { novoValor, arredondar } = await import('./reajuste')
@@ -316,5 +417,33 @@ describe('cliente suspenso', () => {
     expect(suspensoNoMes(c, '2026-07')).toBe(true)
     expect(suspensoNoMes(c, '2026-09')).toBe(true)
     expect(suspensoNoMes({ suspenso_em: null }, '2026-07')).toBe(false)
+  })
+})
+
+describe('suspensão por inadimplência', () => {
+  it('suspenso no último dia do mês: o mês ainda é cobrado', () => {
+    const c = { suspenso_em: '2026-11-30' }
+    expect(suspensoNoMes(c, '2026-11')).toBe(false)
+    expect(suspensoNoMes(c, '2026-12')).toBe(true)
+    expect(suspensoNoMes({ suspenso_em: '2026-02-28' }, '2026-02')).toBe(false)
+    expect(suspensoNoMes({ suspenso_em: '2026-11-15' }, '2026-11')).toBe(true)
+    expect(ultimoDiaDoMes('2028-02')).toBe('2028-02-29')
+  })
+  it('sugere com 2+ meses em atraso, sem contar o mês atual', () => {
+    const hoje = '2026-12-23'
+    const hs = [hon()]
+    const linhas = ['2026-11', '2026-12'].map((m) => linhaDoMes(cli(), hs, null, m, { ...cfg, inadimplencia_desde: '2026-11-01' }, hoje)!)
+    const inad = inadimplentes(linhas, hoje, '2026-11-01')
+    // Só novembro (dezembro é o mês atual): não sugere
+    expect(sugestoesSuspensao(inad, [], '2026-12').size).toBe(0)
+    // Com outubro da planilha importada: sugere, suspensão em 30/11
+    const s = sugestoesSuspensao(inad, [{ cliente_id: 'c1', competencia: null, vencimento: '2026-10-10' }], '2026-12').get('c1')
+    expect(s).toMatchObject({ meses: ['2026-10', '2026-11'], ultimoMes: '2026-11', data: '2026-11-30' })
+    // Só da planilha
+    const so = sugestoesSuspensao([], [
+      { cliente_id: 'c2', competencia: '2026-08-01', vencimento: null },
+      { cliente_id: 'c2', competencia: '2026-09-01', vencimento: null },
+    ], '2026-12').get('c2')
+    expect(so?.data).toBe('2026-09-30')
   })
 })
