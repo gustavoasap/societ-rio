@@ -23,6 +23,7 @@ import {
   type MesDaNota,
   type TipoConta,
 } from './anteriores'
+import { conciliarContaAzul, ehContaAzul, lerLinhasContaAzul, type LinhaContaAzul } from './contaAzul'
 import { mesCurto, nomeMes, valorTexto } from './util'
 
 type Aba = 'razao' | 'nfse' | 'sistema'
@@ -31,9 +32,9 @@ type Aba = 'razao' | 'nfse' | 'sistema'
 type Registro = { cliente_id: string; competencia: string } & Record<string, unknown>
 
 const ABAS: { id: Aba; label: string; icone: typeof BookOpen }[] = [
+  { id: 'sistema', label: 'Relatório do sistema (Conta Azul)', icone: FileSpreadsheet },
   { id: 'razao', label: 'Razão contábil', icone: BookOpen },
   { id: 'nfse', label: 'XML das NFS-e', icone: FileCode2 },
-  { id: 'sistema', label: 'Relatório do sistema', icone: FileSpreadsheet },
 ]
 
 const NOMES_FONTE: Record<Aba, string> = { razao: 'Razão contábil', nfse: 'XML das NFS-e', sistema: 'relatório do sistema' }
@@ -87,7 +88,7 @@ export function MesesAnteriores({
   onClose: () => void
   onSalvo: () => void
 }) {
-  const [aba, setAba] = useState<Aba>('razao')
+  const [aba, setAba] = useState<Aba>('sistema')
   const [erro, setErro] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const [salvando, setSalvando] = useState(false)
@@ -105,6 +106,8 @@ export function MesesAnteriores({
   const [lido, setLido] = useState<LidoFontes | null>(null)
   const [itensXml, setItensXml] = useState<ItemXml[] | null>(null)
   const [linhasRel, setLinhasRel] = useState<LinhaRelatorio[] | null>(null)
+  const [linhasCA, setLinhasCA] = useState<LinhaContaAzul[] | null>(null)
+  const [corrigirCA, setCorrigirCA] = useState(false)
   const [usarValorRel, setUsarValorRel] = useState(false)
   const [vinculos, setVinculos] = useState<Record<string, string>>(lerVinculos)
   const [lendo, setLendo] = useState(false)
@@ -119,6 +122,11 @@ export function MesesAnteriores({
     () => (aba === 'nfse' ? (itensXml ? lerNfseHonorarios(itensXml, refs, { mesDaNota, recebidaNaEmissao }) : null) : aba === 'razao' ? lido : lidoRel),
     [aba, itensXml, refs, mesDaNota, recebidaNaEmissao, lido, lidoRel],
   )
+  const planoCA = useMemo(
+    () => (aba === 'sistema' && linhasCA ? conciliarContaAzul(linhasCA, refs, estado, { corrigir: corrigirCA, vinculos }) : null),
+    [aba, linhasCA, refs, estado, corrigirCA, vinculos],
+  )
+  const semVinculo = planoCA?.semVinculo ?? lidoRel?.semVinculo ?? []
   const clientesOrdenados = useMemo(() => [...refs].sort((a, b) => a.razao_social.localeCompare(b.razao_social)), [refs])
 
   function vincular(nome: string, clienteId: string) {
@@ -131,6 +139,7 @@ export function MesesAnteriores({
     })
   }
   const plano = useMemo(() => {
+    if (planoCA) return planoCA
     if (!lidoAtual || !lidoAtual.meses.length) return null
     const p = planejar({
       faturados: lidoAtual.faturados,
@@ -142,7 +151,8 @@ export function MesesAnteriores({
       tolerancia: Math.max(0.01, Number(cfg.tarifa_boleto ?? 0)),
     })
     return { itens: p.itens, ignorados: [...lidoAtual.ignorados, ...p.ignorados] }
-  }, [lidoAtual, estado, cfg.tarifa_boleto, nomeCliente])
+  }, [planoCA, lidoAtual, estado, cfg.tarifa_boleto, nomeCliente])
+  const mesesLidos = planoCA?.meses ?? lidoAtual?.meses ?? []
 
   function trocarAba(a: Aba) {
     setAba(a)
@@ -153,6 +163,7 @@ export function MesesAnteriores({
     setLido(null)
     setItensXml(null)
     setLinhasRel(null)
+    setLinhasCA(null)
     setVerIgnorados(false)
   }
 
@@ -161,9 +172,13 @@ export function MesesAnteriores({
     setFeito(null)
     setLendo(true)
     try {
-      const ls = lerLinhasRelatorio(await lerArquivoRazao(f))
-      if (!ls.length) throw new Error('Não encontrei honorários no relatório.')
+      const celulas = await lerArquivoRazao(f)
+      const contaAzul = ehContaAzul(celulas) ? lerLinhasContaAzul(celulas) : null
+      const ls = contaAzul ? null : lerLinhasRelatorio(celulas)
+      if (!(contaAzul ?? ls)?.length) throw new Error('Não encontrei honorários no relatório.')
       setArquivo(f.name)
+      setCorrigirCA(false)
+      setLinhasCA(contaAzul)
       setLinhasRel(ls)
     } catch (e) {
       setErro(`Não foi possível ler o relatório: ${e instanceof Error ? e.message : e}`)
@@ -265,7 +280,7 @@ export function MesesAnteriores({
 
   return (
     <Modal
-      title="Importar Razão / NFS-e / relatório do sistema"
+      title="Importar relatório do sistema / Razão / NFS-e"
       subtitulo="Faturado e recebido de cada cliente em vários meses de uma vez. Só entra o que o cliente devia no mês. Para um mês só, escolha o mês em Honorários do mês."
       onClose={onClose}
       largura="max-w-6xl"
@@ -389,18 +404,27 @@ export function MesesAnteriores({
         <div className="flex flex-wrap items-end gap-3">
           <div className="max-w-sm space-y-2 text-sm text-slate-600">
             <p className="text-xs">
-              Relação Analítica do sistema de cobrança. Cada linha <b>com Data Pagto</b> dá baixa no mês do &quot;ref: MM/AAAA&quot; do histórico, nessa data.
-              Linhas sem data de pagamento não mudam nada. Mês já recebido no controle fica de fora (não duplica).
+              No Conta Azul, exporte a <b>Visão Contas a Receber</b> e escolha o arquivo aqui, sem alterar nada. O cliente é ligado pelo CNPJ e cada parcela
+              recebida dá baixa no mês da competência, com a <b>data do último pagamento</b> e o valor pago (sem descontar a tarifa do boleto). O que está em
+              aberto não muda, e mês já recebido não duplica. A Relação Analítica (Razão Social, Data Pagto) também é aceita.
             </p>
-            <label className="flex cursor-pointer items-center gap-2">
-              <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={usarValorRel} onChange={(e) => setUsarValorRel(e.target.checked)} />
-              Usar o valor do relatório como honorário do mês (ajusta quando diferente da Base)
-            </label>
+            {planoCA && (planoCA.divergencias > 0 || corrigirCA) && (
+              <label className="flex cursor-pointer items-center gap-2">
+                <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={corrigirCA} onChange={(e) => setCorrigirCA(e.target.checked)} />
+                Corrigir também {planoCA.divergencias} já recebido(s) no portal com data ou valor diferente
+              </label>
+            )}
+            {linhasRel && (
+              <label className="flex cursor-pointer items-center gap-2">
+                <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={usarValorRel} onChange={(e) => setUsarValorRel(e.target.checked)} />
+                Usar o valor do relatório como honorário do mês (ajusta quando diferente da Base)
+              </label>
+            )}
           </div>
           <label className="flex flex-1 cursor-pointer flex-col items-center gap-1 rounded-2xl border-2 border-dashed border-slate-300 bg-white p-4 text-center hover:border-brand-400">
             <FileUp className="h-6 w-6 text-brand-500" />
-            <span className="text-sm font-semibold text-slate-700">{lendo ? 'Lendo...' : arquivo ? `Arquivo: ${arquivo} (clique para trocar)` : 'Escolher o relatório (.xlsx)'}</span>
-            <span className="text-xs text-slate-500">Colunas Razão Social, Histórico, Vencimento, Data Pagto e valor. O cliente é ligado pelo nome.</span>
+            <span className="text-sm font-semibold text-slate-700">{lendo ? 'Lendo...' : arquivo ? `Arquivo: ${arquivo} (clique para trocar)` : 'Escolher o relatório (.xls ou .xlsx)'}</span>
+            <span className="text-xs text-slate-500">Visão Contas a Receber do Conta Azul ou Relação Analítica do sistema de cobrança.</span>
             <input
               type="file"
               accept=".xlsx,.csv,.xls,.htm,.html"
@@ -415,15 +439,15 @@ export function MesesAnteriores({
         </div>
       )}
 
-      {lidoRel && lidoRel.semVinculo.length > 0 && (
+      {semVinculo.length > 0 && (
         <div className="rounded-2xl bg-amber-50 p-3 ring-1 ring-amber-200">
           <p className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-amber-800">
             <Link2 className="h-4 w-4" />
-            {lidoRel.semVinculo.filter((x) => !x.vinculado).length} nome(s) do relatório sem cliente certo na Base: escolha o cliente (fica guardado para os
+            {semVinculo.filter((x) => !x.vinculado).length} nome(s) do relatório sem cliente certo na Base: escolha o cliente (fica guardado para os
             próximos relatórios)
           </p>
           <div className="grid gap-2 sm:grid-cols-2">
-            {lidoRel.semVinculo.map((s) => (
+            {semVinculo.map((s) => (
               <label key={s.nome} className="block">
                 <span className="mb-0.5 block truncate text-xs font-semibold text-slate-600" title={s.nome}>
                   {s.nome}
@@ -450,11 +474,17 @@ export function MesesAnteriores({
       {plano && (
         <>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Cartao rotulo="Meses lidos" valor={`${mesCurto(lidoAtual!.meses[0])} a ${mesCurto(lidoAtual!.meses[lidoAtual!.meses.length - 1])}`} />
+            <Cartao rotulo="Meses lidos" valor={mesesLidos.length > 1 ? `${mesCurto(mesesLidos[0])} a ${mesCurto(mesesLidos[mesesLidos.length - 1])}` : mesCurto(mesesLidos[0])} />
             <Cartao rotulo="Faturado (devido)" valor={valorTexto(totalFat)} />
             <Cartao rotulo="Recebido" valor={valorTexto(totalRec)} cor="text-emerald-700" />
             <Cartao rotulo="Fora da regra" valor={String(plano.ignorados.length)} cor="text-slate-500" />
           </div>
+          {planoCA && (
+            <p className="rounded-xl bg-slate-50 px-4 py-2.5 text-sm text-slate-600 ring-1 ring-slate-200">
+              <b>{planoCA.itens.length}</b> para gravar · <b>{planoCA.conferidos}</b> já recebido(s) no portal com a mesma data e valor ·{' '}
+              <b>{planoCA.divergencias}</b> já recebido(s) com data ou valor diferente · <b>{planoCA.emAberto}</b> em aberto no sistema
+            </p>
+          )}
           <div className="max-h-[45vh] overflow-auto rounded-2xl bg-white ring-1 ring-slate-200/70">
             {!verIgnorados ? (
               <table className="w-full text-sm">
@@ -516,11 +546,17 @@ export function MesesAnteriores({
                 </tbody>
               </table>
             )}
-            {!verIgnorados && !plano.itens.length && <p className="p-8 text-center text-sm text-slate-400">Nada devido pelos clientes nesses lançamentos.</p>}
+            {!verIgnorados && !plano.itens.length && <p className="p-8 text-center text-sm text-slate-400">{planoCA ? 'Nenhuma baixa nova neste relatório.' : 'Nada devido pelos clientes nesses lançamentos.'}</p>}
           </div>
           <p className="text-xs text-slate-500">
-            Faturado diferente da Base vira valor ajustado do mês (em laranja). Cada recebimento paga o mês indicado ou o mais antigo em aberto até o mês do
-            recebimento; diferença até a tarifa do boleto ({valorTexto(Number(cfg.tarifa_boleto ?? 0))}) conta como recebido integral.
+            Faturado diferente da Base vira valor ajustado do mês (em laranja).
+            {!planoCA && (
+              <>
+                {' '}
+                Cada recebimento paga o mês indicado ou o mais antigo em aberto até o mês do recebimento; diferença até a tarifa do boleto (
+                {valorTexto(Number(cfg.tarifa_boleto ?? 0))}) conta como recebido integral.
+              </>
+            )}
           </p>
         </>
       )}
