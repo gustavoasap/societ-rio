@@ -203,6 +203,13 @@ describe('plano de envio', () => {
     ]
     expect(proximoPasso('2026-12-01', t, hoje)).toEqual({ acao: 'em_dia' })
   })
+  it('empresa baixada: S-1299 só até o mês da baixa', () => {
+    const op = { tabelasJaEnviadas: true, encerradaEm: '2026-10-14' }
+    expect(proximoPasso('2026-09-01', [], hoje, op)).toEqual({ acao: 'enviar', tipo: 'S-1299', competencias: ['2026-09', '2026-10'] })
+    const feitos = ['2026-09-01', '2026-10-01'].map((competencia) => ({ tipo: 'S-1299' as const, competencia, status: 'processado' as const }))
+    expect(proximoPasso('2026-09-01', feitos, hoje, op)).toEqual({ acao: 'em_dia' })
+    expect(proximoPasso('2026-11-01', [], hoje, { encerradaEm: '2026-10-14' })).toEqual({ acao: 'em_dia' })
+  })
 })
 
 describe('validação do cadastro', () => {
