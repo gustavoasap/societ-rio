@@ -701,10 +701,10 @@ export function Honorarios({ session }: { session: Session }) {
             <button
               className="btn btn-sm bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20"
               onClick={() => setInformandoAnteriores(true)}
-              title="Faturado e recebido de vários meses de uma vez, pelo Razão contábil ou pelos XMLs das NFS-e"
+              title="Faturado e recebido de vários meses de uma vez, pelo relatório do Conta Azul, Razão contábil ou XMLs das NFS-e"
             >
               <BookOpen className="h-4 w-4" />
-              Importar Razão / NFS-e
+              Importar Conta Azul / Razão / NFS-e
             </button>
             <button className="btn-primary from-brand-500 to-cyan-500 shadow-cyan-500/30" onClick={() => setImportando(true)}>
               <FileUp className="h-4 w-4" />
