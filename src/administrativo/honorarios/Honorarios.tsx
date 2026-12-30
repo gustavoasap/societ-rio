@@ -123,6 +123,8 @@ export function Honorarios({ session }: { session: Session }) {
   const [erro, setErro] = useState<string | null>(null)
   const [busca, setBusca] = useState('')
   const [filtro, setFiltro] = useState('')
+  /** Tira da lista os meses de responsabilidade do parceiro (soma com o filtro de situação) */
+  const [semParceiro, setSemParceiro] = useState(false)
   // Avisos (sem honorário, inativos sem baixa...) ficam ocultos até clicar no botão "Avisos"
   const [verAvisos, setVerAvisos] = useState(() => localStorage.getItem('hon.verAvisos') === '1')
   const alternarAvisos = () =>
@@ -475,14 +477,15 @@ export function Honorarios({ session }: { session: Session }) {
     const t = busca.trim().toLowerCase()
     const dig = t.replace(/\D/g, '')
     return doMes.filter((l) => {
+      if (semParceiro && l.parceiro) return false
       if (filtro === 'aberto' && l.aberto <= 0) return false
-      if (filtro && filtro !== 'aberto' && l.situacao !== filtro) return false
-      if (filtro === 'ajustado') return l.ajustado
+      if (filtro === 'ajustado' && !l.ajustado) return false
+      if (filtro && filtro !== 'aberto' && filtro !== 'ajustado' && l.situacao !== filtro) return false
       if (!t) return true
       const c = l.cliente
       return c.razao_social.toLowerCase().includes(t) || String(c.codigo).padStart(3, '0').includes(t) || (dig.length >= 3 && (c.cnpj ?? '').includes(dig))
     })
-  }, [doMes, busca, filtro])
+  }, [doMes, busca, filtro, semParceiro])
 
   const pct = resumo.previsto ? Math.round((resumo.recebido / resumo.previsto) * 100) : 0
   const selecionadas = linhas.filter((l) => selecao.has(l.cliente.id) && l.aberto > 0 && !l.mensal?.recebido_em)
@@ -846,6 +849,17 @@ export function Honorarios({ session }: { session: Session }) {
                 <Wallet className="h-4 w-4" />
                 Só não recebidos
               </button>
+              {(porParceiro.length > 0 || semParceiro) && (
+                <button
+                  className={`btn ${semParceiro ? 'bg-violet-600 text-white hover:bg-violet-700' : 'btn-secondary'}`}
+                  onClick={() => setSemParceiro((v) => !v)}
+                  aria-pressed={semParceiro}
+                  title="Ocultar os honorários de responsabilidade do parceiro, recebidos ou não"
+                >
+                  <Handshake className="h-4 w-4" />
+                  Sem os do parceiro
+                </button>
+              )}
               {(nAvisos > 0 || confirmadosSem.length > 0) && (
                 <button
                   className={`btn ${verAvisos ? 'bg-rose-600 text-white hover:bg-rose-700' : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100'}`}
