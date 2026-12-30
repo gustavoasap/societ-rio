@@ -23,7 +23,7 @@ export async function marcarSemHonorario(clienteId: string, sem: boolean, motivo
 }
 
 /** Fecha o honorário vigente na data de encerramento (usado também pela lista). */
-export async function encerrarCliente(cliente: Cliente, data: string, motivo: MotivoEncerramento) {
+export async function encerrarCliente(cliente: Pick<Cliente, 'id'>, data: string, motivo: MotivoEncerramento) {
   if (!data) return 'Informe a data do encerramento.'
   const r1 = await supabase.from('adm_clientes').update({ status: 'encerrado', data_encerramento: data, motivo_encerramento: motivo }).eq('id', cliente.id)
   if (r1.error) return r1.error.message

@@ -18,6 +18,7 @@ import {
   Users,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
+import { CHAVE_MODELO, CHAVE_URL, chamarScript, lerConfig, LOGO_EMAIL as LOGO, paraBase64, salvarConfig } from '../gmail'
 import { Link } from '../../lib/rotas'
 import { Field, Modal, Section } from '../../components/ui'
 import {
@@ -37,12 +38,9 @@ import {
 } from './modelo'
 import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
-const CHAVE_URL = 'doc_mensal_script_url'
-const CHAVE_MODELO = 'doc_mensal_modelo'
 const CHAVE_ANEXO = 'doc_mensal_anexo_nome'
 const BUCKET = 'documentacao-mensal'
 const CAMINHO_ANEXO = 'anexo-padrao.pdf'
-const LOGO = '/logo-asap-email.png'
 
 const urlScriptValida = (url: string) => /^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[\w-]+\/exec$/.test(url.trim())
 
@@ -69,43 +67,6 @@ interface Envio {
   assunto: string
   anexo_nome: string | null
   data_limite: string | null
-}
-
-async function lerConfig(chave: string) {
-  const { data } = await supabase.from('adm_config').select('valor').eq('chave', chave).maybeSingle()
-  return (data?.valor as string | null) ?? null
-}
-
-async function salvarConfig(chave: string, valor: string | null) {
-  const { error } = await supabase.from('adm_config').upsert({ chave, valor, atualizado_em: new Date().toISOString() })
-  if (error) throw new Error(error.message)
-}
-
-async function paraBase64(blob: Blob) {
-  const bytes = new Uint8Array(await blob.arrayBuffer())
-  let bin = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(bin)
-}
-
-/** Chama o Apps Script (App da Web) com o login do portal. */
-async function chamarScript<T>(url: string, corpo: Record<string, unknown>): Promise<T & { ok: boolean; erro: string | null }> {
-  const { data } = await supabase.auth.getSession()
-  const token = data.session?.access_token
-  if (!token) throw new Error('Sessão expirada: entre no portal novamente.')
-  let r: Response
-  try {
-    // text/plain evita a verificação prévia (CORS) que o Apps Script não responde
-    r = await fetch(url, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token, ...corpo }) })
-  } catch {
-    throw new Error('Não consegui falar com o script do Gmail. Confira a implantação do App da Web (acesso "Qualquer pessoa") e a URL.')
-  }
-  const texto = await r.text()
-  try {
-    return JSON.parse(texto)
-  } catch {
-    throw new Error('O script do Gmail respondeu fora do formato esperado. Confira se colou o código mais recente e fez uma nova implantação.')
-  }
 }
 
 const tamanho = (b: number) => (b > 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1).replace('.', ',')} MB` : `${Math.round(b / 1024)} KB`)

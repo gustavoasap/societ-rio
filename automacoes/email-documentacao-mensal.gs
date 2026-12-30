@@ -44,14 +44,17 @@ const CONFIG = {
   PORTAL_URL: 'https://portal-asap.vercel.app/administrativo/documentacao-mensal',
 
   LIMITE_POR_MENSAGEM: 500,
-  ANEXO_MAXIMO_MB: 15
+  ANEXO_MAXIMO_MB: 15,
+
+  // 2: envia também o comunicado de suspensão a um cliente (Controle de Honorários > Inadimplentes)
+  VERSAO: 2
 };
 
 function resposta(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-// Corpo (texto JSON): { token, acao: 'remetente' | 'enviar', ... }
+// Corpo (texto JSON): { token, acao: 'remetente' | 'enviar' | 'enviar_cliente', ... }
 function doPost(e) {
   try {
     const dados = JSON.parse((e && e.postData && e.postData.contents) || '{}');
@@ -61,10 +64,11 @@ function doPost(e) {
       if (typeof Gmail === 'undefined') {
         throw new Error('Falta ativar a "Gmail API" no Apps Script (Serviços > + > Gmail API) e fazer uma nova implantação.');
       }
-      return resposta({ ok: true, remetente: Session.getEffectiveUser().getEmail(), erro: null });
+      return resposta({ ok: true, remetente: Session.getEffectiveUser().getEmail(), versao: CONFIG.VERSAO, erro: null });
     }
 
     if (dados.acao === 'enviar') return resposta(enviar(dados, usuario));
+    if (dados.acao === 'enviar_cliente') return resposta(enviarCliente(dados, usuario));
 
     throw new Error('Ação desconhecida.');
   } catch (err) {
@@ -140,18 +144,45 @@ function enviar(dados, usuario) {
   }
 }
 
+// Comunicado para um cliente só (sem cópia oculta e sem anexo). Corpo: { para: [e-mails], assunto, html, nomeRemetente, logo }
+function enviarCliente(dados, usuario) {
+  const para = (dados.para || []).map(function (x) { return String(x).trim().toLowerCase(); })
+    .filter(function (x, i, arr) { return arr.indexOf(x) === i; });
+  const assunto = String(dados.assunto || '').trim();
+  const html = String(dados.html || '');
+
+  if (!para.length || para.length > 10) throw new Error('Informe de 1 a 10 e-mails do cliente.');
+  if (!para.every(function (x) { return /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(x); })) throw new Error('E-mail do cliente inválido.');
+  if (!assunto) throw new Error('Assunto vazio.');
+  if (!html.trim()) throw new Error('Texto do e-mail vazio.');
+  if (typeof Gmail === 'undefined') {
+    throw new Error('Falta ativar a "Gmail API" no Apps Script (Serviços > + > Gmail API) e fazer uma nova implantação.');
+  }
+  const remetente = Session.getEffectiveUser().getEmail();
+  const mime = montarMime({
+    de: remetente,
+    nome: String(dados.nomeRemetente || ''),
+    para: para.join(', '),
+    cco: [],
+    assunto: assunto,
+    html: html,
+    logoBase64: dados.logo || null
+  });
+  const msg = Gmail.Users.Messages.send({ raw: Utilities.base64EncodeWebSafe(Utilities.newBlob(mime).getBytes()) }, 'me');
+  return { ok: true, remetente: remetente, gmail_id: msg.id, enviado_por: usuario, erro: null };
+}
+
 // Mensagem no formato de e-mail (MIME): texto + HTML com a logo embutida + PDF anexo.
 function montarMime(m) {
   const fronteira = function (n) { return 'asap_' + n + '_' + Utilities.getUuid().replace(/-/g, ''); };
   const misto = fronteira('m'), relacionado = fronteira('r'), alternativo = fronteira('a');
   const cod = function (t) { return '=?UTF-8?B?' + Utilities.base64Encode(t, Utilities.Charset.UTF_8) + '?='; };
   const b64 = function (t) { return quebrar(Utilities.base64Encode(t, Utilities.Charset.UTF_8)); };
-  const nomeAnexo = cod(m.anexoNome);
   const linhas = [
     'MIME-Version: 1.0',
     'From: ' + (m.nome ? cod(m.nome) + ' ' : '') + '<' + m.de + '>',
-    'To: ' + m.para,
-    'Bcc: ' + m.cco.join(',\r\n '),
+    'To: ' + m.para
+  ].concat(m.cco.length ? ['Bcc: ' + m.cco.join(',\r\n ')] : [], [
     'Subject: ' + cod(m.assunto),
     'Content-Type: multipart/mixed; boundary="' + misto + '"',
     '',
@@ -172,7 +203,7 @@ function montarMime(m) {
     '',
     b64(m.html),
     '--' + alternativo + '--'
-  ];
+  ]);
   if (m.logoBase64) {
     linhas.push(
       '--' + relacionado,
@@ -184,17 +215,19 @@ function montarMime(m) {
       quebrar(m.logoBase64)
     );
   }
-  linhas.push(
-    '--' + relacionado + '--',
-    '--' + misto,
-    'Content-Type: application/pdf; name="' + nomeAnexo + '"',
-    'Content-Transfer-Encoding: base64',
-    'Content-Disposition: attachment; filename="' + nomeAnexo + '"',
-    '',
-    quebrar(m.anexoBase64),
-    '--' + misto + '--',
-    ''
-  );
+  linhas.push('--' + relacionado + '--');
+  if (m.anexoBase64) {
+    const nomeAnexo = cod(m.anexoNome);
+    linhas.push(
+      '--' + misto,
+      'Content-Type: application/pdf; name="' + nomeAnexo + '"',
+      'Content-Transfer-Encoding: base64',
+      'Content-Disposition: attachment; filename="' + nomeAnexo + '"',
+      '',
+      quebrar(m.anexoBase64)
+    );
+  }
+  linhas.push('--' + misto + '--', '');
   return linhas.join('\r\n');
 }
 
@@ -228,7 +261,7 @@ function socioDoPortal(token) {
     method: 'post', contentType: 'application/json', headers: cab, payload: '{}', muteHttpExceptions: true
   });
   if (a.getResponseCode() !== 200 || a.getContentText().trim() !== 'true') {
-    throw new Error('Somente sócios podem enviar o e-mail da documentação mensal.');
+    throw new Error('Somente sócios podem enviar e-mails pelo portal.');
   }
   return email;
 }
