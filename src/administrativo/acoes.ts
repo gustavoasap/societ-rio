@@ -35,3 +35,33 @@ export async function encerrarCliente(cliente: Cliente, data: string, motivo: Mo
   }
   return null
 }
+
+/**
+ * Baixa encontrada na Receita: o cliente vai para Inativos com a data da baixa (quem já está inativo sem data só
+ * recebe a data). Devolve `desfazer`, que deixa o cadastro e o honorário como estavam.
+ */
+export async function inativarPorBaixa(cliente: Cliente, data: string): Promise<{ erro: string | null; desfazer: () => Promise<string | null> }> {
+  const { data: vig, error } = await supabase.from('adm_honorarios').select('id').eq('cliente_id', cliente.id).is('vigencia_fim', null).maybeSingle()
+  const desfazer = async () => {
+    const r = await supabase
+      .from('adm_clientes')
+      .update({
+        status: cliente.status,
+        data_encerramento: cliente.data_encerramento,
+        motivo_encerramento: cliente.motivo_encerramento,
+      })
+      .eq('id', cliente.id)
+    if (r.error) return r.error.message
+    if (!vig) return null
+    const h = await supabase.from('adm_honorarios').update({ vigencia_fim: null }).eq('id', vig.id)
+    return h.error?.message ?? null
+  }
+  if (error) return { erro: error.message, desfazer }
+  const erro = await encerrarCliente(cliente, data, 'baixa')
+  if (erro) return { erro, desfazer }
+  const r = await supabase
+    .from('adm_clientes')
+    .update({ situacao_cadastral: 'BAIXADA', receita_atualizada_em: new Date().toISOString() })
+    .eq('id', cliente.id)
+  return { erro: r.error?.message ?? null, desfazer }
+}

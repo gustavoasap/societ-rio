@@ -433,7 +433,7 @@ export async function processarEmpresa(db: SupabaseClient, clienteId: string, ho
   // Dados da empresa sempre lidos da Base de Clientes (CNPJ, abertura, regime) + configuração do eSocial
   const { data: cfg, error } = await db
     .from('esoc_empresas')
-    .select('*, cliente:adm_clientes(cnpj, razao_social, data_abertura, regime_tributario, procuracao)')
+    .select('*, cliente:adm_clientes(cnpj, razao_social, data_abertura, regime_tributario, procuracao, status, data_encerramento)')
     .eq('cliente_id', clienteId)
     .maybeSingle<LinhaEmpresa>()
   if (error) throw error
@@ -441,6 +441,9 @@ export async function processarEmpresa(db: SupabaseClient, clienteId: string, ho
   if (!cfg.ativo) return { cliente_id: clienteId, acao: 'inativa', mensagem: 'Envio automático desligado para esta empresa.', ok: true }
   if (cfg.com_movimento) return { cliente_id: clienteId, acao: 'inativa', mensagem: 'Empresa marcada como "com movimento": não entra no envio sem movimento.', ok: true }
   if (!ehMatriz(cfg.cliente?.cnpj)) return { cliente_id: clienteId, acao: 'inativa', mensagem: 'Filial: por enquanto só as matrizes entram no envio.', ok: true }
+  const encerrada = cfg.cliente?.status === 'encerrado'
+  if (encerrada && !cfg.cliente?.data_encerramento)
+    return { cliente_id: clienteId, acao: 'inativa', mensagem: 'Cliente inativo sem data de encerramento na Base de Clientes: nada é enviado.', ok: true }
   const { empresa, problemas } = empresaEfetiva(cfg, cfg.cliente)
   if (problemas.length) return { cliente_id: clienteId, acao: 'cadastro', mensagem: problemas.join(' '), ok: false }
   const emp: EmpresaPronta = { ...empresa, cliente_id: clienteId }
@@ -462,8 +465,9 @@ export async function processarEmpresa(db: SupabaseClient, clienteId: string, ho
   const passo = proximoPasso(emp.competencia_inicio, (evs ?? []) as (LinhaEvento & { falta_procuracao: boolean })[], hoje, {
     tabelasJaEnviadas: !!cfg.tabelas_enviadas,
     s1299EnviadosAte: cfg.s1299_enviados_ate ?? null,
+    encerradaEm: encerrada ? cfg.cliente?.data_encerramento : null,
   })
-  if (passo.acao === 'em_dia') return { cliente_id: clienteId, acao: 'em_dia', mensagem: 'Tudo enviado até o último mês encerrado.', ok: true }
+  if (passo.acao === 'em_dia') return { cliente_id: clienteId, acao: 'em_dia', mensagem: encerrada ? 'Tudo enviado até o mês da baixa.' : 'Tudo enviado até o último mês encerrado.', ok: true }
   if (passo.acao === 'aguardar') return { cliente_id: clienteId, acao: 'aguardar', mensagem: passo.motivo, ok: true }
   if (passo.acao === 'corrigir') {
     const procuracao = (evs ?? []).some((e) => e.status === 'erro' && !e.resolvido && e.falta_procuracao)

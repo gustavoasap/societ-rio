@@ -7,6 +7,7 @@ import {
   ArrowDown,
   ArrowUp,
   Archive,
+  ArchiveX,
   ChevronDown,
   Download,
   ExternalLink,
@@ -35,6 +36,7 @@ import { formatarData } from '../lib/format'
 import { Select } from '../components/ui'
 import { ClienteForm } from './ClienteForm'
 import { AtualizarTodas } from './AtualizarTodas'
+import { BuscarBaixadas } from './BuscarBaixadas'
 import { CadastroLote } from './CadastroLote'
 import { ConsultaIe } from './ConsultaIe'
 import { camposFaltando, dispensaContrato, dispensaSocios, socioSoNomeCpf } from './socios'
@@ -150,6 +152,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
   const [menuExportar, setMenuExportar] = useState(false)
   const [consultaIe, setConsultaIe] = useState(false)
   const [atualizandoTodas, setAtualizandoTodas] = useState(false)
+  const [buscandoBaixadas, setBuscandoBaixadas] = useState(false)
   const [encerrando, setEncerrando] = useState<Cliente | null>(null)
   const [dataEnc, setDataEnc] = useState(hojeISO())
   const [motivoEnc, setMotivoEnc] = useState<MotivoEncerramento | null>(null)
@@ -601,6 +604,14 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
             >
               <RefreshCw className="h-4 w-4" />
               Atualizar dados de todas as empresas
+            </button>
+            <button
+              className="btn bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20"
+              onClick={() => setBuscandoBaixadas(true)}
+              title="Consulta a Receita e passa as empresas baixadas para Inativos, com a data da baixa"
+            >
+              <ArchiveX className="h-4 w-4" />
+              Buscar baixadas
             </button>
             <button
               className="btn bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20"
@@ -1363,6 +1374,7 @@ export function Clientes({ session, espelho = false }: { session: Session; espel
       {consultaIe && <ConsultaIe clientes={lista} onClose={() => setConsultaIe(false)} onFeito={carregar} />}
       {lote && <CadastroLote clientes={clientes} onClose={() => setLote(false)} onFeito={carregar} />}
       {atualizandoTodas && <AtualizarTodas clientes={clientes} onClose={() => setAtualizandoTodas(false)} onFeito={carregar} />}
+      {buscandoBaixadas && <BuscarBaixadas clientes={clientes} onClose={() => setBuscandoBaixadas(false)} onFeito={carregar} />}
       {editando && (
         <ClienteForm
           cliente={editando === 'novo' ? null : editando}

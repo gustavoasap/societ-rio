@@ -23,7 +23,7 @@ const ROTULO: Record<string, string> = {
   telefone: 'telefone',
 }
 
-const pausa = (ms: number, sinal: AbortSignal) =>
+export const pausa = (ms: number, sinal: AbortSignal) =>
   new Promise<void>((ok) => {
     const t = setTimeout(ok, ms)
     sinal.addEventListener('abort', () => {

@@ -36,7 +36,7 @@ import {
 } from './eventos'
 import { NomeFerramenta } from '../../portal/NomeFerramenta'
 
-type Cliente = ClienteBase & { id: string; codigo: number; status: string }
+type Cliente = ClienteBase & { id: string; codigo: number; status: string; motivo_encerramento: string | null }
 
 type Config = ConfigEsocial & {
   cliente_id: string
@@ -893,7 +893,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
           .from('esoc_eventos')
           .select('id, cliente_id, tipo, competencia, ambiente, status, origem, resolvido, falta_procuracao, id_evento, protocolo, recibo, cd_resposta, desc_resposta, ocorrencias, maed_valor, maed_paga, maed_paga_em, maed_observacao, maed_vencimento, maed_notificacao, maed_consultado_em, maed_trecho, maed_nao_gera, enviado_em, processado_em')
           .order('enviado_em', { ascending: false }),
-        supabase.from('adm_clientes').select('id, codigo, razao_social, cnpj, data_abertura, regime_tributario, procuracao, status').order('razao_social'),
+        supabase.from('adm_clientes').select('id, codigo, razao_social, cnpj, data_abertura, regime_tributario, procuracao, status, data_encerramento, motivo_encerramento').order('razao_social'),
       ]),
     )
     setErro(e.error?.message ?? ev.error?.message ?? c.error?.message ?? null)
@@ -946,15 +946,18 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
     return configs
       .filter((cfg) => {
         const cli = clientePorId.get(cfg.cliente_id)
-        return cli?.status !== 'encerrado' && ehMatriz(cli?.cnpj) && !(desconsiderarMei && cli?.regime_tributario === 'mei' && !cfg.desenquadramento_mei)
+        // Baixada continua na lista enquanto faltar algum mês até a baixa (ver o filtro depois do próximo passo)
+        const noControle = cli?.status !== 'encerrado' || (cli.motivo_encerramento === 'baixa' && !!cli.data_encerramento)
+        return noControle && ehMatriz(cli?.cnpj) && !(desconsiderarMei && cli?.regime_tributario === 'mei' && !cfg.desenquadramento_mei)
       })
       .map((cfg) => {
         const cli = clientePorId.get(cfg.cliente_id) ?? null
         const { empresa, problemas } = empresaEfetiva(cfg, cli)
         const evs = porEmpresa.get(cfg.cliente_id) ?? []
+        const encerradaEm = cli?.status === 'encerrado' ? (cli.data_encerramento ?? null) : null
         const passo = problemas.length
           ? null
-          : proximoPasso(empresa.competencia_inicio, evs, new Date(), { tabelasJaEnviadas: !!cfg.tabelas_enviadas, s1299EnviadosAte: cfg.s1299_enviados_ate ?? null })
+          : proximoPasso(empresa.competencia_inicio, evs, new Date(), { tabelasJaEnviadas: !!cfg.tabelas_enviadas, s1299EnviadosAte: cfg.s1299_enviados_ate ?? null, encerradaEm })
         const procuracaoRecusada = evs.some((x) => x.status === 'erro' && !x.resolvido && x.falta_procuracao)
         const ultimo1299 =
           [...evs.filter((x) => x.tipo === 'S-1299' && x.status === 'processado' && x.competencia).map((x) => x.competencia!), ...(cfg.tabelas_enviadas && cfg.s1299_enviados_ate ? [cfg.s1299_enviados_ate] : [])]
@@ -967,7 +970,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
               ? 'processado'
               : (evs.find((x) => x.tipo === t)?.status ?? null)
         const verificada = evs.length > 0 || !!cfg.tabelas_enviadas || (!!cfg.verificado_em && cfg.verificacao?.ambiente === ambiente)
-        const status = statusEmpresa({ problemas, passo, verificada, procuracao: procuracaoRecusada }, empresa.competencia_inicio || '2000-01-01')
+        const status = statusEmpresa({ problemas, passo, verificada, procuracao: procuracaoRecusada }, empresa.competencia_inicio || '2000-01-01', new Date(), encerradaEm)
         // Recusas em aberto (não liberadas) por evento, para o filtro e o "ver motivo"
         const recusas = evs.filter((x) => x.status === 'erro' && !x.resolvido)
         const situacaoEvento = (t: TipoEvento) =>
@@ -983,6 +986,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
         const eventosSit: Record<string, string> = { 'S-1000': situacaoEvento('S-1000'), 'S-1005': situacaoEvento('S-1005'), 'S-1299': situacaoEvento('S-1299') }
         return { cfg, cli, empresa, problemas, passo, procuracaoRecusada, ultimo1299, s1000: st('S-1000'), s1005: st('S-1005'), status, recusas, eventosSit }
       })
+      .filter((l) => l.cli?.status !== 'encerrado' || (!!l.passo && l.passo.acao !== 'em_dia'))
       .sort((a, b) => (a.cli?.razao_social ?? '').localeCompare(b.cli?.razao_social ?? ''))
   }, [configs, clientePorId, porEmpresa, ambiente, desconsiderarMei])
   const meisOcultos = useMemo(
@@ -1264,6 +1268,7 @@ export function EsocialSemMovimento({ session }: { session: Session }) {
                         <td className="px-4 py-3">
                           <div className="font-semibold text-slate-800">{cli?.razao_social ?? '—'}</div>
                           <div className="text-xs text-slate-500 tabular-nums">{mascaraCnpj(cli?.cnpj ?? '')}{!cfg.ativo && ' · envio desligado'}</div>
+                          {cli?.status === 'encerrado' && <div className="mt-1 text-xs font-medium text-amber-700">Baixada em {cli.data_encerramento?.split('-').reverse().join('/')}: falta enviar até o mês da baixa</div>}
                           {problemas.length > 0 && <div className="mt-1 text-xs text-rose-700">{problemas.join(' ')}</div>}
                           {cfg.verificado_em && <div className="mt-1 text-xs text-slate-400">Verificado no eSocial/DCTFWeb em {new Date(cfg.verificado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</div>}
                           {procuracaoRecusada && <div className="mt-1 text-xs font-medium text-rose-700">{MENSAGEM_PROCURACAO}</div>}

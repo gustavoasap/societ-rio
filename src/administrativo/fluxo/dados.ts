@@ -109,7 +109,7 @@ export async function carregarFluxo(): Promise<Carregado> {
       supabase
         .from('adm_clientes')
         .select(
-          'id, codigo, razao_social, nome_fantasia, cnpj, responsavel, status, data_abertura, parceiro_id, data_inicio_servicos, carencia_meses, sem_honorario, sem_honorario_motivo',
+          'id, codigo, razao_social, nome_fantasia, cnpj, responsavel, status, data_encerramento, data_abertura, parceiro_id, data_inicio_servicos, carencia_meses, sem_honorario, sem_honorario_motivo',
         )
         .order('codigo'),
       supabase.from('adm_honorarios').select('cliente_id, valor, vigencia_inicio, vigencia_fim, dia_vencimento'),

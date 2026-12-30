@@ -225,8 +225,10 @@ export function proximoPasso(
   inicio: string,
   todos: EventoRegistrado[],
   hoje = new Date(),
-  { tabelasJaEnviadas = false, s1299EnviadosAte = null as string | null } = {},
+  { tabelasJaEnviadas = false, s1299EnviadosAte = null as string | null, encerradaEm = null as string | null } = {},
 ): Passo {
+  // Empresa baixada: nada a enviar depois do mês da baixa
+  if (encerradaEm && mes(encerradaEm) < mes(inicio)) return { acao: 'em_dia' }
   // Empresa que já tem S-1000 e S-1005 no eSocial (outro sistema): esses eventos não são enviados nem bloqueiam
   const eventos = tabelasJaEnviadas ? todos.filter((e) => e.tipo === 'S-1299') : todos
   const processado = (t: TipoEvento) => tabelasJaEnviadas || eventos.some((e) => e.tipo === t && e.status === 'processado')
@@ -237,7 +239,8 @@ export function proximoPasso(
   if (!processado('S-1000')) return { acao: 'enviar', tipo: 'S-1000' }
   if (!processado('S-1005')) return { acao: 'enviar', tipo: 'S-1005' }
   const feitas = new Set(eventos.filter((e) => e.tipo === 'S-1299' && e.status === 'processado' && e.competencia).map((e) => mes(e.competencia!)))
-  const ultima = ultimaCompetenciaFechavel(hoje)
+  const fechavel = ultimaCompetenciaFechavel(hoje)
+  const ultima = encerradaEm && mes(encerradaEm) < fechavel ? mes(encerradaEm) : fechavel
   if (mes(inicio) > ultima) return { acao: 'em_dia' }
   // Meses já fechados por outro sistema (até o informado no cadastro) não são enviados
   const corte = s1299EnviadosAte ? mes(s1299EnviadosAte) : null
@@ -256,6 +259,8 @@ export interface ClienteBase {
   data_abertura: string | null
   regime_tributario: string | null
   procuracao: string | null
+  status?: string
+  data_encerramento?: string | null
 }
 
 /** Configuração própria do eSocial (esoc_empresas). Vazio = usa o que está na Base de Clientes. */
@@ -551,6 +556,7 @@ export function statusEmpresa(
   { problemas, passo, verificada, procuracao }: { problemas: string[]; passo: Passo | null; verificada: boolean; procuracao: boolean },
   inicio: string,
   hoje = new Date(),
+  encerradaEm: string | null = null,
 ): { codigo: CodigoStatus; mesesAtraso: number } {
   if (problemas.length || !passo) return { codigo: 'cadastro', mesesAtraso: 0 }
   if (passo.acao === 'aguardar') return { codigo: 'processando', mesesAtraso: 0 }
@@ -558,7 +564,7 @@ export function statusEmpresa(
   if (passo.acao === 'em_dia') return { codigo: 'em_dia', mesesAtraso: 0 }
   if (!verificada) return { codigo: 'nao_verificada', mesesAtraso: 0 }
   const hojeISO = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(hoje)
-  const abertos = passo.tipo === 'S-1299' ? passo.competencias : mesesEntre(inicio, ultimaCompetenciaFechavel(hoje))
+  const abertos = passo.tipo === 'S-1299' ? passo.competencias : mesesEntre(inicio, ultimaCompetenciaFechavel(hoje)).filter((m) => !encerradaEm || m <= mes(encerradaEm))
   const vencidos = abertos.filter((m) => prazoS1299(m) < hojeISO).length
   return vencidos ? { codigo: 'em_atraso', mesesAtraso: vencidos } : { codigo: 'no_prazo', mesesAtraso: 0 }
 }
