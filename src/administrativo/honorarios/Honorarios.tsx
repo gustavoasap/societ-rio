@@ -417,7 +417,8 @@ export function Honorarios({ session }: { session: Session }) {
     [linhasInad, hoje],
   )
   const perdaInad = listaInad.reduce((s, i) => s + i.perda, 0)
-  const totalAuto = listaInad.reduce((s, i) => s + i.total, 0)
+  // Sem "Considerar as perdas?", as perdas dos suspensos aparecem na lista, mas não somam no total em atraso
+  const totalAuto = listaInad.reduce((s, i) => s + i.total, 0) - (considerarPerdas ? 0 : perdaInad)
   const porIdCliente = useMemo(() => new Map(clientes.map((c) => [c.id, c])), [clientes])
   const importadasPorCliente = useMemo(() => {
     const m = new Map<string, InadImportada[]>()
@@ -1341,7 +1342,12 @@ export function Honorarios({ session }: { session: Session }) {
                 <div className="text-xs text-slate-500">
                   Automático a partir de {nomeMes(desdeInad.slice(0, 7))}: {valorTexto(totalAuto)} ({listaInad.length} cliente(s)) · Até{' '}
                   {mesCurto(somarMes(desdeInad.slice(0, 7), -1))}, planilha do sistema: {valorTexto(totalImportado)} ({importadasPorCliente.length} cliente(s))
-                  {considerarPerdas && perdaInad > 0 && <> · inclui {valorTexto(perdaInad)} lançados como perda</>}
+                  {perdaInad > 0 &&
+                    (considerarPerdas ? (
+                      <> · inclui {valorTexto(perdaInad)} lançados como perda</>
+                    ) : (
+                      <> · fora do total: {valorTexto(perdaInad)} em perdas de clientes suspensos</>
+                    ))}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">

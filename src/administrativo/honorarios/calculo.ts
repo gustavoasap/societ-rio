@@ -334,12 +334,14 @@ export interface Inadimplente {
 /** Valor que conta na inadimplência: o em aberto ou, se lançado como perda, o valor da perda. */
 export const valorInad = (l: Linha) => (l.situacao === 'perda' ? l.perda : l.aberto)
 
-/** Meses com a inadimplência desconsiderada ficam de fora. comPerdas: os lançados como perda (vencidos) também entram, com o valor da perda. */
+/** Meses com a inadimplência desconsiderada ficam de fora. comPerdas: os lançados como perda (vencidos) também entram, com o valor da perda.
+ * Cliente suspenso fica sempre na lista enquanto dever, mesmo que só em perdas: é daqui que sai o comunicado de suspensão. */
 export function inadimplentes(linhas: Linha[], hoje: string, desde?: string, comPerdas = false): Inadimplente[] {
   const porCliente = new Map<string, Linha[]>()
   const de = desde ? mesDe(desde) : ''
   for (const l of linhas) {
-    const conta = emAtraso(l, hoje) || (comPerdas && l.situacao === 'perda' && l.vencimento < hoje)
+    const perdas = comPerdas || (!!l.cliente.suspenso_em && l.cliente.status !== 'encerrado')
+    const conta = emAtraso(l, hoje) || (perdas && l.situacao === 'perda' && l.vencimento < hoje)
     if (conta && !l.parceiro && !l.mensal?.inad_desconsiderada_em && l.competencia >= de) porCliente.set(l.cliente.id, [...(porCliente.get(l.cliente.id) ?? []), l])
   }
   return [...porCliente.values()]

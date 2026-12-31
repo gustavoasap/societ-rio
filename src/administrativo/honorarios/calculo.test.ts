@@ -462,6 +462,13 @@ describe('suspensão por inadimplência', () => {
     expect(meses('2026-10-15', 'suspender')).toEqual(['2026-10', '2026-11'])
     expect(meses('2026-10-15', 'inativar')).toEqual(['2026-11'])
   })
+  it('suspenso com o débito lançado como perda continua nos inadimplentes', () => {
+    const perda = { perda_em: '2026-09-30', valor_ajustado: null } as Mensal
+    const l = (c: Partial<ClienteHon>) => linhaDoMes({ ...cli(), ...c }, [hon()], perda, '2026-09', cfg, '2026-12-23')!
+    expect(inadimplentes([l({})], '2026-12-23')).toHaveLength(0)
+    expect(inadimplentes([l({ suspenso_em: '2026-09-30' })], '2026-12-23')[0]).toMatchObject({ total: 500, perda: 500 })
+    expect(inadimplentes([l({ suspenso_em: '2026-09-30', status: 'encerrado', data_encerramento: '2026-10-31' })], '2026-12-23')).toHaveLength(0)
+  })
   it('inadimplência desconsiderada sai da lista e da contagem, mas o mês segue em aberto', () => {
     const l = linhaDoMes(cli(), [hon()], { inad_desconsiderada_em: '2026-12-20', valor_ajustado: null } as Mensal, '2026-09', cfg, '2026-12-23')!
     expect(l.aberto).toBe(500)
