@@ -17,6 +17,7 @@ import {
   LineChart,
   ListChecks,
   LogOut,
+  Mail,
   PauseCircle,
   Pencil,
   Search,
@@ -58,10 +59,9 @@ import {
   type CondicaoCliente,
   type PlanoParceiro,
   type Situacao,
+  emAtraso,
   suspensoNoMes,
   sugestoesSuspensao,
-  MESES_PARA_SUSPENDER,
-  type SugestaoSuspensao,
 } from './calculo'
 import { DetalharCondicoes, type ItemParceiro } from './Condicoes'
 import { AjustarValor, AlterarVencimento, ConfigHonorarios, MarcarPerda, MarcarRecebido } from './Modais'
@@ -70,6 +70,7 @@ import { ImportarExtrato } from './ImportarExtrato'
 import { ImportarInadimplencia } from './ImportarInadimplencia'
 import { MesesAnteriores } from './MesesAnteriores'
 import { mensagemSuspensao } from './mensagem'
+import { AcoesDoMes, EnviarComunicado, SuspenderCliente } from './InadimplenteModais'
 import { montarEstado, novoInicio } from './anteriores'
 import { ReajusteMassa } from './ReajusteMassa'
 import { ReceberLote } from './ReceberLote'
@@ -136,6 +137,13 @@ export function Honorarios({ session }: { session: Session }) {
   const [recebendo, setRecebendo] = useState<Linha[] | null>(null)
   const [recebendoLote, setRecebendoLote] = useState(false)
   const [perdendo, setPerdendo] = useState<Linha[] | null>(null)
+  /** Inadimplentes: mês clicado, cliente a suspender/inativar e comunicado por e-mail */
+  const [mesInad, setMesInad] = useState<Linha | null>(null)
+  const [suspendendo, setSuspendendo] = useState<ClienteHon | null>(null)
+  const [comunicando, setComunicando] = useState<Inadimplente | null>(null)
+  const [aviso, setAviso] = useState<string | null>(null)
+  /** Último comunicado de suspensão enviado por e-mail a cada cliente */
+  const [comunicados, setComunicados] = useState<Map<string, string>>(new Map())
   const [ajustando, setAjustando] = useState<Linha | null>(null)
   const [importando, setImportando] = useState(false)
   const [informandoAnteriores, setInformandoAnteriores] = useState(false)
@@ -161,7 +169,7 @@ export function Honorarios({ session }: { session: Session }) {
         supabase
           .from('adm_clientes')
           .select(
-            'id, codigo, razao_social, nome_fantasia, cnpj, responsavel, status, data_abertura, parceiro_id, data_inicio_servicos, carencia_meses, sem_honorario, sem_honorario_motivo, suspenso_em, suspenso_motivo, data_encerramento',
+            'id, codigo, razao_social, nome_fantasia, cnpj, responsavel, status, data_abertura, parceiro_id, data_inicio_servicos, carencia_meses, sem_honorario, sem_honorario_motivo, suspenso_em, suspenso_motivo, data_encerramento, email',
           )
           .order('codigo'),
         supabase.from('adm_honorarios').select('cliente_id, valor, vigencia_inicio, vigencia_fim, dia_vencimento'),
@@ -184,6 +192,9 @@ export function Honorarios({ session }: { session: Session }) {
     setImportadas((ii.data as InadImportada[]) ?? [])
     setPlanos((pl.data as PlanoParceiro[]) ?? [])
     setCondicoes((co.data as CondicaoCliente[]) ?? [])
+    // Só informativo: se falhar, o controle continua funcionando
+    const { data: env } = await supabase.from('adm_hon_comunicados').select('cliente_id, enviado_em').order('enviado_em')
+    setComunicados(new Map(((env as { cliente_id: string; enviado_em: string }[]) ?? []).map((x) => [x.cliente_id, x.enviado_em])))
   }, [])
 
   useEffect(() => {
@@ -307,6 +318,20 @@ export function Honorarios({ session }: { session: Session }) {
   // Clientes suspensos continuam no controle, mas em aba própria (fora dos totais de "Honorários do mês")
   const doMes = useMemo(() => todas.filter((l) => l.competencia === mes), [todas, mes])
   const resumo = useMemo(() => resumoDoMes(todas, mes, hoje), [todas, mes, hoje])
+  // Subtotais do mês por responsável pela mensalidade
+  const subtotais = useMemo(() => {
+    const doCliente = doMes.filter((l) => !l.parceiro)
+    const doParceiro = doMes.filter((l) => l.parceiro)
+    return [
+      { rotulo: 'Responsabilidade do cliente', ls: doCliente, cor: 'text-slate-800' },
+      { rotulo: 'Responsabilidade do parceiro', ls: doParceiro, cor: 'text-violet-800' },
+    ].map((x) => ({
+      ...x,
+      r: resumoDoMes(x.ls, mes, hoje),
+      n: x.ls.filter((l) => l.valor > 0).length,
+      nAberto: x.ls.filter((l) => l.aberto > 0).length,
+    }))
+  }, [doMes, mes, hoje])
   // Aba Suspensos: o que volta a ser cobrado se reativar (meses desde a suspensão) e o que já devia antes
   const suspensos = useMemo(
     () =>
@@ -376,9 +401,21 @@ export function Honorarios({ session }: { session: Session }) {
     localStorage.setItem('hon.inadPerdas', v ? '1' : '0')
     setConsiderarPerdas(v)
   }
-  const listaInad = useMemo(() => inadimplentes(todas, hoje, desdeInad, considerarPerdas), [todas, hoje, desdeInad, considerarPerdas])
-  // Sugestão de suspensão só pelo que está em aberto (sem as perdas)
-  const inadEmAberto = useMemo(() => inadimplentes(todas, hoje, desdeInad), [todas, hoje, desdeInad])
+  // "Considerar mês atual?": sem marcar, o mês em que estamos não aparece nos Inadimplentes
+  const [considerarMesAtual, setConsiderarMesAtual] = useState(() => localStorage.getItem('hon.inadMesAtual') === '1')
+  const alternarMesAtual = (v: boolean) => {
+    localStorage.setItem('hon.inadMesAtual', v ? '1' : '0')
+    setConsiderarMesAtual(v)
+  }
+  const linhasInad = useMemo(() => (considerarMesAtual ? todas : todas.filter((l) => l.competencia < mesHoje())), [todas, considerarMesAtual])
+  const listaInad = useMemo(() => inadimplentes(linhasInad, hoje, desdeInad, considerarPerdas), [linhasInad, hoje, desdeInad, considerarPerdas])
+  const desconsideradas = useMemo(
+    () =>
+      linhasInad
+        .filter((l) => l.mensal?.inad_desconsiderada_em && emAtraso(l, hoje) && !l.parceiro)
+        .sort((a, b) => a.cliente.codigo - b.cliente.codigo || a.competencia.localeCompare(b.competencia)),
+    [linhasInad, hoje],
+  )
   const perdaInad = listaInad.reduce((s, i) => s + i.perda, 0)
   const totalAuto = listaInad.reduce((s, i) => s + i.total, 0)
   const porIdCliente = useMemo(() => new Map(clientes.map((c) => [c.id, c])), [clientes])
@@ -394,51 +431,37 @@ export function Honorarios({ session }: { session: Session }) {
       .sort((a, b) => b.total - a.total)
   }, [importadas])
   const totalImportado = importadas.reduce((s, x) => s + Number(x.valor), 0)
-  // 2+ meses em atraso (sem o mês atual): botão "Inativar/Suspender". Fora: já suspensos e clientes
-  // cuja mensalidade é responsabilidade de parceiro (ex.: Way Group).
-  const sugestoes = useMemo(() => {
-    const r = sugestoesSuspensao(inadEmAberto, importadas, mesHoje())
-    for (const id of [...r.keys()]) {
-      const c = porIdCliente.get(id)
-      if (!c || c.suspenso_em || (periodosPorCliente.get(id) ?? []).length) r.delete(id)
-    }
-    return r
-  }, [inadEmAberto, importadas, porIdCliente, periodosPorCliente])
-
-  /** Suspende o cliente na Base de Clientes no último dia do último mês em atraso (o mês atual não conta). */
-  async function suspenderPorAtraso(c: ClienteHon, s: SugestaoSuspensao) {
-    const ok = confirm(
-      `Inativar/Suspender ${c.razao_social}?\n\n` +
-        `Meses em atraso: ${s.meses.map(mesCurto).join(', ')}\n` +
-        `Suspensão em ${formatarData(s.data)} (último dia de ${nomeMes(s.ultimoMes)}).\n\n` +
-        `Os meses em atraso continuam cobrados na lista de inadimplentes. Do mês seguinte em diante o cliente sai do ` +
-        `controle de honorários do mês e vai para a aba Suspensos (e para Suspensos na Base de Clientes). ` +
-        `Se for reativado, esses meses voltam a ser cobrados.`,
-    )
-    if (!ok) return
-    const { error } = await supabase.from('adm_clientes').update({ suspenso_em: s.data, suspenso_motivo: 'Falta de pagamento' }).eq('id', c.id)
-    if (error) return setErro(error.message)
-    carregar()
-  }
+  // Data da suspensão: último dia do segundo mês seguido em atraso (o mês atual não conta)
+  const sugestoes = useMemo(() => sugestoesSuspensao(listaInad, importadas, mesHoje()), [listaInad, importadas])
   const botaoSuspender = (c: ClienteHon | undefined) => {
-    const s = c && sugestoes.get(c.id)
-    if (!c || !s) return null
+    if (!c || c.suspenso_em || c.status === 'encerrado') return null
+    const s = sugestoes.get(c.id)
     return (
       <button
         className="btn-secondary btn-sm whitespace-nowrap hover:text-orange-700"
-        title={`${s.meses.length} meses em atraso (sem contar o mês atual). Suspende em ${formatarData(s.data)}.`}
-        onClick={() => suspenderPorAtraso(c, s)}
+        title={s ? `Data sugerida: ${formatarData(s.data)} (fim do segundo mês seguido em atraso)` : 'Suspender ou inativar na Base de Clientes'}
+        onClick={() => setSuspendendo(c)}
       >
         <PauseCircle className="h-3.5 w-3.5" />
-        Inativar/Suspender
+        Suspender/Inativar
       </button>
     )
   }
+  async function voltarAConsiderar(l: Linha) {
+    if (!confirm(`Voltar a considerar ${nomeMes(l.competencia)} de ${l.cliente.razao_social} na inadimplência?`)) return
+    const { error } = await salvarMensal(l.cliente.id, l.competencia, { inad_desconsiderada_em: null, inad_desconsiderada_motivo: null })
+    if (error) setErro(error.message)
+    carregar()
+  }
   const totalInad = totalAuto + totalImportado
   const [copiada, setCopiada] = useState<string | null>(null)
-  async function copiarMensagem(i: Inadimplente) {
+  /** Data na mensagem: a da suspensão já feita, a do segundo mês seguido em atraso ou, sem ela, hoje. */
+  const mensagemDe = (i: Inadimplente) => {
     const h = honorarioDoMes(honsPorCliente.get(i.cliente.id) ?? [], mesHoje())
-    const texto = mensagemSuspensao(i, h ? Number(h.valor) : null, hoje)
+    return mensagemSuspensao(i, h ? Number(h.valor) : null, i.cliente.suspenso_em?.slice(0, 10) ?? sugestoes.get(i.cliente.id)?.data ?? hoje)
+  }
+  async function copiarMensagem(i: Inadimplente) {
+    const texto = mensagemDe(i)
     try {
       await navigator.clipboard.writeText(texto)
       setCopiada(i.cliente.id)
@@ -591,7 +614,7 @@ export function Honorarios({ session }: { session: Session }) {
           { titulo: 'Responsável legal', largura: 30 },
           { titulo: 'Meses em atraso', largura: 30 },
           { titulo: 'Vencimento mais antigo', tipo: 'data', largura: 14 },
-          { titulo: 'Dias de atraso', tipo: 'numero', largura: 10 },
+          { titulo: 'Qtd. de meses', tipo: 'numero', largura: 10 },
           { titulo: 'Total em aberto', tipo: 'moeda', largura: 16 },
         ],
         linhas: listaInad.map((i) => [
@@ -600,7 +623,7 @@ export function Honorarios({ session }: { session: Session }) {
           i.cliente.responsavel,
           i.linhas.map((l) => mesCurto(l.competencia) + (l.situacao === 'perda' ? ' (perda)' : '')).join(', '),
           i.maisAntigo,
-          i.diasAtraso,
+          i.linhas.length,
           { valor: i.total, destaque: 'negativo' },
         ]),
       },
@@ -722,6 +745,15 @@ export function Honorarios({ session }: { session: Session }) {
           <p className="flex items-center justify-between gap-3 rounded-xl bg-rose-50 px-4 py-3 text-sm font-medium text-rose-600">
             {erro}
             <button className="cursor-pointer text-xs underline" onClick={() => setErro(null)}>
+              fechar
+            </button>
+          </p>
+        )}
+
+        {aviso && (
+          <p className="flex items-center justify-between gap-3 rounded-xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-700">
+            {aviso}
+            <button className="cursor-pointer text-xs underline" onClick={() => setAviso(null)}>
               fechar
             </button>
           </p>
@@ -903,6 +935,40 @@ export function Honorarios({ session }: { session: Session }) {
                 </div>
               ))}
             </div>
+
+            {porParceiro.length > 0 && (
+              <div className="overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70">
+                <table className="w-full text-sm">
+                  <thead className="text-left text-[0.6875rem] font-bold tracking-wide text-slate-400 uppercase">
+                    <tr className="border-b border-slate-100">
+                      <th className="py-2.5 pr-2 pl-5">Subtotais de {nomeMes(mes)}</th>
+                      <th className="px-2 py-2.5 text-right">Clientes</th>
+                      <th className="px-2 py-2.5 text-right">Honorário</th>
+                      <th className="px-2 py-2.5 text-right">Recebido</th>
+                      <th className="px-2 py-2.5 text-right">Em aberto</th>
+                      <th className="px-2 py-2.5 text-right">Vencido</th>
+                      <th className="py-2.5 pr-5 pl-2 text-right">Perda</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 tabular-nums">
+                    {subtotais.map((x) => (
+                      <tr key={x.rotulo}>
+                        <td className={`py-2.5 pr-2 pl-5 font-semibold ${x.cor}`}>{x.rotulo}</td>
+                        <td className="px-2 py-2.5 text-right text-slate-600">{x.n}</td>
+                        <td className="px-2 py-2.5 text-right">{valorTexto(x.r.previsto)}</td>
+                        <td className="px-2 py-2.5 text-right text-emerald-700">{valorTexto(x.r.recebido)}</td>
+                        <td className={`px-2 py-2.5 text-right font-bold whitespace-nowrap ${x.r.aberto > 0 ? 'text-amber-700' : 'text-slate-500'}`}>
+                          {valorTexto(x.r.aberto)}
+                          {x.nAberto > 0 && <span className="ml-1 text-xs font-normal text-slate-500">({x.nAberto})</span>}
+                        </td>
+                        <td className={`px-2 py-2.5 text-right ${x.r.atrasado > 0 ? 'text-rose-600' : 'text-slate-500'}`}>{valorTexto(x.r.atrasado)}</td>
+                        <td className="py-2.5 pr-5 pl-2 text-right text-slate-500">{valorTexto(x.r.perda)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
 
             {porParceiro.length > 0 && (
               <div className="flex flex-wrap gap-2">
@@ -1280,6 +1346,18 @@ export function Honorarios({ session }: { session: Session }) {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <label
+                  className={`flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold ring-1 ${considerarMesAtual ? 'bg-slate-800 text-white ring-slate-800' : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'}`}
+                  title={`Mostrar também ${nomeMes(mesHoje())}, se já estiver vencido`}
+                >
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-slate-600"
+                    checked={considerarMesAtual}
+                    onChange={(e) => alternarMesAtual(e.target.checked)}
+                  />
+                  Considerar mês atual ({mesCurto(mesHoje())})?
+                </label>
+                <label
                   className={`flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold ring-1 ${considerarPerdas ? 'bg-slate-800 text-white ring-slate-800' : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'}`}
                   title="Mostrar também os meses lançados como perda"
                 >
@@ -1310,11 +1388,9 @@ export function Honorarios({ session }: { session: Session }) {
                       <th className="px-2 py-3">Responsável legal</th>
                       <th className="px-2 py-3">Meses em atraso</th>
                       <th className="px-2 py-3">Mais antigo</th>
-                      <th className="px-2 py-3 text-right">Dias</th>
+                      <th className="px-2 py-3 text-right">Meses</th>
                       <th className="px-2 py-3 text-right">Total em aberto</th>
-                      <th className="py-3 pr-5 pl-2 text-right" title={`Clientes com ${MESES_PARA_SUSPENDER} meses ou mais em atraso, sem contar o mês atual`}>
-                        Ação
-                      </th>
+                      <th className="py-3 pr-5 pl-2 text-right">Ação</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1346,8 +1422,8 @@ export function Honorarios({ session }: { session: Session }) {
                                 <button
                                   key={l.competencia}
                                   className="cursor-pointer rounded-md bg-rose-50 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100"
-                                  title="Marcar como recebido"
-                                  onClick={() => setRecebendo([l])}
+                                  title="Receber, desconsiderar ou lançar perda"
+                                  onClick={() => setMesInad(l)}
                                 >
                                   {mesCurto(l.competencia)} · {valorTexto(l.aberto)}
                                 </button>
@@ -1356,8 +1432,8 @@ export function Honorarios({ session }: { session: Session }) {
                           </div>
                         </td>
                         <td className="px-2 py-2.5 whitespace-nowrap text-slate-600">{formatarData(i.maisAntigo)}</td>
-                        <td className={`px-2 py-2.5 text-right font-semibold tabular-nums ${i.diasAtraso > 30 ? 'text-rose-600' : 'text-amber-700'}`}>
-                          {i.diasAtraso}
+                        <td className={`px-2 py-2.5 text-right font-semibold tabular-nums ${i.linhas.length > 1 ? 'text-rose-600' : 'text-amber-700'}`}>
+                          {i.linhas.length}
                         </td>
                         <td className="px-2 py-2.5 text-right font-bold whitespace-nowrap text-rose-600 tabular-nums">{valorTexto(i.total)}</td>
                         <td className="py-2.5 pr-5 pl-2 text-right">
@@ -1379,6 +1455,18 @@ export function Honorarios({ session }: { session: Session }) {
                               {copiada === i.cliente.id ? <Check className="h-3.5 w-3.5" /> : <ClipboardCopy className="h-3.5 w-3.5" />}
                               {copiada === i.cliente.id ? 'Copiada' : 'Copiar mensagem'}
                             </button>
+                            <button
+                              className="btn-secondary btn-sm whitespace-nowrap hover:text-brand-700"
+                              onClick={() => setComunicando(i)}
+                              title={
+                                comunicados.has(i.cliente.id)
+                                  ? `Último comunicado enviado em ${new Date(comunicados.get(i.cliente.id)!).toLocaleDateString('pt-BR')}`
+                                  : 'Ver, editar e enviar o comunicado de suspensão pelo Gmail'
+                              }
+                            >
+                              {comunicados.has(i.cliente.id) ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Mail className="h-3.5 w-3.5" />}
+                              Enviar e-mail
+                            </button>
                             {botaoSuspender(i.cliente)}
                           </div>
                         </td>
@@ -1389,6 +1477,26 @@ export function Honorarios({ session }: { session: Session }) {
                 {!listaInad.length && <p className="p-10 text-center text-sm text-slate-400">Nenhum cliente inadimplente. 🎉</p>}
               </div>
             </div>
+            {desconsideradas.length > 0 && (
+              <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70">
+                <h3 className="text-sm font-bold text-slate-800">
+                  Inadimplência desconsiderada ({desconsideradas.length}) · {valorTexto(desconsideradas.reduce((s, l) => s + l.aberto, 0))}
+                </h3>
+                <p className="text-xs text-slate-500">Fora da lista e dos totais acima. Clique para voltar a considerar.</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {desconsideradas.map((l) => (
+                    <button
+                      key={chaveMensal(l.cliente.id, l.competencia)}
+                      className="cursor-pointer rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-600 ring-1 ring-slate-200 hover:bg-slate-200"
+                      title={`Desconsiderada em ${formatarData(l.mensal!.inad_desconsiderada_em!)}${l.mensal!.inad_desconsiderada_motivo ? `: ${l.mensal!.inad_desconsiderada_motivo}` : ''}`}
+                      onClick={() => voltarAConsiderar(l)}
+                    >
+                      {l.cliente.razao_social} · {mesCurto(l.competencia)} · {valorTexto(l.aberto)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {importadasPorCliente.length > 0 && (
               <div className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70">
                 <div className="border-b border-slate-100 px-5 py-3">
@@ -1501,6 +1609,50 @@ export function Honorarios({ session }: { session: Session }) {
         )}
       </main>
 
+      {mesInad && (
+        <AcoesDoMes
+          linha={mesInad}
+          onReceber={() => {
+            setRecebendo([mesInad])
+            setMesInad(null)
+          }}
+          onPerda={() => {
+            setPerdendo([mesInad])
+            setMesInad(null)
+          }}
+          onClose={() => setMesInad(null)}
+          onSalvo={() => {
+            setMesInad(null)
+            carregar()
+          }}
+        />
+      )}
+      {suspendendo && (
+        <SuspenderCliente
+          cliente={suspendendo}
+          linhas={todas.filter((l) => l.cliente.id === suspendendo.id && !l.parceiro)}
+          sugestao={sugestoes.get(suspendendo.id) ?? null}
+          onClose={() => setSuspendendo(null)}
+          onSalvo={() => {
+            setAviso(`${suspendendo.razao_social}: situação atualizada na Base de Clientes.`)
+            setSuspendendo(null)
+            carregar()
+          }}
+        />
+      )}
+      {comunicando && (
+        <EnviarComunicado
+          cliente={comunicando.cliente}
+          mensagem={mensagemDe(comunicando)}
+          ultimoEnvio={comunicados.get(comunicando.cliente.id) ?? null}
+          onClose={() => setComunicando(null)}
+          onEnviado={(txt) => {
+            setAviso(txt)
+            setComunicando(null)
+            carregar()
+          }}
+        />
+      )}
       {verParceiro && porParceiro.find((g) => g.id === verParceiro) && (
         <MensalidadesParceiro
           nome={porParceiro.find((g) => g.id === verParceiro)!.nome}

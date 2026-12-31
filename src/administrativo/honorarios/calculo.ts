@@ -18,6 +18,7 @@ export interface ClienteHon {
   sem_honorario_motivo: string | null
   /** Data da baixa (inativo): o cliente entra no controle até esse mês, inclusive */
   data_encerramento?: string | null
+  email?: string | null
   /** Cliente suspenso (Base de Clientes): continua no controle, mas em aba separada */
   suspenso_em?: string | null
   suspenso_motivo?: string | null
@@ -45,6 +46,9 @@ export interface Mensal {
   /** Lançado como perda (não será recebido): sai do em aberto e da inadimplência */
   perda_em?: string | null
   perda_motivo?: string | null
+  /** Inadimplência desconsiderada: segue em aberto no mês, mas fora da aba Inadimplentes */
+  inad_desconsiderada_em?: string | null
+  inad_desconsiderada_motivo?: string | null
 }
 
 export interface ConfigHon {
@@ -317,10 +321,6 @@ export function linhaDoMes(
 /** Em atraso: tem valor em aberto e o vencimento já passou. */
 export const emAtraso = (l: Linha, hoje: string) => l.aberto > 0 && l.vencimento < hoje
 
-export function diasEntre(de: string, ate: string) {
-  return Math.round((Date.parse(`${ate}T12:00:00`) - Date.parse(`${de}T12:00:00`)) / 86_400_000)
-}
-
 export interface Inadimplente {
   cliente: ClienteHon
   linhas: Linha[]
@@ -329,19 +329,18 @@ export interface Inadimplente {
   /** Parte do total lançada como perda */
   perda: number
   maisAntigo: string
-  diasAtraso: number
 }
 
 /** Valor que conta na inadimplência: o em aberto ou, se lançado como perda, o valor da perda. */
 export const valorInad = (l: Linha) => (l.situacao === 'perda' ? l.perda : l.aberto)
 
-/** comPerdas: os meses lançados como perda (vencidos) também entram, com o valor da perda. */
+/** Meses com a inadimplência desconsiderada ficam de fora. comPerdas: os lançados como perda (vencidos) também entram, com o valor da perda. */
 export function inadimplentes(linhas: Linha[], hoje: string, desde?: string, comPerdas = false): Inadimplente[] {
   const porCliente = new Map<string, Linha[]>()
   const de = desde ? mesDe(desde) : ''
   for (const l of linhas) {
     const conta = emAtraso(l, hoje) || (comPerdas && l.situacao === 'perda' && l.vencimento < hoje)
-    if (conta && !l.parceiro && l.competencia >= de) porCliente.set(l.cliente.id, [...(porCliente.get(l.cliente.id) ?? []), l])
+    if (conta && !l.parceiro && !l.mensal?.inad_desconsiderada_em && l.competencia >= de) porCliente.set(l.cliente.id, [...(porCliente.get(l.cliente.id) ?? []), l])
   }
   return [...porCliente.values()]
     .map((ls) => {
@@ -352,7 +351,6 @@ export function inadimplentes(linhas: Linha[], hoje: string, desde?: string, com
         total: centavos(ord.reduce((s, l) => s + valorInad(l), 0)),
         perda: centavos(ord.reduce((s, l) => s + (l.situacao === 'perda' ? l.perda : 0), 0)),
         maisAntigo: ord[0].vencimento,
-        diasAtraso: diasEntre(ord[0].vencimento, hoje),
       }
     })
     .sort((a, b) => b.total - a.total)
@@ -398,29 +396,31 @@ export interface InadImportada {
   descricao: string | null
 }
 
-/** Meses de atraso mínimos (sem contar o mês atual) para sugerir a suspensão do cliente. */
-export const MESES_PARA_SUSPENDER = 2
-
 export interface SugestaoSuspensao {
   clienteId: string
   /** Meses em atraso (AAAA-MM), sem o mês atual: controle automático + planilha importada */
   meses: string[]
-  /** Último mês em atraso (sem o atual) */
-  ultimoMes: string
-  /** Data da suspensão: último dia do último mês em atraso */
+  /** Segundo mês seguido em atraso */
+  segundoMes: string
+  /** Data da suspensão: último dia do segundo mês seguido em atraso */
   data: string
 }
 
+/** Segundo mês da primeira sequência de meses em atraso (jul a nov → ago). null = não há 2 meses seguidos. */
+export function segundoMesSeguido(meses: Iterable<string>): string | null {
+  const s = new Set(meses)
+  return [...s].sort().map((m) => somarMes(m, 1)).find((m) => s.has(m)) ?? null
+}
+
 /**
- * Clientes com 2 meses ou mais em atraso, sem contar o mês atual (junta o controle automático e a
- * planilha importada). A suspensão sugerida é o último dia do último mês em atraso: esse mês continua
- * devido e, do mês seguinte em diante, o cliente sai do controle de honorários do mês.
+ * Clientes com 2 meses seguidos ou mais em atraso, sem contar o mês atual (junta o controle automático e a
+ * planilha importada). A suspensão é no último dia do segundo mês seguido (em aberto de julho a novembro → 31/08):
+ * até esse mês o cliente continua devendo e, do mês seguinte em diante, sai do controle de honorários do mês.
  */
 export function sugestoesSuspensao(
   inad: Inadimplente[],
   importadas: Pick<InadImportada, 'cliente_id' | 'competencia' | 'vencimento'>[],
   mesAtual: string,
-  minimo = MESES_PARA_SUSPENDER,
 ): Map<string, SugestaoSuspensao> {
   const meses = new Map<string, Set<string>>()
   const add = (id: string, mes: string) => {
@@ -436,10 +436,14 @@ export function sugestoesSuspensao(
   }
   const r = new Map<string, SugestaoSuspensao>()
   for (const [id, s] of meses) {
-    if (s.size < minimo) continue
-    const ms = [...s].sort()
-    const ultimoMes = ms[ms.length - 1]
-    r.set(id, { clienteId: id, meses: ms, ultimoMes, data: ultimoDiaDoMes(ultimoMes) })
+    const segundoMes = segundoMesSeguido(s)
+    if (segundoMes) r.set(id, { clienteId: id, meses: [...s].sort(), segundoMes, data: ultimoDiaDoMes(segundoMes) })
   }
   return r
+}
+
+/** Meses em aberto que deixam de ser cobrados se o cliente for suspenso (ou inativado) na data. */
+export function mesesForaDaCobranca(linhas: Linha[], data: string, acao: 'suspender' | 'inativar') {
+  const primeiro = acao === 'suspender' ? mesInicioSuspensao(data) : somarMes(mesDe(data), 1)
+  return linhas.filter((l) => l.aberto > 0 && l.competencia >= primeiro)
 }

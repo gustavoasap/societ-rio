@@ -16,6 +16,8 @@ import {
   type HonorarioBase,
   type Mensal,
   suspensoNoMes,
+  segundoMesSeguido,
+  mesesForaDaCobranca,
   sugestoesSuspensao,
   ultimoDiaDoMes,
 } from './calculo'
@@ -127,7 +129,6 @@ describe('linha do mês', () => {
     const ina = inadimplentes(ls, hoje)
     expect(ina).toHaveLength(1)
     expect(ina[0].total).toBe(1000)
-    expect(ina[0].diasAtraso).toBe(33)
     expect(resumoDoMes(ls, '2026-11', hoje)).toMatchObject({ previsto: 500, recebido: 0, atrasado: 500 })
   })
 })
@@ -429,7 +430,7 @@ describe('suspensão por inadimplência', () => {
     expect(suspensoNoMes({ suspenso_em: '2026-11-15' }, '2026-11')).toBe(true)
     expect(ultimoDiaDoMes('2028-02')).toBe('2028-02-29')
   })
-  it('sugere com 2+ meses em atraso, sem contar o mês atual', () => {
+  it('sugere com 2+ meses seguidos em atraso, sem contar o mês atual', () => {
     const hoje = '2026-12-23'
     const hs = [hon()]
     const linhas = ['2026-11', '2026-12'].map((m) => linhaDoMes(cli(), hs, null, m, { ...cfg, inadimplencia_desde: '2026-11-01' }, hoje)!)
@@ -438,12 +439,32 @@ describe('suspensão por inadimplência', () => {
     expect(sugestoesSuspensao(inad, [], '2026-12').size).toBe(0)
     // Com outubro da planilha importada: sugere, suspensão em 30/11
     const s = sugestoesSuspensao(inad, [{ cliente_id: 'c1', competencia: null, vencimento: '2026-10-10' }], '2026-12').get('c1')
-    expect(s).toMatchObject({ meses: ['2026-10', '2026-11'], ultimoMes: '2026-11', data: '2026-11-30' })
+    expect(s).toMatchObject({ meses: ['2026-10', '2026-11'], segundoMes: '2026-11', data: '2026-11-30' })
     // Só da planilha
     const so = sugestoesSuspensao([], [
       { cliente_id: 'c2', competencia: '2026-08-01', vencimento: null },
       { cliente_id: 'c2', competencia: '2026-09-01', vencimento: null },
     ], '2026-12').get('c2')
     expect(so?.data).toBe('2026-09-30')
+  })
+  it('data: último dia do segundo mês seguido em aberto', () => {
+    const imp = (...ms: string[]) => ms.map((m) => ({ cliente_id: 'c1', competencia: `${m}-01`, vencimento: null }))
+    expect(sugestoesSuspensao([], imp('2026-07', '2026-08', '2026-09', '2026-10', '2026-11'), '2026-12').get('c1')?.data).toBe('2026-08-31')
+    // Julho isolado: a sequência começa em setembro
+    expect(sugestoesSuspensao([], imp('2026-07', '2026-09', '2026-10'), '2026-12').get('c1')?.data).toBe('2026-10-31')
+    expect(sugestoesSuspensao([], imp('2026-07', '2026-09'), '2026-12').size).toBe(0)
+    expect(segundoMesSeguido(['2027-01', '2026-12'])).toBe('2027-01')
+  })
+  it('meses que saem da cobrança ao suspender ou inativar', () => {
+    const ls = ['2026-09', '2026-10', '2026-11'].map((m) => linhaDoMes(cli(), [hon()], null, m, cfg, '2026-12-23')!)
+    const meses = (d: string, a: 'suspender' | 'inativar') => mesesForaDaCobranca(ls, d, a).map((l) => l.competencia)
+    expect(meses('2026-10-31', 'suspender')).toEqual(['2026-11'])
+    expect(meses('2026-10-15', 'suspender')).toEqual(['2026-10', '2026-11'])
+    expect(meses('2026-10-15', 'inativar')).toEqual(['2026-11'])
+  })
+  it('inadimplência desconsiderada sai da lista e da contagem, mas o mês segue em aberto', () => {
+    const l = linhaDoMes(cli(), [hon()], { inad_desconsiderada_em: '2026-12-20', valor_ajustado: null } as Mensal, '2026-09', cfg, '2026-12-23')!
+    expect(l.aberto).toBe(500)
+    expect(inadimplentes([l], '2026-12-23')).toHaveLength(0)
   })
 })
